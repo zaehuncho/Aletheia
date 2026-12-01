@@ -10,8 +10,8 @@ them by writing two sibling artifacts:
   consume: the recovered function partition, the user annotation layer
   (labels + comments), resolved imports (with an optional ``purpose`` tag), and any
   per-function decompiled source Aletheia produced.
-* ``aletheia_import.py`` -- a small **standalone Jython 2.7** script (Ghidra ships
-  Jython, not CPython 3) that the analyst runs *inside* Ghidra. It auto-locates the
+* ``aletheia_import.py`` -- a standalone script for Ghidra's Python runtimes.
+  It checks the loaded program's SHA-256, locates the
   JSON sibling and replays every annotation through Ghidra's flat program API
   (``createFunction`` / ``createLabel`` / ``setPreComment`` / ``setPlateComment``).
 
@@ -24,11 +24,9 @@ Design notes
 * **Read-only over the Project.** Nothing here mutates the Project or any
   ``aletheia/`` module; it is pure serialization. ``ResolvedImport.purpose`` is a
   soon-to-land, optional tag read best-effort via ``getattr``.
-* **Address rebasing is deferred to Ghidra.** The export records the image base the
-  addresses were captured against (from ``project.pe.image_base`` when available,
-  else ``null``). The Jython side rebases to the *currently open* program's image
-  base, so an analyst who loaded the same binary at a different base still lands on
-  the right addresses; a ``null`` base means "addresses are as-loaded, trust them".
+* **Address rebasing is deferred to Ghidra.** The export records the image base
+  of the analyzed PE. The importer applies each RVA at the matched program's
+  current image base and checks that the translated address is mapped.
 """
 from __future__ import annotations
 
@@ -36,6 +34,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 from typing import Any, Dict, List, Optional
 
 EXPORT_VERSION = 1
@@ -153,10 +152,10 @@ def build_payload(project: Any) -> Dict[str, Any]:
     """Serialize the Ghidra-consumable subset of a Project to a plain dict (the
     exact structure written to ``aletheia_export.json``)."""
     pe = getattr(project, "pe", None)
-    image_base = getattr(pe, "image_base", None) if pe is not None else None
+    image_base = getattr(pe, "image_base", None) if getattr(pe, "ok", True) else None
 
     sha = getattr(project, "binary_sha256", None)
-    if not sha:
+    if not sha and not getattr(project, "_identity_captured", False):
         sha = _sha256(getattr(project, "path", "") or "")
 
     functions: List[Dict[str, Any]] = []
@@ -190,7 +189,7 @@ def build_payload(project: Any) -> Dict[str, Any]:
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
         "path": getattr(project, "path", ""),
         "binary_sha256": sha,
-        "image_base": int(image_base) if image_base else None,
+        "image_base": image_base,
         "functions": functions,
         "labels": labels,
         "comments": comments,
@@ -200,10 +199,9 @@ def build_payload(project: Any) -> Dict[str, Any]:
 
 
 # ===========================================================================
-# the Jython 2.7 side -- header + static body
+# the Ghidra script -- header + static body
 # ===========================================================================
-# NOTE: the body below is written to run under Ghidra's Jython 2.7, but is kept
-# valid Python 3 *syntax* so the exporter's tests can compile() it as a shape check.
+# The body uses the syntax shared by Jython 2.7 and Python 3.
 # It is emitted verbatim -- do NOT run ``%``/``.format`` over it (its own ``%`` and
 # ``{}`` are load-bearing at Ghidra runtime).
 _SCRIPT_HEADER = '''\
@@ -227,7 +225,7 @@ _SCRIPT_HEADER = '''\
 #   3. The script auto-locates its sibling `aletheia_export.json`. If it cannot,
 #      it will prompt you to pick the JSON file.
 #
-# Ghidra ships Jython 2.7 (NOT CPython 3); this script targets that runtime.
+# This script supports Jython 2.7 and PyGhidra (Python 3).
 # ---------------------------------------------------------------------------
 #@category Aletheia
 #@keybinding
@@ -240,6 +238,12 @@ from __future__ import print_function
 
 import json
 import os
+import re
+
+try:
+    _integer = (int, long)
+except NameError:
+    _integer = (int,)
 
 
 def _script_dir():
@@ -265,18 +269,24 @@ def _read_json(path):
 
 def _load_export():
     """Locate + parse aletheia_export.json: same dir as the script, else prompt."""
-    d = _script_dir()
-    if d:
-        cand = os.path.join(d, "aletheia_export.json")
-        if os.path.isfile(cand):
-            return _read_json(cand), cand
     try:
-        picked = askFile("Select aletheia_export.json", "Open")
-        path = picked.getAbsolutePath()
+        directory = _script_dir()
+        path = os.path.join(directory, "aletheia_export.json") if directory else None
+        if not path or not os.path.isfile(path):
+            picked = askFile("Select aletheia_export.json", "Open")
+            path = str(picked.getAbsolutePath())
         return _read_json(path), path
     except Exception as exc:
-        print("[aletheia] could not locate aletheia_export.json: %s" % (exc,))
+        print("[aletheia] could not read aletheia_export.json: %s" % (exc,))
         return None, None
+
+
+def _digest(value):
+    try:
+        value = str(value).lower()
+    except UnicodeError:
+        return None
+    return value if re.match(r"[0-9a-f]{64}\Z", value) else None
 
 
 def run():
@@ -284,21 +294,37 @@ def run():
 
     data, src = _load_export()
     if data is None:
-        print("[aletheia] nothing to do -- no export JSON.")
         return
-    print("[aletheia] loaded %s" % (src,))
-
-    # Rebase: exported addresses were captured against data["image_base"]; move
-    # them onto the currently open program's base. A null export base means the
-    # addresses are already as-loaded, so pass them straight through.
-    prog_base = currentProgram.getImageBase().getOffset()
+    if (not isinstance(data, dict) or type(data.get("aletheia_export_version")) is not int
+            or data["aletheia_export_version"] != 1):
+        print("[aletheia] unsupported annotation export version.")
+        return
+    recorded_digest = _digest(data.get("binary_sha256"))
+    if recorded_digest is None:
+        print("[aletheia] export has no recorded SHA-256. Export again from the analyzed sample.")
+        return
+    if currentProgram is None or recorded_digest != _digest(currentProgram.getExecutableSHA256()):
+        print("[aletheia] loaded program SHA-256 does not match the annotation export.")
+        return
     export_base = data.get("image_base")
+    if (not isinstance(export_base, _integer) or isinstance(export_base, bool)
+            or not 0 <= export_base <= 0xffffffffffffffff):
+        print("[aletheia] export has no valid image base. Export again from the analyzed PE.")
+        return
+    print("[aletheia] verified %s against the loaded program" % (src,))
+    prog_base = currentProgram.getImageBase()
+    memory = currentProgram.getMemory()
 
     def gaddr(a):
-        a = long(a)
-        if export_base is not None:
-            return toAddr(prog_base + (a - long(export_base)))
-        return toAddr(a)
+        if not isinstance(a, _integer) or isinstance(a, bool):
+            raise ValueError("expected a numeric source address")
+        rva = a - export_base
+        if not 0 <= rva <= 0xffffffff:
+            raise ValueError("source address is outside the PE RVA range")
+        address = prog_base.add(rva)
+        if not memory.contains(address):
+            raise ValueError("translated address is outside the loaded program")
+        return address
 
     n_func = n_lab = n_com = n_imp = n_dec = 0
 
@@ -308,8 +334,8 @@ def run():
             start = fn.get("start")
             if start is None:
                 continue
-            name = fn.get("name") or ("sub_%x" % long(start))
             addr = gaddr(start)
+            name = fn.get("name") or ("sub_%x" % start)
             f = None
             try:
                 f = createFunction(addr, name)     # None if it already exists
@@ -379,13 +405,12 @@ run()
 
 
 def render_script(payload: Dict[str, Any]) -> str:
-    """Assemble the full Jython script text for a given export ``payload``."""
+    """Assemble the Ghidra Python script for the export."""
     header = _SCRIPT_HEADER.format(
-        path=payload.get("path", ""),
-        sha=payload.get("binary_sha256"),
-        image_base=(("0x%x" % payload["image_base"])
-                    if payload.get("image_base") else "null (as-loaded)"),
-        generated=payload.get("generated", ""),
+        path=ascii(payload.get("path", "")),
+        sha=ascii(payload.get("binary_sha256")),
+        image_base=ascii(payload.get("image_base")),
+        generated=ascii(payload.get("generated", "")),
         n_func=len(payload.get("functions", [])),
         n_lab=len(payload.get("labels", {})),
         n_com=len(payload.get("comments", {})),
@@ -403,10 +428,15 @@ def export_project(project: Any, out_dir: "pathlib.Path") -> Dict[str, "pathlib.
 
     Returns ``{"json": <path>, "script": <path>}`` of what was written. See the
     module docstring for the split of responsibilities between the two files."""
+    payload = build_payload(project)
+    digest, image_base = payload["binary_sha256"], payload["image_base"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        raise ValueError("Ghidra export requires an analyzed sample with a recorded SHA-256")
+    if (not isinstance(image_base, int) or isinstance(image_base, bool)
+            or not 0 <= image_base <= 0xffffffffffffffff):
+        raise ValueError("Ghidra export requires the analyzed PE image base")
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    payload = build_payload(project)
 
     json_path = out_dir / JSON_NAME
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

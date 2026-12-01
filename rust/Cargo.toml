@@ -1,9 +1,8 @@
 ﻿[workspace]
 resolver = "3"
-members = ["aletheia-core", "aletheia-app/src-tauri"]
+members = ["aletheia-core", "aletheia-app/src-tauri", "aletheia-corpus"]
 
-# rust/aletheia-app (Tauri + React) joins this workspace in turn 2 once
-# `npm create tauri-app` scaffolds it. Until then aletheia-core builds solo.
+# Core and Tauri backend share this workspace; the frontend is built by npm.
 
 [workspace.package]
 version = "0.2.0"
@@ -16,3 +15,9 @@ repository = "https://github.com/zaehuncho/Aletheia"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
+
+# With full debug info, MSVC link.exe rejects the exarmo-aarch64 rlib with LNK1103
+# ("debugging information corrupt") in a default dev or test build. Building this
+# one dependency without debug info avoids it; the test profile inherits from dev.
+[profile.dev.package.exarmo-aarch64]
+debug = false

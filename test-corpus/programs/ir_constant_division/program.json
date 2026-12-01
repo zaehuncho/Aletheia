@@ -1,0 +1,57 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ir_constant_division",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_constant_division.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "divide_unsigned_by_ten",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true
+    },
+    {
+      "name": "divide_signed_by_ten",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od",
+    "msvc-o2"
+  ],
+  "notes": "Unsigned and signed 64-bit division by a constant (multiply-high lowering at /O2). Import-free /NOENTRY DLL source, referenced in place from the ir_msvc.rs fixtures."
+}

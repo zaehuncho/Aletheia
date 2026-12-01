@@ -1,0 +1,312 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_integer",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_integer/src/integer.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "mul_high_u64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 22
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "split_seconds",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 39
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "signed_div_mix",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 50
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "mod_prime_digits",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 63
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "rotate_left_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 77
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "mix64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 87
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "byte_swap_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 98
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "popcount_u64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 105
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "clamp3_i32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 118
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "saturating_add_i32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 132
+      },
+      "family": "gap_integer"
+    },
+    {
+      "name": "checked_mul_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 8,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_integer/src/integer.c",
+        "line": 143
+      },
+      "family": "gap_integer"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_integer): a 64-bit high multiply from 32-bit partial products, unsigned and signed division and modulo by constants (including a negative divisor and powers of two), 64-bit modulo by a large prime, rotates and a byte swap written with shifts, a loop popcount, min/max/clamp selections, saturating arithmetic, and bool returns from overflow checks. No intrinsics. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

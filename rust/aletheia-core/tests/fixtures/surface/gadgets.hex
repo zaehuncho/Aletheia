@@ -1,0 +1,55 @@
+# Hand-assembled x64 bytes for gadget search (suite plan T20-P6, accepted
+# against by T20-M25). Hex text, not a binary: '#' starts a comment, and
+# every other token is one byte as two hex digits. The bytes are one
+# executable section, .text at RVA 0x1000; expected/gadgets.json lists every
+# gadget by offset into it, under the rules written there.
+#
+# Each block starts at a multiple of 0x20 and is followed by at least 16
+# int3 (cc) bytes, so no gadget starts in one block and ends in the next:
+# any decode that reaches the padding meets an int3 opcode. The bytes are
+# only decoded, never executed.
+
+# 0x000: pop rdi; ret
+5f c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x020: pop rax; ret
+58 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x040: mov [rdi], rax; ret
+48 89 07 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x060: xchg rax, rsp; ret
+48 94 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x080: add rsp, 0x28; ret
+48 83 c4 28 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x0a0: jmp rax
+ff e0
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x0c0: call qword ptr [rax+8]
+ff 50 08
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x0e0: mov eax, 0x9090c35a. Decoded from 0x0e1 the same bytes are
+# pop rdx; ret, a gadget that exists only at that unaligned offset.
+b8 5a c3 90 90
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x100: pop rcx; ret 0x10 (holds 0x00 bytes)
+59 c2 10 00
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x120: rdtsc; ret (an instruction meant to be outside IR v1's lifted set)
+0f 31 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+
+# 0x140: mov rdi, rax; ret
+48 89 c7 c3
+cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc

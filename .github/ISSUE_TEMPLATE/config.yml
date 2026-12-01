@@ -1,0 +1,10 @@
+{
+  "blank_issues_enabled": false,
+  "contact_links": [
+    {
+      "name": "Report a security vulnerability privately",
+      "url": "https://github.com/zaehuncho/Aletheia/security/advisories/new",
+      "about": "Use GitHub Security Advisories for private vulnerability reporting."
+    }
+  ]
+}

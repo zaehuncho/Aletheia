@@ -1,0 +1,68 @@
+format = "aletheia-features"
+schema_version = 1
+
+# Mark an announced feature in Markdown with <!-- feature:feature-id -->.
+# Planned coverage must be identified as planned or link to the roadmap.
+
+[[feature]]
+id = "decoding-workbench"
+name = "Decoding workbench"
+owner_track = "T18"
+milestones = ["T18-M17", "T18-M19"]
+status = "planned"
+
+[[feature]]
+id = "crash-triage"
+name = "Crash triage"
+owner_track = "unassigned"
+milestones = []
+status = "planned"
+
+[[feature]]
+id = "fuzzing-integration"
+name = "Fuzzing integration"
+owner_track = "T20"
+milestones = ["T20-M10"]
+status = "planned"
+
+[[feature]]
+id = "hook-generation"
+name = "Hook generation"
+owner_track = "unassigned"
+milestones = []
+status = "planned"
+
+[[feature]]
+id = "memory-scanning"
+name = "Memory scanning"
+owner_track = "T08"
+milestones = ["T08-M17"]
+status = "planned"
+
+[[feature]]
+id = "llvm-ir-export"
+name = "LLVM IR export"
+owner_track = "unassigned"
+milestones = []
+status = "planned"
+
+[[feature]]
+id = "dynamic-driver-analysis"
+name = "Dynamic driver analysis"
+owner_track = "T20"
+milestones = ["T20-M26", "T20-M27"]
+status = "planned"
+
+[[feature]]
+id = "semantic-search"
+name = "Semantic search"
+owner_track = "T15"
+milestones = ["T15-M4", "T15-M19"]
+status = "planned"
+
+[[feature]]
+id = "hardening-vulnerable-component-report"
+name = "Hardening and vulnerable-component report"
+owner_track = "T20"
+milestones = ["T20-M23", "T20-M24", "T05-M17"]
+status = "planned"

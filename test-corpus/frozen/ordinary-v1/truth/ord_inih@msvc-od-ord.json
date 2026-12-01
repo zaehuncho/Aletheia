@@ -1,0 +1,133 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_inih@msvc-od-ord",
+  "functions": [
+    {
+      "name": "ini_parse_stream",
+      "rva": 4448,
+      "chunks": [
+        {
+          "start": 4448,
+          "size": 1049
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ini_parse_string",
+      "rva": 5504,
+      "chunks": [
+        {
+          "start": 5504,
+          "size": 57
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ini_parse_string_length",
+      "rva": 5568,
+      "chunks": [
+        {
+          "start": 5568,
+          "size": 76
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [
+    {
+      "name": "$SG11638",
+      "rva": 12288,
+      "size": 4,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11689",
+      "rva": 12292,
+      "size": 4,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11695",
+      "rva": 12296,
+      "size": 4,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11700",
+      "rva": 12300,
+      "size": 4,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11718",
+      "rva": 12304,
+      "size": 2,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11681",
+      "rva": 12306,
+      "size": 1,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    },
+    {
+      "name": "$SG11682",
+      "rva": 12307,
+      "size": 1,
+      "section": ".data",
+      "origin": "literal",
+      "object": "ini.obj",
+      "confidence": "approximate",
+      "source": "map"
+    }
+  ],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

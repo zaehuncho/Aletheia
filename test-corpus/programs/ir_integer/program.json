@@ -1,0 +1,48 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ir_integer",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_integer.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "integer_branch_loop",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 12
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od",
+    "msvc-o2"
+  ],
+  "notes": "Branches, a counted loop, and volatile stack and buffer effects. Import-free /NOENTRY DLL source, referenced in place from the ir_msvc.rs fixtures."
+}

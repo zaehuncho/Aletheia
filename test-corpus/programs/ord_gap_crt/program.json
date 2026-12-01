@@ -1,0 +1,338 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_crt",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_crt/src/crt.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "rotate_buffer_left",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 4096
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 37
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "field_span",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 8,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 8
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 58
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "sort_unique_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 89
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "find_sorted_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 106
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "count_name_matches",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 64
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 118
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "upper_pad_copy",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 256
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 132
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "abs_histogram",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 150
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "join_fields",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 8,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 184
+      },
+      "family": "gap_crt"
+    },
+    {
+      "name": "count_equal_blocks",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 4096
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4096
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_crt/src/crt.c",
+        "line": 233
+      },
+      "family": "gap_crt"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_crt): calls to memcpy, memmove, memset, memcmp, strchr (VCRUNTIME140.dll), strlen, strcmp, toupper (api-ms-win-crt-string-l1-1-0.dll), malloc, calloc, realloc, free (api-ms-win-crt-heap-l1-1-0.dll), qsort, bsearch, and abs (api-ms-win-crt-utility-l1-1-0.dll; abs is expanded inline at /O2). Every heap block is freed before return, so results do not depend on heap addresses; allocation failure returns a negative code. qsort and bsearch use a static comparator. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

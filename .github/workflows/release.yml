@@ -4,13 +4,14 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-
 jobs:
   windows-installers:
     runs-on: windows-2025
     timeout-minutes: 45
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,24 +35,72 @@ jobs:
       - name: Validate release source
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --disable-pip-version-check -e ".[dev]"
           python tools/release_check.py
           python -m pytest --tb=short -q
-          cargo fmt --manifest-path rust/Cargo.toml --all -- --check
-          cargo test --manifest-path rust/Cargo.toml --workspace --all-targets --locked
-          cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
           npm --prefix rust/aletheia-app run lint
-      - name: Remove stale bundle artifacts
+      - name: Validate Rust on the pinned toolchain
+        working-directory: rust
         shell: pwsh
-        run: Remove-Item rust/target/release/bundle -Recurse -Force -ErrorAction SilentlyContinue
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all -- --check
+          cargo test --workspace --all-targets --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build installers
         working-directory: rust/aletheia-app
-        run: npm run bundle -- --bundles msi,nsis
-      - name: Create checksums
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aletheia-release-build
+        run: npm run bundle -- --bundles msi,nsis -- --locked
+      - name: Generate native dependency inventory
+        working-directory: rust
         shell: pwsh
-        run: Get-ChildItem rust/target/release/bundle -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetRelativePath((Get-Location).Path, $_.Path))" } | Set-Content -Encoding utf8 SHA256SUMS.txt
-      - name: Publish GitHub release
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tools = Join-Path $env:RUNNER_TEMP 'aletheia-release-tools'
+          cargo install cargo-cyclonedx --version 0.5.9 --locked --root $tools
+          $env:PATH = "$(Join-Path $tools 'bin');$env:PATH"
+          $env:CARGO_NET_OFFLINE = 'true'
+          cargo cyclonedx --manifest-path aletheia-app/src-tauri/Cargo.toml --format json --spec-version 1.5 --target x86_64-pc-windows-msvc --describe binaries
+          git diff --exit-code -- Cargo.lock
+      - name: Generate frontend dependency inventory
+        working-directory: rust/aletheia-app
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm sbom --sbom-format cyclonedx --package-lock-only --offline | Set-Content -Encoding utf8 -LiteralPath "$env:RUNNER_TEMP/aletheia-frontend.cdx.json"
+          git diff --exit-code -- package-lock.json
+      - name: Stage and checksum release assets
+        shell: pwsh
+        run: |
+          python tools/prepare_release_assets.py `
+            --bundle-dir "$env:RUNNER_TEMP/aletheia-release-build/release/bundle" `
+            --native-sbom 'rust/aletheia-app/src-tauri/aletheia-app_bin.cdx.json' `
+            --frontend-sbom "$env:RUNNER_TEMP/aletheia-frontend.cdx.json" `
+            --output "$env:RUNNER_TEMP/aletheia-release-assets"
+      - name: Attest staged release assets
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/aletheia-release-assets/SHA256SUMS.txt
+          create-storage-record: false
+      - name: Verify provenance and publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem rust/target/release/bundle -Recurse -File).FullName SHA256SUMS.txt --generate-notes --verify-tag
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $staging = Join-Path $env:RUNNER_TEMP 'aletheia-release-assets'
+          $checksums = Join-Path $staging 'SHA256SUMS.txt'
+          $provenance = Join-Path $staging 'build-provenance.sigstore.json'
+          Copy-Item -LiteralPath $env:ATTESTATION_BUNDLE -Destination $provenance
+          $workflow = "$env:GITHUB_REPOSITORY/.github/workflows/release.yml"
+          $assets = foreach ($line in Get-Content -LiteralPath $checksums) {
+            $asset = Join-Path $staging $line.Substring(66)
+            gh attestation verify $asset --repo $env:GITHUB_REPOSITORY --bundle $provenance `
+              --signer-workflow $workflow --source-ref $env:GITHUB_REF | Out-Host
+            $asset
+          }
+          gh release create $env:GITHUB_REF_NAME @assets $checksums $provenance --generate-notes --verify-tag

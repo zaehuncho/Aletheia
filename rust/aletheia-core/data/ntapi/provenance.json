@@ -1,0 +1,149 @@
+{
+  "format": 1,
+  "table": "prototypes.tsv",
+  "package": "T08-P4",
+  "written": "2026-11-26",
+  "amended": [
+    {
+      "package": "STEP3-FIX-B",
+      "date": "2026-11-27",
+      "change": "Added the verification record below: every row now reports to callers how far it was checked. The 15 undocumented rows were kept, not cited: no public source was checked for them in this change. undocumented_basis now states the scope of the header search exactly."
+    }
+  ],
+  "method": "Hand-written (master plan A14). Rows were typed from public documentation knowledge of the ntdll exports. No text was copied from phnt, WDK or Win32 metadata, ReactOS, Wine or any other GPL or unlicensed project. Only function, parameter and type names and parameter directions are recorded; no header text is redistributed.",
+  "kinds": {
+    "wdk": "A declaration in a Windows Driver Kit header under windows_kits.include_root, named in the source column. A Zw declaration is cited for its Nt row: in user-mode ntdll the Nt and Zw exports are one stub with one signature.",
+    "sdk": "A declaration in a Windows SDK header (um/winternl.h) under windows_kits.include_root. Preferred over a WDK citation when the SDK header declares the ntdll export itself.",
+    "doc": "A Microsoft Learn page. The T08-P4 rows use none.",
+    "undocumented": "No Microsoft header or page available on the build machine declares the export; see undocumented_basis. Such a row reports verification \"unverified\"."
+  },
+  "verification": {
+    "field": "verification",
+    "where": "native_api::Prototype::verification, serialized under the key \"verification\". parse() derives it from the source column, so the table cannot claim a check that was not made.",
+    "values": {
+      "wdk": "header_checked",
+      "sdk": "header_checked",
+      "doc": "document_cited",
+      "undocumented": "unverified"
+    },
+    "meaning": {
+      "header_checked": "Checked against the cited declaration by the header check recorded in header_check.",
+      "document_cited": "Cites a Microsoft Learn page; no test re-checks it.",
+      "unverified": "Written from knowledge and checked against no public source. Parameter names, directions and optional flags are unconfirmed; a caller that decodes arguments from such a row should say so in what it reports."
+    },
+    "unverified_hooked_or_cloaked": [
+      "LdrLoadDll",
+      "NtCreateThreadEx",
+      "NtGetContextThread",
+      "NtProtectVirtualMemory",
+      "NtSetContextThread"
+    ],
+    "test": "native_api::tests::hooked_and_cloak_target_apis_report_their_verification pins the value for every ntdll API that aletheia/behavior.py or unpack.rs hooks and every one that T08 section 4.6's standard cloak patches."
+  },
+  "windows_kits": {
+    "version": "10.0.26100.0",
+    "include_root": "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0",
+    "files": [
+      {
+        "kit": "wdk",
+        "path": "km/ntddk.h",
+        "bytes": 688730,
+        "sha256": "96a8ed921dfb6b38ce338089b72c017c24e7374072600950cc7e78a579ad9da3"
+      },
+      {
+        "kit": "wdk",
+        "path": "km/ntifs.h",
+        "bytes": 960423,
+        "sha256": "791f680cddff7ec398fcd798aa744ad17ce6d12946f731969d71227406da1b57"
+      },
+      {
+        "kit": "wdk",
+        "path": "km/wdm.h",
+        "bytes": 1360210,
+        "sha256": "c6a2a650c9799791accc407800861f672aea75ff0f1f60e2d3bf62d836275732"
+      },
+      {
+        "kit": "sdk",
+        "path": "um/winternl.h",
+        "bytes": 30360,
+        "sha256": "a43424486349c38f697c009512dfe4eb8fca733d7665afab42f50752170b9785"
+      }
+    ]
+  },
+  "header_check": {
+    "date": "2026-11-26",
+    "command": "cargo test -p aletheia-core --locked --offline native_api -- --ignored",
+    "rule": "For every wdk: or sdk: row, the first NTAPI declaration of the cited name in the cited file has the same parameter count, order, names and types, and the same direction and optional flag (from SAL _In_/_Out_/_Inout_ and their _opt_ forms, _Reserved_ as in, or legacy IN/OUT/OPTIONAL), except for the deviations listed below.",
+    "result": "Passed on 2026-11-26 against the four files above (sizes and SHA-256 matched): all 29 header-cited rows agree in parameter count, order, names and types, and in direction and optional flag apart from the one recorded deviation. A run with three rows deliberately altered (a direction, an optional flag, a parameter name) failed on each, and the table was then restored byte for byte."
+  },
+  "row_counts": {
+    "header": 29,
+    "doc": 0,
+    "undocumented": 15
+  },
+  "undocumented_rows": [
+    "LdrLoadDll",
+    "NtCreateThreadEx",
+    "NtDelayExecution",
+    "NtFlushInstructionCache",
+    "NtGetContextThread",
+    "NtOpenThread",
+    "NtProtectVirtualMemory",
+    "NtQueueApcThread",
+    "NtReadVirtualMemory",
+    "NtResumeThread",
+    "NtSetContextThread",
+    "NtSetInformationProcess",
+    "NtSuspendThread",
+    "NtTerminateThread",
+    "NtWriteVirtualMemory"
+  ],
+  "undocumented_basis": "None of these names, nor its Zw twin, is declared anywhere in the Windows Kits 10.0.26100.0 include tree. The T08-P4 search on 2026-11-26 covered the top-level .h files of km/, um/ and shared/ (223, 1538 and 251 files). On 2026-11-27 (STEP3-FIX-B) a recursive search of every file under include_root (5,555 files in km, um, shared, ucrt, winrt and cppwinrt, 4,376 of them .h) for the 15 names and their Zw twins, as whole words, found 9 lines, all comments: 7 in km/ntddk.h and one each in shared/ntstatus.h and shared/winerror.h. The comments are these: km/ntddk.h names information classes used with NtSetInformationProcess, and shared/ntstatus.h (STATUS_CANT_TERMINATE_SELF) and shared/winerror.h (ERROR_CANT_TERMINATE_SELF) say a thread may call NtTerminateThread with NULL, which matches the in_opt ThreadHandle. The search pattern and its hits are kept outside the repository, in the STEP3-FIX-B evidence folder (kit-grep-pattern.txt, kit-grep-hits.txt). Their prototypes were written from public documentation knowledge of the ntdll exports, with no document open and no network access, and are NOT checked against any header or reference; each reports verification \"unverified\" to callers. Parameter names follow the WDK's names for the nearest documented sibling where one exists (NtAllocateVirtualMemory for NtProtectVirtualMemory, NtOpenProcess for NtOpenThread, NtQueryInformationProcess for NtSetInformationProcess). A pointer whose type no installed Microsoft header defines (NtCreateThreadEx StartRoutine and AttributeList, NtQueueApcThread ApcRoutine) is spelled PVOID. The live_slots records below are the only parts of these rows with evidence beyond that knowledge.",
+  "deviations": [
+    {
+      "symbol": "NtMapViewOfSection",
+      "parameter": "BaseAddress",
+      "header": "out",
+      "table": "inout",
+      "reason": "km/wdm.h annotates ZwMapViewOfSection's BaseAddress _Outptr_result_bytebuffer_, but a non-NULL value on entry requests the view's base address, and the same header annotates ZwMapViewOfSectionEx's BaseAddress _Inout_. A monitor must decode it at entry as well as at return."
+    }
+  ],
+  "live_slots": [
+    {
+      "symbol": "LdrLoadDll",
+      "parameter": "DllName",
+      "position": 3,
+      "slot": "r8",
+      "evidence": "aletheia/behavior.py module docstring: the UNICODE_STRING name is the third argument, in R8, verified live there (reading R8 yields names such as KERNELBASE.dll; R9 is the OUT handle slot)."
+    },
+    {
+      "symbol": "NtAllocateVirtualMemory",
+      "parameter": "Protect",
+      "position": 6,
+      "slot": "[rsp+0x30]",
+      "evidence": "aletheia/behavior.py DEFAULT_WATCHLIST reads it as _STK6, and rust/aletheia-core/src/unpack.rs read_api_call reads rsp + 0x30."
+    },
+    {
+      "symbol": "NtProtectVirtualMemory",
+      "parameter": "NewProtect",
+      "position": 4,
+      "slot": "r9",
+      "evidence": "aletheia/behavior.py DEFAULT_WATCHLIST reads R9, and rust/aletheia-core/src/unpack.rs read_api_call uses r9 as the new protection."
+    },
+    {
+      "symbol": "NtCreateThreadEx",
+      "parameter": "ProcessHandle",
+      "position": 4,
+      "slot": "r9",
+      "evidence": "aletheia/behavior.py DEFAULT_WATCHLIST reads R9 as the process handle."
+    },
+    {
+      "symbol": "NtCreateThreadEx",
+      "parameter": "StartRoutine",
+      "position": 5,
+      "slot": "[rsp+0x28]",
+      "evidence": "aletheia/behavior.py DEFAULT_WATCHLIST reads it as _STK5, and rust/aletheia-core/src/unpack.rs read_api_call reads rsp + 0x28."
+    }
+  ],
+  "live_slots_note": "Except where behavior.py says it verified a slot live, these are the slots behavior.py and unpack.rs read at runtime. T08-P4 ran neither; its unit tests pin the table to these slots."
+}

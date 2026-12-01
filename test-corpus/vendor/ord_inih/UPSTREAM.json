@@ -1,0 +1,36 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_inih",
+  "name": "inih",
+  "release": "r63",
+  "url": "https://github.com/benhoyt/inih",
+  "revision": "611ab51f8dd7ec583543815b0de693495045fbf8",
+  "tag": "r63",
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "BSD-3-Clause",
+  "license_files": [
+    {
+      "file": "LICENSE.txt",
+      "path": "LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/benhoyt/inih/611ab51f8dd7ec583543815b0de693495045fbf8/LICENSE.txt",
+      "sha256": "9ae3b39e83e9158e44b67733baa3bb2d84e80efdcfb14a5820210a42c7abdf7f"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/ini.c",
+      "path": "ini.c",
+      "url": "https://raw.githubusercontent.com/benhoyt/inih/611ab51f8dd7ec583543815b0de693495045fbf8/ini.c",
+      "sha256": "49635826cc1ae71209ba88cdad0640d7d1a079779ee24c521efd1e06f4a60633"
+    },
+    {
+      "file": "upstream/ini.h",
+      "path": "ini.h",
+      "url": "https://raw.githubusercontent.com/benhoyt/inih/611ab51f8dd7ec583543815b0de693495045fbf8/ini.h",
+      "sha256": "db3995229183d50d42cb675bf048f04525aed857fe3e4e39a54a1d7dd2f0f2e9"
+    }
+  ],
+  "notes": "Default configuration (INI_USE_STACK=1, no heap)."
+}

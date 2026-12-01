@@ -1,0 +1,152 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_crt@msvc-od-ord",
+  "functions": [
+    {
+      "name": "rotate_buffer_left",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 226
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "field_span",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 211
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "sort_unique_u32",
+      "rva": 4672,
+      "chunks": [
+        {
+          "start": 4672,
+          "size": 188
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "find_sorted_u32",
+      "rva": 4880,
+      "chunks": [
+        {
+          "start": 4880,
+          "size": 104
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "count_name_matches",
+      "rva": 4992,
+      "chunks": [
+        {
+          "start": 4992,
+          "size": 128
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "upper_pad_copy",
+      "rva": 5136,
+      "chunks": [
+        {
+          "start": 5136,
+          "size": 208
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "abs_histogram",
+      "rva": 5360,
+      "chunks": [
+        {
+          "start": 5360,
+          "size": 296
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "join_fields",
+      "rva": 5664,
+      "chunks": [
+        {
+          "start": 5664,
+          "size": 583
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "count_equal_blocks",
+      "rva": 6256,
+      "chunks": [
+        {
+          "start": 6256,
+          "size": 169
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

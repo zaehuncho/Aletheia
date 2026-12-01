@@ -1,0 +1,2 @@
+# Fixtures mix text headers with binary block tables; keep every byte as written.
+*.drcov binary

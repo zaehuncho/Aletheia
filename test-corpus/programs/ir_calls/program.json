@@ -1,0 +1,70 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ir_calls",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_calls.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "mix_inputs",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 12
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true
+    },
+    {
+      "name": "call_mix",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 12
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od",
+    "msvc-o2"
+  ],
+  "notes": "A direct call that passes a buffer pointer through to a callee. Import-free /NOENTRY DLL source, referenced in place from the ir_msvc.rs fixtures."
+}

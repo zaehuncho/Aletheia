@@ -1,0 +1,239 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_switch",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_switch/src/switch.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "opcode_cost",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 24
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "http_status_class",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 58
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "days_before_month",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 103
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "count_char_classes",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 151
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "command_weight",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 186
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "parse_mode_flags",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 235
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "run_stack_machine",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 273
+      },
+      "family": "gap_switch"
+    },
+    {
+      "name": "month_from_abbrev",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_switch/src/switch.c",
+        "line": 345
+      },
+      "family": "gap_switch"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_switch): a dense switch (jump table at /O2), a sparse compare-tree switch, fall-through accumulation, switches on a char inside loops, nested switches, a switch with continue and break, and a bytecode interpreter loop. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

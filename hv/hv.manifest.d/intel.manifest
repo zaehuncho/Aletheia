@@ -1,0 +1,44 @@
+# hv.manifest.d/intel.manifest -- files owned by role I (Intel backend).
+#
+# Edited only by role I. Syntax and class meanings: tools/read_manifest.ps1.
+#   <path relative to hv/>  owner=I  class=<ROOT|PASSIVE|PURE|HOSTABLE|TOOL>[+...]  [legacy=1]  [test=<suite>]  [id=<n>]
+# File ids of role I: 64-95.
+#
+# State after HV-P1b.
+#   - src/intel/vmx_ops.c is the skeleton of g_hv_ops_intel: every op of include/hv/backend.h
+#     with its final signature, returning HV_ERR_NOT_IMPLEMENTED. Role I replaces the stubs
+#     (HV-P6, P13, P17) by adding the files of design/08-build-plan.md 1.4.
+#   - src/intel/vmx_offsets.c is the first version of the Intel layout table.
+#   - The two headers now compile without the WDK (they include "x86/arch.h" and use
+#     HV_STATIC_ASSERT / HV_OFFSETOF from hv/assert.h); nothing else in them changed.
+#   - The four legacy .c files and the legacy assembly are still compiled and are not
+#     referenced from the ops table. src/intel/vmexit.c and parts of ept.c and vmcs.c execute
+#     in VMX root; legacy=1 exempts them from the ROOT checks until that code is moved.
+#     They include "legacy/hv_legacy.h" (the old hv.h), never a header of the new interface.
+#
+# Couplings of the legacy code, kept as found:
+#   - src/intel/vmexit.c exports vmexit_inject_exception, which src/amd/vmexit.c still calls.
+#   - src/core/legacy_driver.c (core) calls into this backend: asm_vmlaunch, asm_vmxoff,
+#     vmcs_*, ept_build_identity, ept_destroy, vmx_check_support, vmx_enable_on_cpu.
+#   - This backend calls core: the asm_read_* readers, vmi_*, hv_current_vcpu,
+#     hv_vmexit_finish_unload, hv_vmx_failure, and the latch g_vmexit_unload_requested.
+
+hv.manifest.d/intel.manifest     owner=I  class=TOOL
+
+include/intel/vmx_defs.h         owner=I  class=PURE
+include/intel/ept_defs.h         owner=I  class=PURE
+
+# Skeleton of the exported ops table, and the Intel layout table.
+src/intel/vmx_ops.c              owner=I  class=ROOT     id=64
+src/intel/vmx_offsets.c          owner=I  class=PURE     id=65  test=layout
+
+src/intel/vmx.c                  owner=I  class=PASSIVE  legacy=1
+src/intel/vmcs.c                 owner=I  class=PASSIVE  legacy=1
+src/intel/ept.c                  owner=I  class=PASSIVE  legacy=1
+
+# Intel half of the old src/vmexit.c.
+src/intel/vmexit.c               owner=I  class=PASSIVE  legacy=1
+
+# Intel half of the old src/asm_x64.asm: VMX instruction wrappers, asm_vmlaunch, asm_vmresume,
+# asm_vmexit_entry, asm_devirtualize_and_resume.
+src/intel/asm_vmx.asm            owner=I  class=ROOT     legacy=1

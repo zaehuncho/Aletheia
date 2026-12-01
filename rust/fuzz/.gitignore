@@ -1,0 +1,7 @@
+# cargo-fuzz working directories. Findings are minimized and converted to
+# hex text under aletheia-core/tests/regressions/<target>/, never committed
+# as binary inputs.
+/target/
+/corpus/
+/artifacts/
+/coverage/

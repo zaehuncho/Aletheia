@@ -1,0 +1,32 @@
+format = "aletheia-release-manifest"
+schema_version = 1
+
+# The signing requirement is enforced when T16-M6 adopts the manifest.
+
+[[artifact]]
+name = "Aletheia_{version}_x64_en-US.msi"
+kind = "installer"
+target = "x86_64-pc-windows-msvc"
+channel = "stable"
+signing_required = true
+
+[[artifact]]
+name = "Aletheia_{version}_x64-setup.exe"
+kind = "installer"
+target = "x86_64-pc-windows-msvc"
+channel = "stable"
+signing_required = true
+
+[[artifact]]
+name = "native.cdx.json"
+kind = "sbom"
+target = "x86_64-pc-windows-msvc"
+channel = "stable"
+signing_required = false
+
+[[artifact]]
+name = "frontend.cdx.json"
+kind = "sbom"
+target = "x86_64-pc-windows-msvc"
+channel = "stable"
+signing_required = false

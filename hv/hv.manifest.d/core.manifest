@@ -1,0 +1,83 @@
+# hv.manifest.d/core.manifest -- files owned by role C (core and platform).
+#
+# Edited only by role C. Syntax and class meanings: tools/read_manifest.ps1.
+#   <path relative to hv/>  owner=C  class=<ROOT|PASSIVE|PURE|HOSTABLE|TOOL>[+...]  [legacy=1]  [test=<suite>]  [id=<n>]
+# Build order is line order: .c and .asm entries under src/ are compiled and linked in the
+# order written here, core first, then intel, amd, analysis, tests.
+# File ids of role C: 1-63 (the value each source defines as HV_FILE_ID; include/hv/assert.h).
+#
+# State after HV-P1b (headers, structures, interface, skeletons).
+#   - The shared headers of design/08-build-plan.md 1.4 exist and are frozen at M0. Every one
+#     compiles alone with no WDK header on the path.
+#   - The new core files are skeletons: final signatures, bodies that return
+#     HV_ERR_NOT_IMPLEMENTED. Each file's header comment says what is implemented and which
+#     package writes the rest.
+#   - Entries marked legacy=1 hold pre-rebuild content. They are compiled, and nothing in the
+#     new tree calls them except hv_legacy_probe (include/legacy/legacy_bridge.h). Their
+#     class is the flag set they have always been built with, not a claim about where the
+#     code runs. Where each function goes is design/03-architecture.md 3.3.
+
+hv.manifest.d/core.manifest      owner=C  class=TOOL
+
+# ---- shared headers (frozen at M0) ----
+include/abi/aletheia_hv_abi.h    owner=C  class=PURE
+include/hv/types.h               owner=C  class=PURE
+include/hv/assert.h              owner=C  class=PURE
+include/hv/status.h              owner=C  class=PURE
+include/hv/plat.h                owner=C  class=PURE
+include/hv/np.h                  owner=C  class=PURE
+include/hv/backend.h             owner=C  class=PURE
+include/hv/host.h                owner=C  class=PURE
+include/hv/flight.h              owner=C  class=PURE
+include/hv/events.h              owner=C  class=PURE
+include/hv/fatal.h               owner=C  class=PURE
+include/hv/core.h                owner=C  class=PURE
+include/hv/offsets.h             owner=C  class=PURE
+include/x86/arch.h               owner=C  class=PURE
+include/x86/x86_desc.h           owner=C  class=PURE
+
+# ---- the driver shell ----
+# DriverEntry, device and ACL, create/close, unload. The three sensitive IOCTL defines and the
+# strings that tools/release_check.py (repository root) greps for are in driver.c.
+src/driver.c                     owner=C  class=PASSIVE  id=1
+src/ioctl.c                      owner=C  class=PASSIVE  id=2
+src/drv_internal.h               owner=C  class=PASSIVE
+
+# ---- core (skeletons unless the file says otherwise) ----
+src/core/status.c                owner=C  class=PURE        id=10  test=status
+src/core/session.c               owner=C  class=PASSIVE     id=11
+src/core/probe.c                 owner=C  class=PASSIVE     id=12
+src/core/vcpu.c                  owner=C  class=PASSIVE     id=13
+src/core/launch.c                owner=C  class=PASSIVE     id=14
+src/core/unload.c                owner=C  class=PASSIVE     id=15
+src/core/exit_core.c             owner=C  class=HOSTABLE    id=16
+src/core/fatal.c                 owner=C  class=ROOT+PASSIVE  id=17
+src/core/flight.c                owner=C  class=ROOT+PURE   id=18
+src/core/ev_ring.c               owner=C  class=ROOT+PURE   id=19
+src/core/host_as.c               owner=C  class=PASSIVE     id=20
+src/core/np.c                    owner=C  class=PURE        id=21
+src/core/rootlib.c               owner=C  class=ROOT        id=22
+src/core/plat_km.c               owner=C  class=PASSIVE     id=23
+src/core/offsets_core.c          owner=C  class=PURE        id=24  test=layout
+
+# ---- legacy (pre-rebuild content; removed as its code is moved) ----
+# The old include/hv.h under a new name, and the scalar-only bridge to the old probe.
+include/legacy/hv_legacy.h       owner=C  class=PASSIVE  legacy=1
+include/legacy/legacy_bridge.h   owner=C  class=PURE     legacy=1
+# The per-processor bring-up and teardown of the old driver.c, and hv_legacy_probe.
+src/core/legacy_driver.c         owner=C  class=PASSIVE  legacy=1
+# Scaffold event/VMI seam plus the two fatal-path stubs the legacy Intel exit stub calls.
+src/core/vmi.c                   owner=C  class=PASSIVE  legacy=1
+# The teardown latch both legacy dispatchers share.
+src/core/vmexit_shared.c         owner=C  class=PASSIVE  legacy=1
+# Hand-kept GR_*/LC_* offsets of the legacy assembly; replaced by the generated include
+# (tools/gen_asm_offsets.c --inc) when HV-P11, P13 and P14 rewrite the assembly.
+src/x86/asm_offsets.inc          owner=C  class=ROOT     legacy=1
+# Segment/descriptor readers and RFLAGS (kept), and the legacy context capture/restore and
+# guest-side VMCALL/VMMCALL stubs. asm_hv_launch, asm_hv_call, asm_lar and asm_lsl are
+# declared in the headers and not yet defined here (HV-P11).
+src/x86/asm_common.asm           owner=C  class=ROOT     legacy=1
+
+# ---- records of this package ----
+requests/P1-decisions.md         owner=C  class=TOOL
+requests/R001-C-to-owner.md      owner=C  class=TOOL

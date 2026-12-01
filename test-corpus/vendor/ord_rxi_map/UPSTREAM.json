@@ -1,0 +1,36 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_rxi_map",
+  "name": "rxi/map",
+  "release": null,
+  "url": "https://github.com/rxi/map",
+  "revision": "d6c355fcfb35e5bf71905c0c28ccee34694b4a95",
+  "tag": null,
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "LICENSE",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/rxi/map/d6c355fcfb35e5bf71905c0c28ccee34694b4a95/LICENSE",
+      "sha256": "9c89bfbdfc147da4d65c695fe1d83dc6e14ca92e4f033e5096c78769a9e92dac"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/map.c",
+      "path": "src/map.c",
+      "url": "https://raw.githubusercontent.com/rxi/map/d6c355fcfb35e5bf71905c0c28ccee34694b4a95/src/map.c",
+      "sha256": "b1b4ab54c68d8c24775a1d2c1bafc99afd5704803cb5a3c8cdeaa3130e01a2a8"
+    },
+    {
+      "file": "upstream/map.h",
+      "path": "src/map.h",
+      "url": "https://raw.githubusercontent.com/rxi/map/d6c355fcfb35e5bf71905c0c28ccee34694b4a95/src/map.h",
+      "sha256": "c7e70b858fa070f1c49313f32a05ab719accafd30acf496d8bbeb21b3efc61b5"
+    }
+  ],
+  "notes": ""
+}

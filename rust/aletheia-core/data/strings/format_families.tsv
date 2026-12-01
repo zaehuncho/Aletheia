@@ -1,0 +1,124 @@
+# Aletheia printf format-family table, format 1 (T18-P4; suite plan T18 4.7).
+# Maps a callee to the argument that holds its printf-style format string, where
+# the formatted arguments are, and which grammar reads the format.
+# One row per callee, sorted by module then symbol in byte order. Tab-separated:
+#   module     lowercase import module without ".dll", or "*" for a function that
+#              T05 names so (a static or inline UCRT copy such as a COMDAT printf)
+#   symbol     exported or recognized name
+#   format     1-based position of the format-string parameter
+#   arguments  variadic:N (the "..." arguments start at parameter N) or
+#              va_list:N (parameter N is the va_list)
+#   options    1-based position of the UCRT options word, or "-"
+#   dialect    ucrt | msvcrt | wsprintf (strings::format::Dialect)
+#   width      narrow | wide (the format's code unit)
+#   source     win32: resolves through win32_api::prototype (checked on load)
+#              sdk:<path>#<name>: declaration under the Windows Kits 10.0.26100.0
+#              include root; positions generated from it and rechecked by the
+#              ignored test format_header_rows_match_the_installed_windows_kit
+# msvcrt rows were checked against the export table of System32 msvcrt.dll. Its
+# swprintf and vswprintf are left out: their signature there predates the ISO
+# form that the UCRT header declares under the same name. shlwapi wnsprintf*
+# are left out: their grammar is documented only as "no floating-point or
+# pointer types, only the left alignment flag".
+module	symbol	format	arguments	options	dialect	width	source
+*	_scprintf	1	variadic:2	-	ucrt	narrow	sdk:ucrt/stdio.h#_scprintf
+*	_scwprintf	1	variadic:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_scwprintf
+*	_snprintf	3	variadic:4	-	ucrt	narrow	sdk:ucrt/stdio.h#_snprintf
+*	_snprintf_s	4	variadic:5	-	ucrt	narrow	sdk:ucrt/stdio.h#_snprintf_s
+*	_snwprintf	3	variadic:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_snwprintf
+*	_snwprintf_s	4	variadic:5	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_snwprintf_s
+*	_swprintf	2	variadic:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_swprintf
+*	_vscprintf	1	va_list:2	-	ucrt	narrow	sdk:ucrt/stdio.h#_vscprintf
+*	_vscwprintf	1	va_list:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_vscwprintf
+*	_vsnprintf	3	va_list:4	-	ucrt	narrow	sdk:ucrt/stdio.h#_vsnprintf
+*	_vsnprintf_s	4	va_list:5	-	ucrt	narrow	sdk:ucrt/stdio.h#_vsnprintf_s
+*	_vsnwprintf	3	va_list:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_vsnwprintf
+*	_vsnwprintf_s	4	va_list:5	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_vsnwprintf_s
+*	_vswprintf	2	va_list:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#_vswprintf
+*	fprintf	2	variadic:3	-	ucrt	narrow	sdk:ucrt/stdio.h#fprintf
+*	fprintf_s	2	variadic:3	-	ucrt	narrow	sdk:ucrt/stdio.h#fprintf_s
+*	fwprintf	2	variadic:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#fwprintf
+*	fwprintf_s	2	variadic:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#fwprintf_s
+*	printf	1	variadic:2	-	ucrt	narrow	sdk:ucrt/stdio.h#printf
+*	printf_s	1	variadic:2	-	ucrt	narrow	sdk:ucrt/stdio.h#printf_s
+*	snprintf	3	variadic:4	-	ucrt	narrow	sdk:ucrt/stdio.h#snprintf
+*	sprintf	2	variadic:3	-	ucrt	narrow	sdk:ucrt/stdio.h#sprintf
+*	sprintf_s	3	variadic:4	-	ucrt	narrow	sdk:ucrt/stdio.h#sprintf_s
+*	swprintf	3	variadic:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#swprintf
+*	swprintf_s	3	variadic:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#swprintf_s
+*	vfprintf	2	va_list:3	-	ucrt	narrow	sdk:ucrt/stdio.h#vfprintf
+*	vfprintf_s	2	va_list:3	-	ucrt	narrow	sdk:ucrt/stdio.h#vfprintf_s
+*	vfwprintf	2	va_list:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vfwprintf
+*	vfwprintf_s	2	va_list:3	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vfwprintf_s
+*	vprintf	1	va_list:2	-	ucrt	narrow	sdk:ucrt/stdio.h#vprintf
+*	vprintf_s	1	va_list:2	-	ucrt	narrow	sdk:ucrt/stdio.h#vprintf_s
+*	vsnprintf	3	va_list:4	-	ucrt	narrow	sdk:ucrt/stdio.h#vsnprintf
+*	vsprintf	2	va_list:3	-	ucrt	narrow	sdk:ucrt/stdio.h#vsprintf
+*	vsprintf_s	3	va_list:4	-	ucrt	narrow	sdk:ucrt/stdio.h#vsprintf_s
+*	vswprintf	3	va_list:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vswprintf
+*	vswprintf_s	3	va_list:4	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vswprintf_s
+*	vwprintf	1	va_list:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vwprintf
+*	vwprintf_s	1	va_list:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#vwprintf_s
+*	wprintf	1	variadic:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#wprintf
+*	wprintf_s	1	variadic:2	-	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#wprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vfprintf	3	va_list:5	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vfprintf
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vfprintf_s	3	va_list:5	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vfprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vfwprintf	3	va_list:5	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vfwprintf
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vfwprintf_s	3	va_list:5	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vfwprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vsnprintf_s	5	va_list:7	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsnprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vsnwprintf_s	5	va_list:7	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vsnwprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vsprintf	4	va_list:6	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsprintf
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vsprintf_s	4	va_list:6	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsprintf_s
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vswprintf	4	va_list:6	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vswprintf
+api-ms-win-crt-stdio-l1-1-0	__stdio_common_vswprintf_s	4	va_list:6	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vswprintf_s
+msvcrt	_scprintf	1	variadic:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#_scprintf
+msvcrt	_scwprintf	1	variadic:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_scwprintf
+msvcrt	_snprintf	3	variadic:4	-	msvcrt	narrow	sdk:ucrt/stdio.h#_snprintf
+msvcrt	_snprintf_s	4	variadic:5	-	msvcrt	narrow	sdk:ucrt/stdio.h#_snprintf_s
+msvcrt	_snwprintf	3	variadic:4	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_snwprintf
+msvcrt	_snwprintf_s	4	variadic:5	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_snwprintf_s
+msvcrt	_swprintf	2	variadic:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_swprintf
+msvcrt	_vscprintf	1	va_list:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#_vscprintf
+msvcrt	_vscwprintf	1	va_list:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_vscwprintf
+msvcrt	_vsnprintf	3	va_list:4	-	msvcrt	narrow	sdk:ucrt/stdio.h#_vsnprintf
+msvcrt	_vsnprintf_s	4	va_list:5	-	msvcrt	narrow	sdk:ucrt/stdio.h#_vsnprintf_s
+msvcrt	_vsnwprintf	3	va_list:4	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_vsnwprintf
+msvcrt	_vsnwprintf_s	4	va_list:5	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_vsnwprintf_s
+msvcrt	_vswprintf	2	va_list:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#_vswprintf
+msvcrt	fprintf	2	variadic:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#fprintf
+msvcrt	fprintf_s	2	variadic:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#fprintf_s
+msvcrt	fwprintf	2	variadic:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#fwprintf
+msvcrt	fwprintf_s	2	variadic:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#fwprintf_s
+msvcrt	printf	1	variadic:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#printf
+msvcrt	printf_s	1	variadic:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#printf_s
+msvcrt	sprintf	2	variadic:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#sprintf
+msvcrt	sprintf_s	3	variadic:4	-	msvcrt	narrow	sdk:ucrt/stdio.h#sprintf_s
+msvcrt	swprintf_s	3	variadic:4	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#swprintf_s
+msvcrt	vfprintf	2	va_list:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#vfprintf
+msvcrt	vfprintf_s	2	va_list:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#vfprintf_s
+msvcrt	vfwprintf	2	va_list:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#vfwprintf
+msvcrt	vfwprintf_s	2	va_list:3	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#vfwprintf_s
+msvcrt	vprintf	1	va_list:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#vprintf
+msvcrt	vprintf_s	1	va_list:2	-	msvcrt	narrow	sdk:ucrt/stdio.h#vprintf_s
+msvcrt	vsnprintf	3	va_list:4	-	msvcrt	narrow	sdk:ucrt/stdio.h#vsnprintf
+msvcrt	vsprintf	2	va_list:3	-	msvcrt	narrow	sdk:ucrt/stdio.h#vsprintf
+msvcrt	vsprintf_s	3	va_list:4	-	msvcrt	narrow	sdk:ucrt/stdio.h#vsprintf_s
+msvcrt	vswprintf_s	3	va_list:4	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#vswprintf_s
+msvcrt	vwprintf	1	va_list:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#vwprintf
+msvcrt	vwprintf_s	1	va_list:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#vwprintf_s
+msvcrt	wprintf	1	variadic:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#wprintf
+msvcrt	wprintf_s	1	variadic:2	-	msvcrt	wide	sdk:ucrt/corecrt_wstdio.h#wprintf_s
+ucrtbase	__stdio_common_vfprintf	3	va_list:5	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vfprintf
+ucrtbase	__stdio_common_vfprintf_s	3	va_list:5	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vfprintf_s
+ucrtbase	__stdio_common_vfwprintf	3	va_list:5	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vfwprintf
+ucrtbase	__stdio_common_vfwprintf_s	3	va_list:5	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vfwprintf_s
+ucrtbase	__stdio_common_vsnprintf_s	5	va_list:7	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsnprintf_s
+ucrtbase	__stdio_common_vsnwprintf_s	5	va_list:7	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vsnwprintf_s
+ucrtbase	__stdio_common_vsprintf	4	va_list:6	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsprintf
+ucrtbase	__stdio_common_vsprintf_s	4	va_list:6	1	ucrt	narrow	sdk:ucrt/stdio.h#__stdio_common_vsprintf_s
+ucrtbase	__stdio_common_vswprintf	4	va_list:6	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vswprintf
+ucrtbase	__stdio_common_vswprintf_s	4	va_list:6	1	ucrt	wide	sdk:ucrt/corecrt_wstdio.h#__stdio_common_vswprintf_s
+user32	wsprintfA	2	variadic:3	-	wsprintf	narrow	win32
+user32	wsprintfW	2	variadic:3	-	wsprintf	wide	win32
+user32	wvsprintfA	2	va_list:3	-	wsprintf	narrow	win32
+user32	wvsprintfW	2	va_list:3	-	wsprintf	wide	win32

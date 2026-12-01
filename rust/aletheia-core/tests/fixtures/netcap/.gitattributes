@@ -1,0 +1,4 @@
+# Captures are binary; a pcapng section header starts with CR and LF bytes that a
+# line-ending conversion would change.
+*.pcap binary
+*.pcapng binary

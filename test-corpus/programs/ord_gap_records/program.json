@@ -1,0 +1,296 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_records",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_records/src/records.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "list_insert_sorted",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 8
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 33
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "list_remove_key",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 8
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 49
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "list_reverse",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 71
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "grid_cell_value",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 16
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 104
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "header_bits_encode",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 8
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 134
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "header_bits_check",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 8
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 149
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "tagged_value_widen",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 180
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "wire_records_checksum",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 960
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 215
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "rect_intersect",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 16
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 240
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "array_min_max",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_records/src/records.c",
+        "line": 272
+      },
+      "family": "gap_records"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_records): linked-list insert, remove, and reverse through 16-byte nodes; a three-level pointer chase; bit-fields; a tagged union; a #pragma pack(1) record array with unaligned fields; a by-value 16-byte struct argument pair with a struct return through the hidden result pointer; and an 8-byte struct returned in RAX. rect_intersect is declared at the ABI level: RCX is the hidden result pointer, RDX and R8 point at the caller copies of the two by-value rectangles, and RAX returns the result pointer. List and grid arguments need pointer relocations (WP3/WP7); with plain buffers every embedded pointer is NULL. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

@@ -1,0 +1,47 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_siphash@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "siphash",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 1096
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "halfsiphash",
+      "rva": 5200,
+      "chunks": [
+        {
+          "start": 5200,
+          "size": 670
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

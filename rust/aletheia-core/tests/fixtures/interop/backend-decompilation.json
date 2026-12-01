@@ -1,0 +1,18 @@
+{
+  "format": "aletheia-backend-decompilation",
+  "schema_version": 1,
+  "backend": "ghidra",
+  "backend_version": "12.1.2",
+  "sample_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pe_machine": 34404,
+  "entry_rva": 4104,
+  "name": "Alpha",
+  "source": "int Alpha(void) {\n  return 42;\n}",
+  "source_locations": [
+    {
+      "line": 2,
+      "rva": 4108
+    }
+  ],
+  "warnings": []
+}

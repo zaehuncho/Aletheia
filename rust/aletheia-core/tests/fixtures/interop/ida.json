@@ -1,0 +1,16 @@
+{
+  "format": "aletheia-ida-annotations",
+  "functions": [
+    {
+      "comment": "line 1\nline 2",
+      "name": "ReviewedAlpha",
+      "rva": 4104
+    },
+    {
+      "comment": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "rva": 4608
+    }
+  ],
+  "sample_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": 1
+}

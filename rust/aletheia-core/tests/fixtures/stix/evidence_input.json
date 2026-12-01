@@ -1,0 +1,126 @@
+{
+  "sample": {
+    "name": "fixture.dll",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "size": 4096
+  },
+  "legacy_evidence": {
+    "session_id": "snapshot-1",
+    "triage": {
+      "warnings": [],
+      "reference_scan": { "candidate_roots": 1, "admitted_roots": 1, "decoded_instructions": 6 },
+      "strings": [
+        {
+          "span": { "file_offset": 1032, "rva": 4104, "size": 9 },
+          "reference_count": 0,
+          "encoding": "ascii",
+          "text": "fixture string"
+        }
+      ],
+      "signatures": [
+        {
+          "span": { "file_offset": 1032, "rva": 4104, "size": 9 },
+          "reference_count": 0,
+          "id": "fixture:sig",
+          "label": "Fixture",
+          "kind": "bytes",
+          "function_rva": 4104
+        }
+      ]
+    },
+    "metadata": {
+      "directories": [],
+      "warnings": [],
+      "import_fingerprint": {
+        "entry_count": 1,
+        "modules": [
+          {
+            "library": "kernel32.dll",
+            "descriptor": { "file_offset": 1032, "rva": 4104, "size": 9 },
+            "name": { "file_offset": 1032, "rva": 4104, "size": 9 },
+            "entry_count": 1,
+            "entries": [
+              {
+                "lookup": { "file_offset": 1032, "rva": 4104, "size": 9 },
+                "slot_rva": 8216,
+                "symbol": { "kind": "ordinal", "ordinal": 9 }
+              }
+            ]
+          }
+        ]
+      },
+      "delay_imports": [
+        {
+          "library": "fixture.dll",
+          "library_name": { "file_offset": 1032, "rva": 4104, "size": 9 },
+          "descriptor": { "file_offset": 1032, "rva": 4104, "size": 9 },
+          "entries": [
+            {
+              "lookup": { "file_offset": 1032, "rva": 4104, "size": 9 },
+              "symbol": {
+                "kind": "name",
+                "text": "Fixture",
+                "hint": 0,
+                "source": { "file_offset": 1032, "rva": 4104, "size": 9 }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "yara": {
+      "rule_source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "matching_rule_count": 2,
+      "reference_scan": { "candidate_roots": 1, "admitted_roots": 1, "decoded_instructions": 6 },
+      "warnings": [],
+      "rules": [
+        {
+          "identifier": "fixture_pattern",
+          "tags": [],
+          "pattern_match_count": 1,
+          "matches": [
+            {
+              "pattern": "$x",
+              "span": { "file_offset": 1032, "rva": 4104, "size": 9 },
+              "function_rva": 4104
+            }
+          ]
+        },
+        { "identifier": "fixture_condition", "tags": [], "pattern_match_count": 0, "matches": [] }
+      ]
+    },
+    "capa": {
+      "coverage": { "static_matches": 1 },
+      "warnings": [],
+      "matches": [
+        {
+          "rule": "fixture capability",
+          "attack": ["T1204"],
+          "function": { "kind": "absolute", "rva": 4104, "file_offset": 1032 },
+          "evidence": [
+            {
+              "feature": "mnemonic",
+              "value": "test",
+              "location": { "kind": "absolute", "rva": 4104, "file_offset": 1032 }
+            }
+          ]
+        }
+      ]
+    },
+    "behavior": {
+      "session_id": "snapshot-1",
+      "main_base": 6442450944,
+      "oep": 6442455048,
+      "events": [
+        {
+          "kind": "ProtectFlipToX",
+          "addr": 1179648,
+          "size": 4096,
+          "old_protect": 4,
+          "new_protect": 32,
+          "dumped": "C:\\private"
+        }
+      ]
+    }
+  }
+}

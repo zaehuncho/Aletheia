@@ -13,6 +13,7 @@
 //! phrasing may differ; the classification (packed vs clean, which packer)
 //! must not.
 
+use crate::cancellation::{Cancellation, Cancelled};
 use crate::pe::PeInfo;
 use serde::{Deserialize, Serialize};
 
@@ -86,6 +87,15 @@ fn classify_by_section_names(names: &[String]) -> Option<&'static str> {
 /// Mirrors `aletheia/detect.py::analyze` including the score weights, the order
 /// signals are checked, and the threshold (`confidence >= 0.5` -> packed).
 pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
+    analyze_cancellable(pe, raw, Cancellation::NEVER).expect("cancellation is disabled")
+}
+
+pub(crate) fn analyze_cancellable(
+    pe: &PeInfo,
+    raw: Option<&[u8]>,
+    cancel: Cancellation<'_>,
+) -> Result<Verdict, Cancelled> {
+    cancel.check()?;
     let mut signals: Vec<String> = Vec::new();
     let mut score = 0.0f64;
     let names: Vec<String> = pe.sections.iter().map(|s| s.name.clone()).collect();
@@ -98,7 +108,7 @@ pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
 
     // Lethe's own container magic.
     if let Some(bytes) = raw
-        && contains_subsequence(bytes, b"LETHE01")
+        && contains_subsequence(bytes, b"LETHE01", cancel)?
     {
         if packer.is_none() {
             packer = Some("Lethe".to_string());
@@ -120,11 +130,8 @@ pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
     if !high.is_empty() {
         let worst = high
             .iter()
-            .max_by(|a, b| {
-                a.entropy
-                    .partial_cmp(&b.entropy)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .copied()
+            .reduce(|a, b| if b.entropy > a.entropy { b } else { a })
             .unwrap();
         signals.push(format!(
             "{} high-entropy section(s) (max {:.2} bits/byte in '{}')",
@@ -164,10 +171,10 @@ pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
         _ => {}
     }
 
-    // Import elision.
-    if pe.import_func_count == 0 && !pe.is_dotnet {
-        signals.push("no import table (imports fully elided/resolved at runtime)".to_string());
-        score += 0.5;
+    // Zero decoded imports is compatible with ordinary freestanding code and
+    // can also reflect incomplete import metadata. Report it without scoring.
+    if pe.import_func_count == 0 && pe.ok && !pe.is_dotnet {
+        signals.push("no regular import functions observed".to_string());
     } else if pe.import_func_count > 0 && pe.import_func_count <= 8 {
         signals.push(format!(
             "very few imports ({} functions from {} DLL(s)) - possible elision",
@@ -181,7 +188,7 @@ pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
     let inflated: Vec<&crate::pe::Section> = pe
         .sections
         .iter()
-        .filter(|s| s.executable && s.raw_size > 0 && s.vsize > 4 * s.raw_size)
+        .filter(|s| s.executable && s.raw_size > 0 && (s.vsize as u64) > 4 * s.raw_size as u64)
         .collect();
     if !inflated.is_empty() {
         signals.push(
@@ -217,20 +224,38 @@ pub fn analyze(pe: &PeInfo, raw: Option<&[u8]>) -> Verdict {
     }
 
     let confidence = score.min(1.0);
-    Verdict {
+    Ok(Verdict {
         packed: confidence >= 0.5,
         confidence,
         likely_packer: packer,
         signals,
-    }
+    })
 }
 
 /// Fast naive `haystack.contains(needle)` for byte slices.
-fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
+fn contains_subsequence(
+    haystack: &[u8],
+    needle: &[u8],
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
     if needle.is_empty() {
-        return true;
+        return Ok(true);
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    const CHUNK: usize = 64 * 1024;
+    let Some(last_start) = haystack.len().checked_sub(needle.len()) else {
+        return Ok(false);
+    };
+    for start in (0..=last_start).step_by(CHUNK) {
+        cancel.check()?;
+        let end = (start + CHUNK).min(last_start + 1) + needle.len() - 1;
+        if haystack[start..end]
+            .windows(needle.len())
+            .any(|window| window == needle)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -240,6 +265,15 @@ fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detection_checks_cancellation_and_preserves_matches_across_chunks() {
+        let mut bytes = vec![0; 2 * 64 * 1024];
+        let start = 64 * 1024 - 3;
+        bytes[start..start + 7].copy_from_slice(b"LETHE01");
+        assert!(contains_subsequence(&bytes, b"LETHE01", Cancellation::NEVER).unwrap());
+        assert!(contains_subsequence(&bytes, b"Missing", Cancellation::new(&|| true)).is_err());
+    }
     use crate::pe::{PeInfo, Section};
 
     fn empty_pe() -> PeInfo {
@@ -251,6 +285,8 @@ mod tests {
             is_dotnet: false,
             entry_rva: 0x1000,
             image_base: 0x140000000,
+            size_of_image: 0,
+            size_of_headers: 0,
             machine: 0x8664,
             n_sections: 0,
             sections: vec![],
@@ -335,13 +371,22 @@ mod tests {
     }
 
     #[test]
-    fn zero_imports_flagged_as_elision() {
+    fn zero_imports_reported_without_a_packed_verdict() {
         let mut pe = empty_pe();
         pe.sections = vec![sect(".text", false, true, 5.5, 4096, 4096)];
         pe.entry_section = Some(".text".into());
         pe.import_func_count = 0;
         let v = analyze(&pe, None);
-        assert!(v.signals.iter().any(|s| s.contains("no import table")));
+        assert_eq!(v.signals, ["no regular import functions observed"]);
+        assert_eq!(v.confidence, 0.0);
+        assert!(!v.packed);
+
+        pe.entry_rva = 0;
+        pe.entry_section = None;
+        assert!(!analyze(&pe, None).packed);
+
+        pe.sections[0].writable = true;
+        assert!(analyze(&pe, None).packed);
     }
 
     #[test]
@@ -352,5 +397,23 @@ mod tests {
         pe.import_func_count = 25;
         let v = analyze(&pe, None);
         assert!(v.summary().contains("likely clean"));
+    }
+
+    #[test]
+    fn large_raw_sizes_do_not_overflow_inflation_comparison() {
+        // Supplied metadata must not need a multi-gigabyte byte fixture to
+        // verify arithmetic: 4 * raw_size exceeds u32, but not the RVA range.
+        let mut pe = empty_pe();
+        pe.sections = vec![sect(".text", false, true, 5.5, 0x4000_0000, u32::MAX)];
+        pe.entry_section = Some(".text".into());
+        pe.import_func_count = 25;
+        let verdict = analyze(&pe, None);
+        assert!(
+            !verdict
+                .signals
+                .iter()
+                .any(|s| s.contains("virtual size >> raw size"))
+        );
+        assert!(!verdict.packed);
     }
 }

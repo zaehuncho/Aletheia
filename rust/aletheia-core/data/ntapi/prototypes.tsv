@@ -1,0 +1,60 @@
+# Aletheia native-API prototype table, format 1 (T08-P4; master plan C23, D16, A14).
+# One row per export, sorted by symbol in byte order. Columns are tab-separated:
+#   module      lowercase module name without extension (ntdll)
+#   symbol      exported name; a Zw twin resolves to its Nt row and the reverse
+#   return      return type
+#   parameters  void, or comma-separated "direction type name"; direction is in, out or
+#               inout, with _opt when NULL is allowed; types are spelled as in the cited header
+#   source      wdk:<path>#<Name> or sdk:<path>#<Name> (a declaration under the Windows Kits
+#               include root in provenance.json), doc:<https://learn.microsoft.com/ page>, or
+#               undocumented (no Microsoft header or page declares it; see provenance.json)
+# The source decides what Prototype::verification reports to callers: header_checked for
+# wdk:/sdk:, document_cited for doc:, and unverified for an undocumented row, which was
+# written from knowledge and checked against no public source.
+# Appending a row: cite a public source, never phnt, WDK metadata or a GPL project (A14), and
+# update provenance.json in the same change. Run the ignored header check for wdk:/sdk: rows.
+module	symbol	return	parameters	source
+ntdll	LdrLoadDll	NTSTATUS	in_opt PWSTR DllPath, in_opt PULONG DllCharacteristics, in PUNICODE_STRING DllName, out PVOID* DllHandle	undocumented
+ntdll	NtAllocateVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, inout PVOID* BaseAddress, in ULONG_PTR ZeroBits, inout PSIZE_T RegionSize, in ULONG AllocationType, in ULONG Protect	wdk:km/ntifs.h#NtAllocateVirtualMemory
+ntdll	NtAllocateVirtualMemoryEx	NTSTATUS	in HANDLE ProcessHandle, inout PVOID* BaseAddress, inout PSIZE_T RegionSize, in ULONG AllocationType, in ULONG PageProtection, inout_opt PMEM_EXTENDED_PARAMETER ExtendedParameters, in ULONG ExtendedParameterCount	wdk:km/ntifs.h#ZwAllocateVirtualMemoryEx
+ntdll	NtClose	NTSTATUS	in HANDLE Handle	sdk:um/winternl.h#NtClose
+ntdll	NtCreateKey	NTSTATUS	out PHANDLE KeyHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes, in ULONG TitleIndex, in_opt PUNICODE_STRING Class, in ULONG CreateOptions, out_opt PULONG Disposition	wdk:km/wdm.h#ZwCreateKey
+ntdll	NtCreateSection	NTSTATUS	out PHANDLE SectionHandle, in ACCESS_MASK DesiredAccess, in_opt POBJECT_ATTRIBUTES ObjectAttributes, in_opt PLARGE_INTEGER MaximumSize, in ULONG SectionPageProtection, in ULONG AllocationAttributes, in_opt HANDLE FileHandle	wdk:km/ntifs.h#NtCreateSection
+ntdll	NtCreateThreadEx	NTSTATUS	out PHANDLE ThreadHandle, in ACCESS_MASK DesiredAccess, in_opt POBJECT_ATTRIBUTES ObjectAttributes, in HANDLE ProcessHandle, in PVOID StartRoutine, in_opt PVOID Argument, in ULONG CreateFlags, in SIZE_T ZeroBits, in SIZE_T StackSize, in SIZE_T MaximumStackSize, in_opt PVOID AttributeList	undocumented
+ntdll	NtDelayExecution	NTSTATUS	in BOOLEAN Alertable, in PLARGE_INTEGER DelayInterval	undocumented
+ntdll	NtDeleteKey	NTSTATUS	in HANDLE KeyHandle	wdk:km/wdm.h#ZwDeleteKey
+ntdll	NtDuplicateObject	NTSTATUS	in HANDLE SourceProcessHandle, in HANDLE SourceHandle, in_opt HANDLE TargetProcessHandle, out_opt PHANDLE TargetHandle, in ACCESS_MASK DesiredAccess, in ULONG HandleAttributes, in ULONG Options	wdk:km/ntifs.h#ZwDuplicateObject
+ntdll	NtFlushInstructionCache	NTSTATUS	in HANDLE ProcessHandle, in_opt PVOID BaseAddress, in SIZE_T Length	undocumented
+ntdll	NtFreeVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, inout PVOID* BaseAddress, inout PSIZE_T RegionSize, in ULONG FreeType	wdk:km/ntifs.h#NtFreeVirtualMemory
+ntdll	NtGetContextThread	NTSTATUS	in HANDLE ThreadHandle, inout PCONTEXT ThreadContext	undocumented
+ntdll	NtMapViewOfSection	NTSTATUS	in HANDLE SectionHandle, in HANDLE ProcessHandle, inout PVOID* BaseAddress, in ULONG_PTR ZeroBits, in SIZE_T CommitSize, inout_opt PLARGE_INTEGER SectionOffset, inout PSIZE_T ViewSize, in SECTION_INHERIT InheritDisposition, in ULONG AllocationType, in ULONG Win32Protect	wdk:km/wdm.h#ZwMapViewOfSection
+ntdll	NtMapViewOfSectionEx	NTSTATUS	in HANDLE SectionHandle, in HANDLE ProcessHandle, inout PVOID* BaseAddress, inout_opt PLARGE_INTEGER SectionOffset, inout PSIZE_T ViewSize, in ULONG AllocationType, in ULONG PageProtection, inout_opt PMEM_EXTENDED_PARAMETER ExtendedParameters, in ULONG ExtendedParameterCount	wdk:km/wdm.h#ZwMapViewOfSectionEx
+ntdll	NtOpenFile	NTSTATUS	out PHANDLE FileHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes, out PIO_STATUS_BLOCK IoStatusBlock, in ULONG ShareAccess, in ULONG OpenOptions	sdk:um/winternl.h#NtOpenFile
+ntdll	NtOpenKey	NTSTATUS	out PHANDLE KeyHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes	wdk:km/wdm.h#ZwOpenKey
+ntdll	NtOpenProcess	NTSTATUS	out PHANDLE ProcessHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes, in_opt PCLIENT_ID ClientId	wdk:km/ntddk.h#NtOpenProcess
+ntdll	NtOpenSection	NTSTATUS	out PHANDLE SectionHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes	wdk:km/wdm.h#ZwOpenSection
+ntdll	NtOpenThread	NTSTATUS	out PHANDLE ThreadHandle, in ACCESS_MASK DesiredAccess, in POBJECT_ATTRIBUTES ObjectAttributes, in_opt PCLIENT_ID ClientId	undocumented
+ntdll	NtProtectVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, inout PVOID* BaseAddress, inout PSIZE_T RegionSize, in ULONG NewProtect, out PULONG OldProtect	undocumented
+ntdll	NtQueryInformationFile	NTSTATUS	in HANDLE FileHandle, out PIO_STATUS_BLOCK IoStatusBlock, out PVOID FileInformation, in ULONG Length, in FILE_INFORMATION_CLASS FileInformationClass	wdk:km/ntifs.h#NtQueryInformationFile
+ntdll	NtQueryInformationProcess	NTSTATUS	in HANDLE ProcessHandle, in PROCESSINFOCLASS ProcessInformationClass, out PVOID ProcessInformation, in ULONG ProcessInformationLength, out_opt PULONG ReturnLength	sdk:um/winternl.h#NtQueryInformationProcess
+ntdll	NtQueryInformationThread	NTSTATUS	in HANDLE ThreadHandle, in THREADINFOCLASS ThreadInformationClass, out PVOID ThreadInformation, in ULONG ThreadInformationLength, out_opt PULONG ReturnLength	sdk:um/winternl.h#NtQueryInformationThread
+ntdll	NtQueryObject	NTSTATUS	in_opt HANDLE Handle, in OBJECT_INFORMATION_CLASS ObjectInformationClass, out_opt PVOID ObjectInformation, in ULONG ObjectInformationLength, out_opt PULONG ReturnLength	sdk:um/winternl.h#NtQueryObject
+ntdll	NtQuerySystemInformation	NTSTATUS	in SYSTEM_INFORMATION_CLASS SystemInformationClass, out PVOID SystemInformation, in ULONG SystemInformationLength, out_opt PULONG ReturnLength	sdk:um/winternl.h#NtQuerySystemInformation
+ntdll	NtQueryValueKey	NTSTATUS	in HANDLE KeyHandle, in PUNICODE_STRING ValueName, in KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass, out_opt PVOID KeyValueInformation, in ULONG Length, out PULONG ResultLength	wdk:km/wdm.h#ZwQueryValueKey
+ntdll	NtQueryVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, in_opt PVOID BaseAddress, in MEMORY_INFORMATION_CLASS MemoryInformationClass, out PVOID MemoryInformation, in SIZE_T MemoryInformationLength, out_opt PSIZE_T ReturnLength	wdk:km/ntifs.h#NtQueryVirtualMemory
+ntdll	NtQueueApcThread	NTSTATUS	in HANDLE ThreadHandle, in PVOID ApcRoutine, in_opt PVOID ApcArgument1, in_opt PVOID ApcArgument2, in_opt PVOID ApcArgument3	undocumented
+ntdll	NtReadFile	NTSTATUS	in HANDLE FileHandle, in_opt HANDLE Event, in_opt PIO_APC_ROUTINE ApcRoutine, in_opt PVOID ApcContext, out PIO_STATUS_BLOCK IoStatusBlock, out PVOID Buffer, in ULONG Length, in_opt PLARGE_INTEGER ByteOffset, in_opt PULONG Key	wdk:km/ntifs.h#NtReadFile
+ntdll	NtReadVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, in PVOID BaseAddress, out PVOID Buffer, in SIZE_T NumberOfBytesToRead, out_opt PSIZE_T NumberOfBytesRead	undocumented
+ntdll	NtResumeThread	NTSTATUS	in HANDLE ThreadHandle, out_opt PULONG PreviousSuspendCount	undocumented
+ntdll	NtSetContextThread	NTSTATUS	in HANDLE ThreadHandle, in PCONTEXT ThreadContext	undocumented
+ntdll	NtSetInformationFile	NTSTATUS	in HANDLE FileHandle, out PIO_STATUS_BLOCK IoStatusBlock, in PVOID FileInformation, in ULONG Length, in FILE_INFORMATION_CLASS FileInformationClass	wdk:km/ntifs.h#NtSetInformationFile
+ntdll	NtSetInformationProcess	NTSTATUS	in HANDLE ProcessHandle, in PROCESSINFOCLASS ProcessInformationClass, in PVOID ProcessInformation, in ULONG ProcessInformationLength	undocumented
+ntdll	NtSetInformationThread	NTSTATUS	in HANDLE ThreadHandle, in THREADINFOCLASS ThreadInformationClass, in PVOID ThreadInformation, in ULONG ThreadInformationLength	sdk:um/winternl.h#NtSetInformationThread
+ntdll	NtSetValueKey	NTSTATUS	in HANDLE KeyHandle, in PUNICODE_STRING ValueName, in_opt ULONG TitleIndex, in ULONG Type, in_opt PVOID Data, in ULONG DataSize	wdk:km/wdm.h#ZwSetValueKey
+ntdll	NtSuspendThread	NTSTATUS	in HANDLE ThreadHandle, out_opt PULONG PreviousSuspendCount	undocumented
+ntdll	NtTerminateProcess	NTSTATUS	in_opt HANDLE ProcessHandle, in NTSTATUS ExitStatus	wdk:km/ntddk.h#ZwTerminateProcess
+ntdll	NtTerminateThread	NTSTATUS	in_opt HANDLE ThreadHandle, in NTSTATUS ExitStatus	undocumented
+ntdll	NtUnmapViewOfSection	NTSTATUS	in HANDLE ProcessHandle, in_opt PVOID BaseAddress	wdk:km/wdm.h#ZwUnmapViewOfSection
+ntdll	NtWaitForSingleObject	NTSTATUS	in HANDLE Handle, in BOOLEAN Alertable, in_opt PLARGE_INTEGER Timeout	sdk:um/winternl.h#NtWaitForSingleObject
+ntdll	NtWriteFile	NTSTATUS	in HANDLE FileHandle, in_opt HANDLE Event, in_opt PIO_APC_ROUTINE ApcRoutine, in_opt PVOID ApcContext, out PIO_STATUS_BLOCK IoStatusBlock, in PVOID Buffer, in ULONG Length, in_opt PLARGE_INTEGER ByteOffset, in_opt PULONG Key	wdk:km/ntifs.h#NtWriteFile
+ntdll	NtWriteVirtualMemory	NTSTATUS	in HANDLE ProcessHandle, in PVOID BaseAddress, in PVOID Buffer, in SIZE_T NumberOfBytesToWrite, out_opt PSIZE_T NumberOfBytesWritten	undocumented

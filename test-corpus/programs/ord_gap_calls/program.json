@@ -1,0 +1,373 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_calls",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_calls/src/calls.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "clamp_add",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 24
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "scale_then_clamp",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 37
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "normalize_sample",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 53
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "weighted_sum6",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 62
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "blend8",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 70
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "mix_with_calls",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 81
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "apply_binary_op",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 122
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "fold_i32",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": false,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 133
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "sum_of_squares",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 151
+      },
+      "family": "gap_calls"
+    },
+    {
+      "name": "dispatch_sample",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_calls/src/calls.c",
+        "line": 158
+      },
+      "family": "gap_calls"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_calls): a non-forwarding wrapper chain (normalize_sample -> scale_then_clamp -> clamp_add), six and eight arguments passed partly on the stack, callee-saved register pressure across calls, an indirect call through a local table of static functions, a callback parameter (fold_i32) and its internal caller, and tail calls chosen by a kind code. fold_i32 has oracle false: its fourth argument is a code pointer, which needs WP3's callback kind; it is the one export here without a native oracle until then. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

@@ -1,0 +1,196 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_musl_search@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "musl_hcreate",
+      "rva": 4240,
+      "chunks": [
+        {
+          "start": 4240,
+          "size": 94
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_hdestroy",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 52
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_hsearch",
+      "rva": 4400,
+      "chunks": [
+        {
+          "start": 4400,
+          "size": 332
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_insque",
+      "rva": 5072,
+      "chunks": [
+        {
+          "start": 5072,
+          "size": 41
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_remque",
+      "rva": 5120,
+      "chunks": [
+        {
+          "start": 5120,
+          "size": 32
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_tdelete",
+      "rva": 5152,
+      "chunks": [
+        {
+          "start": 5152,
+          "size": 300
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_tdestroy",
+      "rva": 5456,
+      "chunks": [
+        {
+          "start": 5456,
+          "size": 71
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_tfind",
+      "rva": 5536,
+      "chunks": [
+        {
+          "start": 5536,
+          "size": 118
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___tsearch_balance",
+      "rva": 5664,
+      "chunks": [
+        {
+          "start": 5664,
+          "size": 256
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_tsearch",
+      "rva": 5920,
+      "chunks": [
+        {
+          "start": 5920,
+          "size": 488
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_twalk",
+      "rva": 6416,
+      "chunks": [
+        {
+          "start": 6416,
+          "size": 128
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [
+    {
+      "name": "htab",
+      "rva": 12288,
+      "size": 16,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "hsearch.obj",
+      "pointer_fields": [
+        0
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

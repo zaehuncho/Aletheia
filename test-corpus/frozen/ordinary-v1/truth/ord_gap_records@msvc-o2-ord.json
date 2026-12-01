@@ -1,0 +1,181 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_records@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "list_insert_sorted",
+      "rva": 4656,
+      "chunks": [
+        {
+          "start": 4656,
+          "size": 49
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "list_remove_key",
+      "rva": 4720,
+      "chunks": [
+        {
+          "start": 4720,
+          "size": 61
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "list_reverse",
+      "rva": 4784,
+      "chunks": [
+        {
+          "start": 4784,
+          "size": 34
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "grid_cell_value",
+      "rva": 4384,
+      "chunks": [
+        {
+          "start": 4384,
+          "size": 68
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "header_bits_encode",
+      "rva": 4576,
+      "chunks": [
+        {
+          "start": 4576,
+          "size": 73
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "header_bits_check",
+      "rva": 4464,
+      "chunks": [
+        {
+          "start": 4464,
+          "size": 102
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "tagged_value_widen",
+      "rva": 4992,
+      "chunks": [
+        {
+          "start": 4992,
+          "size": 109
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "wire_records_checksum",
+      "rva": 5104,
+      "chunks": [
+        {
+          "start": 5104,
+          "size": 59
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "rect_intersect",
+      "rva": 4832,
+      "chunks": [
+        {
+          "start": 4832,
+          "size": 156
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "array_min_max",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 288
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [
+    {
+      "name": "__isa_available",
+      "rva": 12288,
+      "size": 4,
+      "section": ".data",
+      "origin": "crt",
+      "object": "records.obj",
+      "aliases": [
+        "__isa_available_default"
+      ],
+      "confidence": "approximate",
+      "source": "map"
+    }
+  ],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

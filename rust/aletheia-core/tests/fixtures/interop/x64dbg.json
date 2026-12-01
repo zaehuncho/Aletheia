@@ -1,0 +1,23 @@
+{
+  "aletheia": {
+    "omitted_comments": 1,
+    "sample_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "schema_version": 1
+  },
+  "comments": [
+    {
+      "address": "0x1008",
+      "manual": true,
+      "module": "base.dll",
+      "text": "line 1\nline 2"
+    }
+  ],
+  "labels": [
+    {
+      "address": "0x1008",
+      "manual": true,
+      "module": "base.dll",
+      "text": "ReviewedAlpha"
+    }
+  ]
+}

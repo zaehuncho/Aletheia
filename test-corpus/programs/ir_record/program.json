@@ -1,0 +1,38 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ir_record",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_record.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "update_record",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 24
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od",
+    "msvc-o2"
+  ],
+  "notes": "Field reads and a write through a 24-byte record pointer. Import-free /NOENTRY DLL source, referenced in place from the ir_msvc.rs fixtures."
+}

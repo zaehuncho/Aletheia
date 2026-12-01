@@ -239,7 +239,7 @@ def _structure_score(fa: Tuple[int, int, int], fb: Tuple[int, int, int]) -> floa
 
 def _sig_map(project: "Project", side: str, warnings: List[str]) -> Dict[int, str]:
     try:
-        return signatures.identify_in_pe(project.path, signatures.DEMO_SIGDB)
+        return signatures.identify_known_libraries_in_pe(project.path)
     except Exception as exc:                  # noqa: BLE001
         warnings.append(f"signature identification unavailable for {side} "
                         f"({project.path!r}): {exc!r}")

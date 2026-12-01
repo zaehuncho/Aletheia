@@ -1,0 +1,7 @@
+{
+  "test_fixture": "aletheia-ci-template",
+  "arguments": ["--help"],
+  "findings": [
+    {"fixture_id": "sample-finding", "severity": "informational"}
+  ]
+}

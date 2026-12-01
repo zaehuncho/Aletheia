@@ -1,0 +1,406 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_musl_ctype",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_musl_ctype/src/isalnum.c",
+    "test-corpus/programs/ord_musl_ctype/src/isalpha.c",
+    "test-corpus/programs/ord_musl_ctype/src/isascii.c",
+    "test-corpus/programs/ord_musl_ctype/src/isblank.c",
+    "test-corpus/programs/ord_musl_ctype/src/iscntrl.c",
+    "test-corpus/programs/ord_musl_ctype/src/isdigit.c",
+    "test-corpus/programs/ord_musl_ctype/src/isgraph.c",
+    "test-corpus/programs/ord_musl_ctype/src/islower.c",
+    "test-corpus/programs/ord_musl_ctype/src/isprint.c",
+    "test-corpus/programs/ord_musl_ctype/src/ispunct.c",
+    "test-corpus/programs/ord_musl_ctype/src/isspace.c",
+    "test-corpus/programs/ord_musl_ctype/src/isupper.c",
+    "test-corpus/programs/ord_musl_ctype/src/isxdigit.c",
+    "test-corpus/programs/ord_musl_ctype/src/toascii.c",
+    "test-corpus/programs/ord_musl_ctype/src/tolower.c",
+    "test-corpus/programs/ord_musl_ctype/src/toupper.c",
+    "test-corpus/programs/ord_musl_ctype/exports.c",
+    "test-corpus/programs/ord_musl_ctype/shim/prelude.h"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "isalnum",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isalnum.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isalpha",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isalpha.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isascii",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isascii.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isblank",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isblank.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "iscntrl",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/iscntrl.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isdigit",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isdigit.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isgraph",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isgraph.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "islower",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/islower.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isprint",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isprint.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "ispunct",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/ispunct.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isspace",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isspace.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isupper",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isupper.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "isxdigit",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/isxdigit.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "toascii",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/toascii.c",
+        "line": 4
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "tolower",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/tolower.c",
+        "line": 3
+      },
+      "family": "ctype"
+    },
+    {
+      "name": "toupper",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_ctype/upstream/toupper.c",
+        "line": 3
+      },
+      "family": "ctype"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "musl 1.2.5 src/ctype, the 16 non-wide files (vendored byte for byte, MIT), one wrapper per file under the in-repo shim/prelude.h (design section 1.4). The selected functions keep their upstream names because each file #undefs its own name; MSVC's ctype macros are disabled, so calls between them (isalnum to isalpha and isdigit, ispunct to isgraph and isalnum, tolower to isupper, toupper to islower) are calls to the corpus functions. The __*_l forwarders are compiled but excluded (forwarder) and not exported; weak aliases are not separate functions. Exports are listed in exports.c."
+}

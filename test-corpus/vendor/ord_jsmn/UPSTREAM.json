@@ -1,0 +1,30 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_jsmn",
+  "name": "jsmn",
+  "release": null,
+  "url": "https://github.com/zserge/jsmn",
+  "revision": "25647e692c7906b96ffd2b05ca54c097948e879c",
+  "tag": null,
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "LICENSE",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/zserge/jsmn/25647e692c7906b96ffd2b05ca54c097948e879c/LICENSE",
+      "sha256": "4675b94a50d2afe811c52785463c854f1156056632cce17cc7133939eac8ed55"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/jsmn.h",
+      "path": "jsmn.h",
+      "url": "https://raw.githubusercontent.com/zserge/jsmn/25647e692c7906b96ffd2b05ca54c097948e879c/jsmn.h",
+      "sha256": "c04533e9181e1e33baceb0f55ac449b05145bb936e8c68cc77dfe0d8277514fb"
+    }
+  ],
+  "notes": "Header only; the implementation is compiled with JSMN_API left as extern."
+}

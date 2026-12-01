@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aletheia.oracle v2",
+  "description": "Native oracle record of one ordinary-code corpus variant (corpus WP6; rust/aletheia-corpus/src/oracle/record.rs). Generated output, deterministic: no time, path, or process id; lists in plan or image order; every pointer is a pointer class, never a raw address, except the fixed arena base list and the module's load base. One case per planned (export, case) in plan order; every identity of the program is listed in exports, so oracle:false and unplanned identities are counted, never dropped.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": "aletheia.oracle"},
+    "version": {"const": 2},
+    "corpus": {"type": "string"},
+    "variant": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}@[a-z0-9][a-z0-9_-]{0,63}$"},
+    "mode": {"enum": ["native", "candidate"]},
+    "sources": {"$ref": "#/$defs/sources"},
+    "selection": {"$ref": "#/$defs/selection"},
+    "candidate": {"$ref": "#/$defs/candidate"},
+    "harness": {"$ref": "#/$defs/harness"},
+    "arena": {"$ref": "#/$defs/arena"},
+    "allocator": {"$ref": "#/$defs/allocator"},
+    "module": {"$ref": "#/$defs/module"},
+    "imports": {"type": "array", "items": {"$ref": "#/$defs/import"}},
+    "runtime": {"type": "array", "items": {"$ref": "#/$defs/runtime_module"}},
+    "vcruntime": {"$ref": "#/$defs/vcruntime", "description": "The VCRUNTIME140.dll the child process resolved (Codex decision D1: System32 or the configured Python installation) and its SHA-256, whether or not the fixture imports it; absent only when the child never reported. A paired comparison requires both records to hold it with the same digest."},
+    "fp_initial": {"$ref": "#/$defs/fp_initial"},
+    "baseline": {"$ref": "#/$defs/baseline"},
+    "baseline_matches_image": {"type": "boolean", "description": "The observed baseline equals the one computed from the frozen DLL bytes and the truth."},
+    "exports": {"type": "array", "items": {"$ref": "#/$defs/export"}},
+    "cases": {"type": "array", "items": {"$ref": "#/$defs/case"}},
+    "unavailable": {"type": "string", "description": "Why the whole run has no oracle evidence (arena, refused:<reason>, child_exit, baseline, ...)."},
+    "restarts": {"type": "array", "items": {"type": "string"}, "description": "export/case of each case that ended a child (hang past the per-case timeout, or crash); the next case ran in a fresh child, and a candidate run skips these cases and restarts at the same points."},
+    "summary": {"$ref": "#/$defs/summary"}
+  },
+  "required": ["format", "version", "corpus", "variant", "mode", "sources", "harness", "arena", "allocator", "module", "imports", "runtime", "exports", "cases", "summary"],
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hex": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "u64": {"type": "integer", "minimum": 0},
+    "int": {"type": "integer", "description": "Any integer from i64::MIN to u64::MAX."},
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The frozen inputs the record was made from. The comparator requires both records of a pair to agree on every field, and each to equal the accepted freeze record's value when it is given, before any case is compared (unavailable{mismatched_inputs:<field>} otherwise).",
+      "properties": {
+        "freeze_sha256": {"$ref": "#/$defs/sha256", "description": "SHA-256 of the accepted freeze record test-corpus/frozen/ordinary-v1.json."},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "toolchain_id": {"$ref": "#/$defs/sha256"},
+        "dll_sha256": {"$ref": "#/$defs/sha256"},
+        "truth_sha256": {"$ref": "#/$defs/sha256"},
+        "inputs_sha256": {"$ref": "#/$defs/sha256", "description": "The variant's plan (inputs.json)."},
+        "selection_sha256": {"oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}], "description": "The variant's selection.json; null for a program without one."}
+      },
+      "required": ["freeze_sha256", "manifest_sha256", "toolchain_id", "dll_sha256", "truth_sha256", "inputs_sha256", "selection_sha256"]
+    },
+    "patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rva": {"$ref": "#/$defs/u64"},
+        "hex": {"$ref": "#/$defs/hex"}
+      },
+      "required": ["rva", "hex"]
+    },
+    "selection": {
+      "description": "Native mode only: the identities and cases the run was limited to (a native run of the same case sequence as a partial candidate).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exports": {"type": "array", "items": {"type": "string"}},
+        "cases": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["exports"]
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dll_sha256": {"$ref": "#/$defs/sha256"},
+        "exports": {"type": "array", "items": {"type": "string"}},
+        "cases": {"type": "array", "items": {"type": "string"}},
+        "patched": {"type": "array", "items": {"$ref": "#/$defs/patch"}}
+      },
+      "required": ["dll_sha256", "exports"]
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {"$ref": "#/$defs/u64"},
+        "active_processes": {"$ref": "#/$defs/u64"},
+        "user_time_100ns": {"type": "integer"},
+        "process_memory": {"$ref": "#/$defs/u64"}
+      },
+      "required": ["flags", "active_processes", "user_time_100ns", "process_memory"]
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runner_version": {"$ref": "#/$defs/u64"},
+        "protocol": {"$ref": "#/$defs/u64"},
+        "child_sha256": {"$ref": "#/$defs/sha256"},
+        "probe_sha256": {"$ref": "#/$defs/sha256"},
+        "python": {"type": "string"},
+        "job": {"$ref": "#/$defs/job"},
+        "locale": {"type": "string"}
+      },
+      "required": ["runner_version", "protocol", "child_sha256", "probe_sha256"]
+    },
+    "arena": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bases": {"type": "array", "items": {"type": "string", "pattern": "^0x[0-9a-f]{16}$"}},
+        "base_index": {"$ref": "#/$defs/u64"},
+        "reserve": {"$ref": "#/$defs/u64"},
+        "plan_bytes": {"$ref": "#/$defs/u64"},
+        "scratch_offset": {"$ref": "#/$defs/u64"},
+        "scratch_bytes": {"$ref": "#/$defs/u64"},
+        "heap_offset": {"$ref": "#/$defs/u64"},
+        "heap_bytes": {"$ref": "#/$defs/u64"},
+        "guard_fill": {"type": "integer", "minimum": 0, "maximum": 255}
+      },
+      "required": ["bases", "reserve", "plan_bytes", "scratch_offset", "scratch_bytes", "heap_offset", "heap_bytes", "guard_fill"]
+    },
+    "allocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "bump"},
+        "version": {"const": 1},
+        "alignment": {"$ref": "#/$defs/u64"},
+        "malloc_fill": {"type": "integer", "minimum": 0, "maximum": 255},
+        "free_fill": {"type": "integer", "minimum": 0, "maximum": 255},
+        "rules": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["kind", "version", "alignment", "malloc_fill", "free_fill", "rules"]
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preferred_base": {"$ref": "#/$defs/u64"},
+        "image_size": {"$ref": "#/$defs/u64"}
+      },
+      "required": ["preferred_base", "image_size"]
+    },
+    "import": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {"enum": ["module", "candidate", "candidate_dispatch"], "description": "candidate_dispatch: a slot of the candidate's import dispatch table, filled with the module copy's interposed import of this dll!symbol."},
+        "dll": {"type": "string"},
+        "symbol": {"type": "string"},
+        "disposition": {"enum": ["forward", "log", "heap"]},
+        "module": {"type": "string"},
+        "location": {"enum": ["system32", "python"]}
+      },
+      "required": ["image", "dll", "symbol", "disposition"]
+    },
+    "runtime_module": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "module": {"type": "string"},
+        "location": {"enum": ["system32", "python"]},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "required": ["module", "location", "sha256"]
+    },
+    "vcruntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "module": {"const": "vcruntime140.dll"},
+        "location": {"enum": ["system32", "python"]},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "required": ["module", "location", "sha256"]
+    },
+    "fp_initial": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mxcsr": {"$ref": "#/$defs/u64"},
+        "x87_control": {"$ref": "#/$defs/u64"}
+      },
+      "required": ["mxcsr", "x87_control"]
+    },
+    "pointer": {
+      "description": "A pointer class (frozen README section 2).",
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "null"}}, "required": ["class"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "arena"}, "offset": {"$ref": "#/$defs/u64"}}, "required": ["class", "offset"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "heap"}, "alloc": {"$ref": "#/$defs/u64"}, "offset": {"$ref": "#/$defs/u64"}}, "required": ["class", "alloc", "offset"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "module"}, "rva": {"$ref": "#/$defs/u64"}, "object": {"type": "string"}, "object_offset": {"$ref": "#/$defs/u64"}}, "required": ["class", "rva"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "code"}, "export": {"type": "string"}}, "required": ["class", "export"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "code_internal"}}, "required": ["class"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "stack"}, "buffer": {"$ref": "#/$defs/u64"}, "offset": {"$ref": "#/$defs/u64"}}, "required": ["class", "buffer", "offset"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "callback"}, "id": {"type": "string"}}, "required": ["class", "id"]},
+        {"type": "object", "additionalProperties": false, "properties": {"class": {"const": "unmatched"}}, "required": ["class"]}
+      ]
+    },
+    "pointer_field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": {"$ref": "#/$defs/u64"},
+        "value": {"$ref": "#/$defs/pointer"}
+      },
+      "required": ["at", "value"]
+    },
+    "data_state": {
+      "description": "A declared object (name) or an undeclared writable range (no name): bytes with pointer fields zeroed, and the fields classified.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "origin": {"enum": ["corpus", "literal", "compiler", "crt", "linker"]},
+        "rva": {"$ref": "#/$defs/u64"},
+        "hex": {"$ref": "#/$defs/hex"},
+        "pointers": {"type": "array", "items": {"$ref": "#/$defs/pointer_field"}}
+      },
+      "required": ["rva", "hex"]
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "objects": {"type": "array", "items": {"$ref": "#/$defs/data_state"}},
+        "gaps": {"type": "array", "items": {"$ref": "#/$defs/data_state"}}
+      },
+      "required": ["sha256", "objects", "gaps"]
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "oracle": {"type": "boolean"},
+        "planned_cases": {"$ref": "#/$defs/u64"},
+        "status": {"enum": ["planned", "no_oracle", "no_plan", "not_selected"]}
+      },
+      "required": ["name", "oracle", "planned_cases", "status"]
+    },
+    "byte_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "offset": {"$ref": "#/$defs/u64"},
+        "hex": {"$ref": "#/$defs/hex", "maxLength": 8192, "description": "At most 4096 bytes; the runs of one diff list at most 4096 bytes in all, and each run lies inside the arena reservation (checked by the reader)."}
+      },
+      "required": ["offset", "hex"]
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {"type": "boolean"},
+        "digest": {"$ref": "#/$defs/sha256"},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/byte_run"}, "maxItems": 64},
+        "truncated": {"type": "boolean"},
+        "module_words": {"type": "array", "items": {"$ref": "#/$defs/u64"}, "maxItems": 64, "description": "Arena offsets of changed 8-byte words that held an address inside the fixture image, written in preferred-base form because each child gets its own module load base; their offsets are also part of digest and masked_digest (protocol 5), and the comparator requires the same list on both sides."},
+        "masked_digest": {"$ref": "#/$defs/sha256", "description": "With module_words: the digest with those words zeroed (cross-variant control only)."}
+      },
+      "required": ["changed", "digest", "runs", "truncated"]
+    },
+    "module_data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {"type": "array", "items": {"$ref": "#/$defs/data_state"}},
+        "undeclared": {"type": "array", "items": {"$ref": "#/$defs/data_state"}}
+      },
+      "required": ["changed", "undeclared"]
+    },
+    "event_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "int": {"$ref": "#/$defs/int"},
+        "ptr": {"$ref": "#/$defs/pointer"},
+        "data": {"$ref": "#/$defs/hex"},
+        "after": {"$ref": "#/$defs/hex"},
+        "after_ptr": {"$ref": "#/$defs/pointer"},
+        "state": {"enum": ["invalid", "freed"]}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["import", "callback"]},
+        "name": {"type": "string"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/event_value"}},
+        "result": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/event_value"}]}
+      },
+      "required": ["kind", "name", "args"]
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {"$ref": "#/$defs/u64"},
+        "digest": {"$ref": "#/$defs/sha256"},
+        "listed": {"type": "array", "items": {"$ref": "#/$defs/event"}, "maxItems": 256},
+        "truncated": {"type": "boolean"}
+      },
+      "required": ["count", "digest", "listed", "truncated"]
+    },
+    "fp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mxcsr_before": {"$ref": "#/$defs/u64"},
+        "mxcsr_after": {"$ref": "#/$defs/u64"},
+        "x87_before": {"$ref": "#/$defs/u64"},
+        "x87_after": {"$ref": "#/$defs/u64"}
+      },
+      "required": ["mxcsr_before", "mxcsr_after", "x87_before", "x87_after"]
+    },
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {"$ref": "#/$defs/u64"},
+        "during": {"type": "string"},
+        "access": {"enum": ["read", "write"]},
+        "address": {"$ref": "#/$defs/pointer"}
+      },
+      "required": ["code", "during"]
+    },
+    "return": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"const": "none"}}, "required": ["kind"]},
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"const": "void"}}, "required": ["kind"]},
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"const": "int"}, "value": {"$ref": "#/$defs/int"}}, "required": ["kind", "value"]},
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"const": "pointer"}, "value": {"$ref": "#/$defs/pointer"}, "cstr": {"$ref": "#/$defs/hex"}}, "required": ["kind", "value"]},
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"const": "record"}, "hex": {"$ref": "#/$defs/hex"}}, "required": ["kind", "hex"]}
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "return": {"$ref": "#/$defs/return"},
+        "memory": {"$ref": "#/$defs/memory"},
+        "module_data": {"$ref": "#/$defs/module_data"},
+        "events": {"$ref": "#/$defs/events"},
+        "fp": {"$ref": "#/$defs/fp"},
+        "fault": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fault"}]},
+        "limits": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["return", "memory", "module_data", "events", "fp", "limits"]
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "export": {"type": "string"},
+        "case": {"type": "string"},
+        "status": {"enum": ["recorded", "unavailable"]},
+        "reason": {"type": "string"},
+        "result": {"$ref": "#/$defs/result"}
+      },
+      "required": ["export", "case", "status"]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identities": {"$ref": "#/$defs/u64"},
+        "planned_cases": {"$ref": "#/$defs/u64"},
+        "recorded": {"$ref": "#/$defs/u64"},
+        "unavailable": {"type": "object", "additionalProperties": {"$ref": "#/$defs/u64"}},
+        "faults": {"$ref": "#/$defs/u64"},
+        "unvalidated": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["identities", "planned_cases", "recorded", "unavailable", "faults", "unvalidated"]
+    }
+  }
+}

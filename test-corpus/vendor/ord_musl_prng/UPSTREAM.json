@@ -1,0 +1,100 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_musl_prng",
+  "name": "musl",
+  "release": "1.2.5",
+  "url": "https://git.musl-libc.org/git/musl",
+  "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+  "tag": "v1.2.5",
+  "archive": {
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "root": "musl-1.2.5"
+  },
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "COPYRIGHT",
+      "path": "COPYRIGHT",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/__rand48_step.c",
+      "path": "src/prng/__rand48_step.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "32260343465e08c7bafc5c123b839caba579151ac4356f6956f47de0cea09555"
+    },
+    {
+      "file": "upstream/__seed48.c",
+      "path": "src/prng/__seed48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "d44bf00112baded1de6b8b9d9669e5f3523312cb3d1335fe7dec02f27841c792"
+    },
+    {
+      "file": "upstream/drand48.c",
+      "path": "src/prng/drand48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8154c6a6b983cd888fe64adc2fe90dfe9893b15c7697bd491b5130343b8b5f17"
+    },
+    {
+      "file": "upstream/lcong48.c",
+      "path": "src/prng/lcong48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "341575a33c1e29e53019acccf9a3007effe611d12c794a34cf0ca444869e111a"
+    },
+    {
+      "file": "upstream/lrand48.c",
+      "path": "src/prng/lrand48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "6202df382cf2eb7dc754df6253acbf2289dc9c83defd36cb1c3d9626d7abeec6"
+    },
+    {
+      "file": "upstream/mrand48.c",
+      "path": "src/prng/mrand48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3bc15038791113ab381e10280aec7fabd4e06487c0f3342b746b5a0bc6fe7e6d"
+    },
+    {
+      "file": "upstream/rand.c",
+      "path": "src/prng/rand.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "83ac507f40f71ce90477290ca255dffb91e4256226616e46fa044ad1b136c24d"
+    },
+    {
+      "file": "upstream/rand_r.c",
+      "path": "src/prng/rand_r.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "e24467fe56ce76bccce85c2766bbb34d7dc1de44bbbd5f8b77cf347af3957c92"
+    },
+    {
+      "file": "upstream/random.c",
+      "path": "src/prng/random.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3a47a757115e2a2ea7b1242a0000100ad802c27c2a398b4d8b8360d768780209"
+    },
+    {
+      "file": "upstream/seed48.c",
+      "path": "src/prng/seed48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "662e5dc3e19be239075909acd0e67c4d26e1020e6e3c53d5fea03048088526de"
+    },
+    {
+      "file": "upstream/srand48.c",
+      "path": "src/prng/srand48.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "6fba902ca7dba095d78543a56a274e6b2888a04167800c3242771c4d60271d42"
+    },
+    {
+      "file": "upstream/rand48.h",
+      "path": "src/prng/rand48.h",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "38edfabff2e72a7ce539f395bbbb7fe5992425227d32542bc8f9a2dbfef92a27"
+    }
+  ],
+  "notes": "Files copied unmodified from the musl 1.2.5 release tarball. Directory-local headers included by quotes are vendored beside the sources; musl's internal and public headers are replaced by in-repo shim headers (ordinary-corpus design section 1.4), not vendored. drand48.c is vendored so its floating-point exclusion can be checked."
+}

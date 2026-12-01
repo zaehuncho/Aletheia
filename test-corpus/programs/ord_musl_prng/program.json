@@ -1,0 +1,339 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_musl_prng",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_musl_prng/src/__rand48_step.c",
+    "test-corpus/programs/ord_musl_prng/src/__seed48.c",
+    "test-corpus/programs/ord_musl_prng/src/lcong48.c",
+    "test-corpus/programs/ord_musl_prng/src/lrand48.c",
+    "test-corpus/programs/ord_musl_prng/src/mrand48.c",
+    "test-corpus/programs/ord_musl_prng/src/rand.c",
+    "test-corpus/programs/ord_musl_prng/src/rand_r.c",
+    "test-corpus/programs/ord_musl_prng/src/random.c",
+    "test-corpus/programs/ord_musl_prng/src/seed48.c",
+    "test-corpus/programs/ord_musl_prng/src/srand48.c",
+    "test-corpus/programs/ord_musl_prng/exports.c",
+    "test-corpus/programs/ord_musl_prng/shim/features.h",
+    "test-corpus/programs/ord_musl_prng/shim/fork_impl.h",
+    "test-corpus/programs/ord_musl_prng/shim/lock.h",
+    "test-corpus/programs/ord_musl_prng/shim/prelude.h"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "musl___rand48_step",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/__rand48_step.c",
+        "line": 4
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_lcong48",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/lcong48.c",
+        "line": 5
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_nrand48",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/lrand48.c",
+        "line": 5
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_lrand48",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/lrand48.c",
+        "line": 10
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_jrand48",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/mrand48.c",
+        "line": 5
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_mrand48",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/mrand48.c",
+        "line": 10
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_srand",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/rand.c",
+        "line": 6
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_rand",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/rand.c",
+        "line": 11
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_rand_r",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/rand_r.c",
+        "line": 12
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_srandom",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/random.c",
+        "line": 67
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_initstate",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/random.c",
+        "line": 73
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_setstate",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/random.c",
+        "line": 97
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_random",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/random.c",
+        "line": 107
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_seed48",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/seed48.c",
+        "line": 5
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_srand48",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_prng/upstream/srand48.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "musl 1.2.5 src/prng (vendored byte for byte, MIT) without drand48.c (erand48 and drand48 are floating point), one wrapper per file under shim/prelude.h, which renames every selected function to musl_<name> (no collision with the C runtime's rand and srand declarations); __seed48.c is built for the shared rand48 state. random.c's LOCK and UNLOCK are no-ops (shim/lock.h): the oracle child is single-threaded (design section 1.3). C long is 32 bits under Win64, so the long-returning functions return 32-bit signed ints. Exports are listed in exports.c."
+}

@@ -47,9 +47,17 @@ construction), never runs the sample. ``identify_in_pe`` composes with
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+from functools import cache
+from importlib.resources import files
+from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+
+if TYPE_CHECKING:
+    from aletheia.disasm import DisasmResult
+    from aletheia.pe import PEInfo
 
 ReadCode = Callable[[int, int], bytes]
 
@@ -333,10 +341,7 @@ class FuncSignature:
         return len(code) >= self.nbytes and self._compiled.match(code) is not None
 
 
-# A TINY demo database so the mechanism is exercised end-to-end. These are
-# generic compiler idioms, deliberately named demo_* -- they prove the matcher
-# works, they do NOT identify real library functions. A production DB (and a
-# .sig/.pat importer) is the documented follow-on.
+# Sample patterns for callers exercising the legacy wildcard matcher.
 DEMO_SIGDB: List[FuncSignature] = [
     # push rbp; mov rbp, rsp -- the classic frame-pointer prologue.
     FuncSignature(name="demo_frame_prologue", pattern="55 48 89 E5"),
@@ -408,6 +413,60 @@ def identify_in_pe(path: str, sigdb: List[FuncSignature]) -> Dict[int, str]:
         return b""
 
     return identify_functions(read_code, starts, sigdb)
+
+
+@cache
+def _library_fingerprints():
+    catalog = json.loads(files("aletheia").joinpath("data", "msvc-library-fingerprints.json").read_text("utf-8"))
+    if catalog["schema"] != 1 or catalog["machine"] != 0x8664:
+        raise ValueError("unsupported MSVC fingerprint catalog")
+    index = {}
+    for head, length, digest, name, _, _ in catalog["records"]:
+        index.setdefault(head, {}).setdefault(length, {}).setdefault(digest, set()).add(name)
+    return index
+
+
+def identify_known_libraries(data: bytes, info: "PEInfo", dis: "DisasmResult") -> Dict[int, str]:
+    """Match complete MSVC x64 reference bodies at entries in a decoded view."""
+    if not info.ok or info.machine != 0x8664 or info.arch != "x64":
+        return {}
+    candidates = {dis.entry}
+    candidates.update(ins.target for ins in dis.instructions.values()
+                      if ins.is_call and ins.target is not None)
+    index = _library_fingerprints()
+    results = {}
+    for address in sorted(candidates.intersection(dis.instructions)):
+        rva = address - info.image_base
+        sections = [section for section in info.sections if section.contains_rva(rva)]
+        if len(sections) != 1 or not sections[0].executable:
+            continue
+        section = sections[0]
+        delta = rva - section.vaddr
+        if not section.raw_ptr or delta + 32 > section.raw_size:
+            continue
+        start = section.raw_ptr + delta
+        available = min(section.raw_size - delta, len(data) - start)
+        if available < 32:
+            continue
+        head = hashlib.sha256(data[start:start + 32]).hexdigest()[:16]
+        names = set()
+        for size, fingerprints in index.get(head, {}).items():
+            if size <= available:
+                digest = hashlib.sha256(data[start:start + size]).hexdigest()
+                names.update(fingerprints.get(digest, ()))
+        if len(names) == 1:
+            results[address] = names.pop()
+    return results
+
+
+def identify_known_libraries_in_pe(path: str) -> Dict[int, str]:
+    """Find built-in library matches for the static Python comparison flow."""
+    from aletheia import pe
+    from aletheia.disasm import disasm_pe
+
+    with open(path, "rb") as sample:
+        data = sample.read()
+    return identify_known_libraries(data, pe.parse_bytes(data), disasm_pe(path))
 
 
 # ===========================================================================

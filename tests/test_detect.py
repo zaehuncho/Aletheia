@@ -112,6 +112,14 @@ def test_lethe_magic_detected():
     assert any("LETHE01" in s for s in v.signals)
 
 
-def test_import_elision_signal():
-    v = analyze(_pe([_sec(".text", 6.5, x=True)], imports=0))
-    assert any("no import table" in s for s in v.signals)
+@pytest.mark.parametrize(("dll", "entry"), [(False, 0x1000), (True, 0)])
+def test_import_free_image_reports_imports_without_a_packed_verdict(dll, entry):
+    raw = _make_pe(b"\x31\xc0\xc3", b"\0" * 32, dll=dll, entry=entry)
+    pe = parse_bytes(raw)
+    assert pe.ok and pe.import_func_count == 0
+    verdict = analyze(pe, raw)
+    assert verdict.signals == ["no regular import functions observed"]
+    assert verdict.confidence == 0 and not verdict.packed
+
+    pe.sections[0].writable = True
+    assert analyze(pe, raw).packed

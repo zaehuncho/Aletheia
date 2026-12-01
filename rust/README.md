@@ -24,7 +24,7 @@ rust/
     src-tauri/             Rust half of the Tauri app
       Cargo.toml           depends on aletheia-core (path dep)
       src/lib.rs           IPC commands: parse_pe, engine_info
-      tauri.conf.json      identifier com.aletheia.dev, 1200x800 window
+      tauri.conf.json      identifier com.zaehuncho.aletheia, 1400x900 window
 ```
 
 ## Build + run

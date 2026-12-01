@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Exports of ord_zlib_inflate (ordinary-code corpus, design section 1.4): one
+ * /EXPORT per program.json export, in the same order. Generated from
+ * test-corpus/vendor/ord_zlib_inflate/selection.json; a crate test checks that this
+ * list and program.json agree.
+ */
+#pragma comment(linker, "/EXPORT:adler32_z")
+#pragma comment(linker, "/EXPORT:get_crc_table")
+#pragma comment(linker, "/EXPORT:crc32_z")
+#pragma comment(linker, "/EXPORT:crc32_combine64")
+#pragma comment(linker, "/EXPORT:crc32_combine_gen64")
+#pragma comment(linker, "/EXPORT:crc32_combine_op")
+#pragma comment(linker, "/EXPORT:inflateResetKeep")
+#pragma comment(linker, "/EXPORT:inflateReset")
+#pragma comment(linker, "/EXPORT:inflateReset2")
+#pragma comment(linker, "/EXPORT:inflateInit2_")
+#pragma comment(linker, "/EXPORT:inflateInit_")
+#pragma comment(linker, "/EXPORT:inflatePrime")
+#pragma comment(linker, "/EXPORT:inflate")
+#pragma comment(linker, "/EXPORT:inflateEnd")
+#pragma comment(linker, "/EXPORT:inflateGetDictionary")
+#pragma comment(linker, "/EXPORT:inflateSetDictionary")
+#pragma comment(linker, "/EXPORT:inflateGetHeader")
+#pragma comment(linker, "/EXPORT:inflateSync")
+#pragma comment(linker, "/EXPORT:inflateSyncPoint")
+#pragma comment(linker, "/EXPORT:inflateCopy")
+#pragma comment(linker, "/EXPORT:inflateUndermine")
+#pragma comment(linker, "/EXPORT:inflateValidate")
+#pragma comment(linker, "/EXPORT:inflateMark")
+#pragma comment(linker, "/EXPORT:inflateCodesUsed")
+#pragma comment(linker, "/EXPORT:inflateBackInit_")
+#pragma comment(linker, "/EXPORT:inflateBack")
+#pragma comment(linker, "/EXPORT:inflateBackEnd")
+#pragma comment(linker, "/EXPORT:inflate_table")
+#pragma comment(linker, "/EXPORT:inflate_fast")
+#pragma comment(linker, "/EXPORT:zlibVersion")
+#pragma comment(linker, "/EXPORT:zlibCompileFlags")
+#pragma comment(linker, "/EXPORT:zError")
+#pragma comment(linker, "/EXPORT:zmemcpy")
+#pragma comment(linker, "/EXPORT:zmemcmp")
+#pragma comment(linker, "/EXPORT:zmemzero")

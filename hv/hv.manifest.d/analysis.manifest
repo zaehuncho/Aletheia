@@ -1,0 +1,16 @@
+# hv.manifest.d/analysis.manifest -- files owned by role L (analysis logic).
+#
+# Edited only by role L. Syntax and class meanings: tools/read_manifest.ps1.
+#   <path relative to hv/>  owner=L  class=<ROOT|PASSIVE|PURE|HOSTABLE|TOOL>[+...]  [legacy=1]  [test=<suite>]  [id=<n>]
+# File ids of role L: 128-159.
+#
+# State after HV-P1b: include/hv/analysis.h exists (first version written by the HV-P1 agent;
+# shape agreed with C at M0, design/08-build-plan.md 1.1). It declares HV_ANALYSIS_OPS and
+# the table g_hv_an_ops that role L defines. No source of role L exists yet: until HV-P8
+# core runs with g_hv_an_none (src/core/exit_core.c). The pre-rebuild scaffold of the
+# write-then-execute seam (vmi_on_ept_violation, vmi_on_page_fault) is in src/core/vmi.c,
+# owned by C, and is rewritten as src/analysis/watch_sm.c.
+
+hv.manifest.d/analysis.manifest  owner=L  class=TOOL
+
+include/hv/analysis.h            owner=L  class=PURE

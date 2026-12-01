@@ -1,0 +1,417 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_xxhash",
+  "license": "BSD-2-Clause",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_xxhash/src/xxhash.c",
+    "test-corpus/programs/ord_xxhash/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "XXH_versionNumber",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 2888
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3180
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_createState",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3203
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_freeState",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3208
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_copyState",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3215
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_reset",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3221
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_update",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3232
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_digest",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3278
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_canonicalFromHash",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3297
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3678
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_createState",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3700
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_freeState",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3705
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_copyState",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3712
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_reset",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3718
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_update",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3728
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_digest",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3773
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_canonicalFromHash",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_xxhash/upstream/xxhash.h",
+        "line": 3792
+      },
+      "family": "checksum_hash"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "xxHash 0.8.3 xxhash.h (vendored byte for byte, BSD-2-Clause), header-only, compiled through the wrapper src/xxhash.c with XXH_IMPLEMENTATION, XXH_STATIC_LINKING_ONLY, and XXH_NO_XXH3 (XXH32 and XXH64 only). XXH*_createState and XXH*_freeState call malloc and free; at /Od MSVC calls _rotl, _rotl64, and _byteswap_* through the C runtime. XXH*_hashFromCanonical are excluded (forwarder). Family checksum_hash. Exports are listed in exports.c."
+}

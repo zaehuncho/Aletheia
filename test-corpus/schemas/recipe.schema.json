@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aletheia.recipe v1",
+  "description": "A corpus build recipe: test-corpus/recipes/<id>.json. Authored input: unknown fields are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "aletheia.recipe"
+    },
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "tier": {
+      "enum": [
+        "A",
+        "B",
+        "local"
+      ]
+    },
+    "target": {
+      "$ref": "#/$defs/target"
+    },
+    "toolchain": {
+      "$ref": "#/$defs/toolchain"
+    },
+    "link_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "maxItems": 128,
+      "description": "Linker arguments and libraries, kept apart from toolchain.flags (corpus WP3); absent in older recipes."
+    },
+    "transform": {
+      "$ref": "#/$defs/transform"
+    },
+    "deterministic": {
+      "type": "boolean"
+    },
+    "produces_pdb": {
+      "type": "boolean"
+    },
+    "needs_network": {
+      "type": "boolean"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "tier",
+    "target",
+    "toolchain",
+    "deterministic",
+    "produces_pdb",
+    "needs_network"
+  ],
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "pe",
+            "elf",
+            "macho",
+            "wasm",
+            "cil",
+            "pyc",
+            "script"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "x64",
+            "x86",
+            "arm64",
+            "armv7",
+            "riscv64",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "format",
+        "arch"
+      ]
+    },
+    "toolchain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "msvc",
+            "clang-cl",
+            "ml64",
+            "ml",
+            "clang",
+            "gcc",
+            "go",
+            "rustc",
+            "dotnet",
+            "python",
+            "midl",
+            "generator",
+            "external"
+          ]
+        },
+        "min_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "kind",
+        "min_version",
+        "flags"
+      ]
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 128
+        },
+        "sha256_of_tool": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "tool",
+        "version",
+        "args",
+        "sha256_of_tool"
+      ],
+      "description": "Third-party binary transform applied after the build."
+    }
+  }
+}

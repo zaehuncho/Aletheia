@@ -1,0 +1,48 @@
+{
+  "format": "aletheia.recipe",
+  "version": 1,
+  "id": "msvc-o2-ord",
+  "tier": "A",
+  "target": {
+    "format": "pe",
+    "arch": "x64"
+  },
+  "toolchain": {
+    "kind": "msvc",
+    "min_version": "14.44",
+    "flags": [
+      "/nologo",
+      "/c",
+      "/O2",
+      "/GS-",
+      "/Zl",
+      "/Z7",
+      "/std:c17",
+      "/W3",
+      "/DNDEBUG",
+      "/Brepro"
+    ]
+  },
+  "link_flags": [
+    "/NOLOGO",
+    "/DLL",
+    "/NOENTRY",
+    "/NODEFAULTLIB",
+    "/MACHINE:X64",
+    "/INCREMENTAL:NO",
+    "/NOIMPLIB",
+    "/Brepro",
+    "/OPT:REF",
+    "/OPT:NOICF",
+    "/MAP",
+    "/DEBUG:FULL",
+    "/PDB:{stem}.pdb",
+    "/PDBALTPATH:%_PDB%",
+    "vcruntime.lib",
+    "ucrt.lib"
+  ],
+  "deterministic": true,
+  "produces_pdb": true,
+  "needs_network": false,
+  "notes": "Ordinary-code corpus (Tier 1 exit bar; corpus design section 3, WP4): MSVC x64 C at /O2, one object per listed .c source, one /NOENTRY DLL per program, built by rust/aletheia-corpus/src/build/msvc.rs. Compiler flags are toolchain.flags; linker flags are link_flags, kept apart. The driver adds only /Fo<object>, the source path, /I<dir> for each directory holding a listed .h source, and /OUT:<program>.dll; {stem} in link_flags is the program id; vcruntime.lib and ucrt.lib are resolved in the toolset's lib/x64 and the Windows SDK's ucrt/x64 and passed by absolute path, and LIB is not used. INCLUDE is MSVC include and the SDK ucrt, shared, and um. /OPT:REF /OPT:NOICF are pinned because /DEBUG changes the /OPT defaults and ICF would fold distinct identities onto one RVA. Imports are limited to the explicit C runtime allowlist in the driver (Codex decision D1). min_version is the MSVC toolset recorded on the development machine (14.44.35207), not a verified minimum. Deterministic: two clean builds in different directories give identical DLL and MAP bytes and the same .text as a build without /Z7 and /DEBUG (WP4 acceptance); PDB bytes differ and are never locked."
+}

@@ -1,0 +1,82 @@
+# Module names that API-hashing resolvers compare against (suite plan T02-P3).
+#
+# Hand-written. One module file name per line: lowercase printable ASCII with
+# its extension, as a loader's module list spells it once case is folded.
+# Lines starting with `#` and blank lines are ignored. `api::hash` hashes each
+# name on its own with every spec's name form, so a resolver that hashes
+# `kernel32.dll` (or `KERNEL32.DLL` under an upper-case spec) is matched. The
+# export names come from the Win32 metadata catalog, not from this list.
+
+# Core user-mode runtime
+ntdll.dll
+kernel32.dll
+kernelbase.dll
+ucrtbase.dll
+msvcrt.dll
+vcruntime140.dll
+msvcp140.dll
+
+# User interface and graphics
+user32.dll
+gdi32.dll
+comctl32.dll
+comdlg32.dll
+shell32.dll
+shlwapi.dll
+shcore.dll
+uxtheme.dll
+dwmapi.dll
+winmm.dll
+
+# Security, services, and accounts
+advapi32.dll
+sechost.dll
+secur32.dll
+sspicli.dll
+samlib.dll
+netapi32.dll
+userenv.dll
+wtsapi32.dll
+wintrust.dll
+amsi.dll
+
+# Cryptography
+crypt32.dll
+cryptsp.dll
+bcrypt.dll
+ncrypt.dll
+cryptbase.dll
+
+# COM and RPC
+ole32.dll
+oleaut32.dll
+combase.dll
+rpcrt4.dll
+
+# Networking
+ws2_32.dll
+wsock32.dll
+mswsock.dll
+wininet.dll
+winhttp.dll
+urlmon.dll
+iphlpapi.dll
+dnsapi.dll
+mpr.dll
+wldap32.dll
+
+# Processes, debugging, and system information
+psapi.dll
+dbghelp.dll
+imagehlp.dll
+version.dll
+setupapi.dll
+cfgmgr32.dll
+powrprof.dll
+fltlib.dll
+cabinet.dll
+winspool.drv
+
+# Kernel mode
+ntoskrnl.exe
+hal.dll

@@ -1,0 +1,3 @@
+[fixtures.ir-nested-switch]
+recipe = "msvc-x64-dll"
+source = "rust/aletheia-core/tests/fixtures/ir_nested_switch.c"

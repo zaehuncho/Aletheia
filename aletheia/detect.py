@@ -108,11 +108,10 @@ def analyze(pe: PEInfo, raw: Optional[bytes] = None) -> Verdict:
         signals.append("entry point maps to no section (out of bounds)")
         score += 0.4
 
-    # Import elision: a real program links dozens of functions; a stub loader
-    # that resolves imports itself ships with almost none.
-    if pe.import_func_count == 0 and not pe.is_dotnet:
-        signals.append("no import table (imports fully elided/resolved at runtime)")
-        score += 0.5
+    # Ordinary freestanding code and incomplete import tables can both have
+    # zero decoded imports. Keep the observation without adding to the score.
+    if pe.import_func_count == 0 and pe.ok and not pe.is_dotnet:
+        signals.append("no regular import functions observed")
     elif 0 < pe.import_func_count <= 8:
         signals.append(f"very few imports ({pe.import_func_count} functions "
                        f"from {len(pe.import_dlls)} DLL(s)) - possible elision")

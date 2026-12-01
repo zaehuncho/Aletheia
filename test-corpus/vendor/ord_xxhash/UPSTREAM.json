@@ -1,0 +1,30 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_xxhash",
+  "name": "xxHash",
+  "release": "0.8.3",
+  "url": "https://github.com/Cyan4973/xxHash",
+  "revision": "e626a72bc2321cd320e953a0ccf1584cad60f363",
+  "tag": "v0.8.3",
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "BSD-2-Clause",
+  "license_files": [
+    {
+      "file": "LICENSE",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/Cyan4973/xxHash/e626a72bc2321cd320e953a0ccf1584cad60f363/LICENSE",
+      "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/xxhash.h",
+      "path": "xxhash.h",
+      "url": "https://raw.githubusercontent.com/Cyan4973/xxHash/e626a72bc2321cd320e953a0ccf1584cad60f363/xxhash.h",
+      "sha256": "17973c0dc49d9854ca26caa191f0e12f7a424b68858d9a78de3860d959d85e4b"
+    }
+  ],
+  "notes": "Header only, built with XXH_NO_XXH3, XXH_IMPLEMENTATION, and XXH_STATIC_LINKING_ONLY. The repository's GPL-2.0 command-line sources are not vendored; LICENSE at this revision is the BSD-2-Clause library licence."
+}

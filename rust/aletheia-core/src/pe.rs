@@ -6,7 +6,7 @@
 //!
 //! Correctness contract: for every real PE on disk the parsed shape must match
 //! `pe.parse_bytes()` from the Python side field-for-field. Tests below spot-
-//! check this; `tests/parity_notepad.rs` cross-checks against a real binary.
+//! check this; `tests/parity_notepad.rs` cross-checks deterministic shared fixtures.
 //!
 //! Design pillars (same as Python):
 //! - Fails closed on hostile input. Every parser returns `Result` with a
@@ -14,7 +14,16 @@
 //! - No external PE crates. We own the layout knowledge, exactly like the
 //!   Python side does.
 
+use crate::cancellation::{Cancellation, Cancelled};
 use serde::{Deserialize, Serialize};
+
+pub mod codeview;
+pub mod cxx_eh;
+pub mod function_catalog;
+mod image;
+pub mod metadata;
+pub mod seh;
+pub mod unwind;
 
 // ---------------------------------------------------------------------------
 // PeInfo + Section public shapes
@@ -30,6 +39,10 @@ pub struct PeInfo {
     pub is_dotnet: bool,
     pub entry_rva: u32,
     pub image_base: u64,
+    #[serde(default)]
+    pub size_of_image: u32,
+    #[serde(default)]
+    pub size_of_headers: u32,
     pub machine: u16,
     pub n_sections: u16,
 
@@ -71,9 +84,10 @@ impl Section {
         s
     }
 
-    /// True iff `rva` is inside this section's virtual range.
+    /// True iff `rva` is inside the section's virtual-or-raw extent.
+    /// This does not imply that the address has file backing.
     pub fn contains_rva(&self, rva: u32) -> bool {
-        rva >= self.vaddr && rva < self.vaddr.saturating_add(self.vsize.max(1))
+        rva >= self.vaddr && (rva as u64) < self.vaddr as u64 + self.vsize.max(self.raw_size) as u64
     }
 }
 
@@ -87,6 +101,8 @@ impl PeInfo {
             is_dotnet: false,
             entry_rva: 0,
             image_base: 0,
+            size_of_image: 0,
+            size_of_headers: 0,
             machine: 0,
             n_sections: 0,
             sections: Vec::new(),
@@ -104,6 +120,8 @@ impl PeInfo {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PeError {
+    #[error(transparent)]
+    Cancelled(#[from] crate::cancellation::Cancelled),
     #[error("input too short for MZ header")]
     TooShort,
     #[error("no MZ signature at offset 0")]
@@ -114,6 +132,26 @@ pub enum PeError {
     BadOptMagic(u16),
     #[error("e_lfanew {0:#x} is implausible")]
     BadELfanew(u32),
+    #[error("truncated declared optional header")]
+    TruncatedOptional,
+    #[error("data directories exceed declared optional header")]
+    BadDirectoryCount,
+    #[error("implausible section count: {0}")]
+    BadSectionCount(u16),
+    #[error("section table runs past EOF")]
+    TruncatedSections,
+    #[error("declared headers run past EOF")]
+    TruncatedHeaders,
+    #[error("section table exceeds declared headers")]
+    BadHeaderSize,
+    #[error("declared headers exceed image size")]
+    HeadersOutsideImage,
+    #[error("section {0} raw data runs past EOF")]
+    BadSectionRaw(usize),
+    #[error("section {0} virtual range overflows RVA space")]
+    BadSectionVirtual(usize),
+    #[error("section {0} exceeds declared image size")]
+    BadImageSize(usize),
 }
 
 // ---------------------------------------------------------------------------
@@ -123,6 +161,10 @@ pub enum PeError {
 const PE32: u16 = 0x10B;
 const PE32_PLUS: u16 = 0x20B;
 const CHARACTERISTIC_DLL: u16 = 0x2000;
+const MAX_SECTIONS: u16 = 96;
+const MAX_IMPORT_DLLS: u32 = 4096;
+const MAX_THUNKS: u32 = 100_000;
+const MAX_X64_FUNCTION_RECORDS: usize = 65_536;
 
 // Section characteristic bits (IMAGE_SCN_*).
 const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -135,9 +177,14 @@ const SCN_MEM_WRITE: u32 = 0x8000_0000;
 
 /// Parse a PE from a byte slice. Fails closed on hostile input.
 pub fn parse_bytes(data: &[u8]) -> PeInfo {
-    match parse_bytes_inner(data) {
-        Ok(info) => info,
-        Err(e) => PeInfo::err(e.to_string()),
+    parse_bytes_cancellable(data, Cancellation::NEVER).expect("cancellation is disabled")
+}
+
+pub fn parse_bytes_cancellable(data: &[u8], cancel: Cancellation<'_>) -> Result<PeInfo, Cancelled> {
+    match parse_bytes_inner(data, cancel) {
+        Ok(info) => Ok(info),
+        Err(PeError::Cancelled(error)) => Err(error),
+        Err(error) => Ok(PeInfo::err(error.to_string())),
     }
 }
 
@@ -151,150 +198,165 @@ pub fn parse<P: AsRef<std::path::Path>>(path: P) -> std::io::Result<PeInfo> {
 // Core parser
 // ---------------------------------------------------------------------------
 
-fn parse_bytes_inner(data: &[u8]) -> Result<PeInfo, PeError> {
+fn parse_bytes_inner(data: &[u8], cancel: Cancellation<'_>) -> Result<PeInfo, PeError> {
+    cancel.check()?;
     if data.len() < 0x40 {
         return Err(PeError::TooShort);
     }
     if &data[0..2] != b"MZ" {
         return Err(PeError::NoMz);
     }
-
     let e_lfanew = u32_le(data, 0x3C);
-    if (e_lfanew as usize) + 24 > data.len() {
+    let pe_off = e_lfanew as usize;
+    if pe_off.checked_add(24).is_none_or(|end| end > data.len()) {
         return Err(PeError::BadELfanew(e_lfanew));
     }
-
-    let pe_off = e_lfanew as usize;
     if &data[pe_off..pe_off + 4] != b"PE\0\0" {
         return Err(PeError::NoPe(e_lfanew));
     }
-
-    // COFF header (20 bytes) after PE signature.
     let coff = pe_off + 4;
     let machine = u16_le(data, coff);
     let n_sections = u16_le(data, coff + 2);
-    let opt_size = u16_le(data, coff + 16);
+    let opt_size = u16_le(data, coff + 16) as usize;
     let characteristics = u16_le(data, coff + 18);
-    let is_dll = characteristics & CHARACTERISTIC_DLL != 0;
-
     let opt = coff + 20;
-    if opt + 2 > data.len() {
-        return Err(PeError::TooShort);
+    // Read from the declared header slice, never from adjacent sections even
+    // when the physical file is long enough to satisfy an unchecked read.
+    let opt_end = opt
+        .checked_add(opt_size)
+        .ok_or(PeError::TruncatedOptional)?;
+    let optional = data.get(opt..opt_end).ok_or(PeError::TruncatedOptional)?;
+    if optional.len() < 2 {
+        return Err(PeError::TruncatedOptional);
     }
-    let magic = u16_le(data, opt);
+    let magic = u16_le(optional, 0);
     let is_pe32_plus = match magic {
         PE32 => false,
         PE32_PLUS => true,
         _ => return Err(PeError::BadOptMagic(magic)),
     };
-
-    let entry_rva = u32_le(data, opt + 16);
+    let dd_start = if is_pe32_plus { 112 } else { 96 };
+    if optional.len() < dd_start {
+        return Err(PeError::TruncatedOptional);
+    }
+    let entry_rva = u32_le(optional, 16);
     let image_base = if is_pe32_plus {
-        u64_le(data, opt + 24)
+        u64_le(optional, 24)
     } else {
-        u32_le(data, opt + 28) as u64
+        u32_le(optional, 28) as u64
     };
-
-    // Data directory table location depends on magic.
-    let (num_dd_off, dd_off) = if is_pe32_plus {
-        (opt + 108, opt + 112)
-    } else {
-        (opt + 92, opt + 96)
-    };
-    let num_dd = u32_le(data, num_dd_off);
-
-    // .NET / CLR: data directory index 14.
-    let is_dotnet = if num_dd > 14 {
-        let clr_off = dd_off + 14 * 8;
-        clr_off + 8 <= data.len() && u32_le(data, clr_off) != 0
-    } else {
-        false
-    };
-
-    // Section table lives immediately after the optional header.
-    let sect_table_off = opt + opt_size as usize;
-    let sections = parse_sections(data, sect_table_off, n_sections);
+    let size_of_image = u32_le(optional, 56);
+    let size_of_headers = u32_le(optional, 60);
+    if size_of_headers as usize > data.len() {
+        return Err(PeError::TruncatedHeaders);
+    }
+    if size_of_image != 0 && size_of_headers > size_of_image {
+        return Err(PeError::HeadersOutsideImage);
+    }
+    let num_dd = u32_le(optional, dd_start - 4) as usize;
+    if num_dd > (optional.len() - dd_start) / 8 {
+        return Err(PeError::BadDirectoryCount);
+    }
+    let is_dotnet = num_dd > 14
+        && u32_le(optional, dd_start + 14 * 8) != 0
+        && u32_le(optional, dd_start + 14 * 8 + 4) != 0;
+    if !(1..=MAX_SECTIONS).contains(&n_sections) {
+        return Err(PeError::BadSectionCount(n_sections));
+    }
+    let section_end = opt_end
+        .checked_add(n_sections as usize * 40)
+        .ok_or(PeError::TruncatedSections)?;
+    if section_end > data.len() {
+        return Err(PeError::TruncatedSections);
+    }
+    if size_of_headers != 0 && section_end > size_of_headers as usize {
+        return Err(PeError::BadHeaderSize);
+    }
+    let sections = parse_sections(data, opt_end, n_sections, size_of_image, cancel)?;
     let entry_section = sections
         .iter()
         .find(|s| s.contains_rva(entry_rva))
         .map(|s| s.name.clone());
-
-    // Import table walk: data directory index 1.
     let (import_dlls, import_func_count) = if num_dd > 1 {
-        let imp_off = dd_off + 8;
-        if imp_off + 8 <= data.len() {
-            let imp_rva = u32_le(data, imp_off);
-            let imp_size = u32_le(data, imp_off + 4);
-            if imp_rva != 0 && imp_size != 0 {
-                parse_imports(data, &sections, imp_rva, is_pe32_plus)
-            } else {
-                (Vec::new(), 0)
-            }
+        let imp_rva = u32_le(optional, dd_start + 8);
+        let imp_size = u32_le(optional, dd_start + 12);
+        if imp_rva != 0 && imp_size != 0 {
+            parse_imports(
+                data,
+                &sections,
+                size_of_headers,
+                imp_rva,
+                imp_size,
+                is_pe32_plus,
+            )
         } else {
             (Vec::new(), 0)
         }
     } else {
         (Vec::new(), 0)
     };
-
     let arch = match machine {
         0x8664 => "x64".to_string(),
         0x14C => "x86".to_string(),
         0xAA64 => "arm64".to_string(),
+        0x0200 => "ia64".to_string(),
         m => format!("machine_{:04x}", m),
     };
-
-    let overall_entropy = shannon_entropy(data);
-
     Ok(PeInfo {
         ok: true,
         error: None,
         arch,
-        is_dll,
+        is_dll: characteristics & CHARACTERISTIC_DLL != 0,
         is_dotnet,
         entry_rva,
         image_base,
+        size_of_image,
+        size_of_headers,
         machine,
         n_sections,
         sections,
         entry_section,
         import_dlls,
         import_func_count,
-        overall_entropy,
+        overall_entropy: shannon_entropy_cancellable(data, cancel)?,
     })
 }
 
-// ---------------------------------------------------------------------------
-// Section table walk
-// ---------------------------------------------------------------------------
-
-fn parse_sections(data: &[u8], table_off: usize, n_sections: u16) -> Vec<Section> {
+fn parse_sections(
+    data: &[u8],
+    table_off: usize,
+    n_sections: u16,
+    size_of_image: u32,
+    cancel: Cancellation<'_>,
+) -> Result<Vec<Section>, PeError> {
     let mut out = Vec::with_capacity(n_sections as usize);
+    // The entire table has been checked before this function is called.
     for i in 0..n_sections as usize {
         let off = table_off + i * 40;
-        if off + 40 > data.len() {
-            break;
+        let mut name = section_name(&data[off..off + 8]);
+        if name.is_empty() {
+            name = format!("sect{}", i);
         }
-        let name = section_name(&data[off..off + 8]);
         let vsize = u32_le(data, off + 8);
         let vaddr = u32_le(data, off + 12);
         let raw_size = u32_le(data, off + 16);
         let raw_ptr = u32_le(data, off + 20);
         let characteristics = u32_le(data, off + 36);
-
-        // Compute per-section entropy over the section's raw bytes.
-        let entropy = if raw_ptr != 0 && raw_size != 0 {
-            let start = raw_ptr as usize;
-            let end = start.saturating_add(raw_size as usize).min(data.len());
-            if end > start {
-                shannon_entropy(&data[start..end])
-            } else {
-                0.0
-            }
+        let raw_end = raw_ptr as u64 + raw_size as u64;
+        if raw_size != 0 && (raw_ptr == 0 || raw_end > data.len() as u64) {
+            return Err(PeError::BadSectionRaw(i));
+        }
+        if vaddr as u64 + vsize.max(raw_size) as u64 > 1u64 << 32 {
+            return Err(PeError::BadSectionVirtual(i));
+        }
+        if size_of_image != 0 && vaddr as u64 + vsize as u64 > size_of_image as u64 {
+            return Err(PeError::BadImageSize(i));
+        }
+        let entropy = if raw_size != 0 {
+            shannon_entropy_cancellable(&data[raw_ptr as usize..raw_end as usize], cancel)?
         } else {
             0.0
         };
-
         out.push(Section {
             name,
             vaddr,
@@ -307,12 +369,108 @@ fn parse_sections(data: &[u8], table_off: usize, n_sections: u16) -> Vec<Section
             executable: characteristics & SCN_MEM_EXECUTE != 0,
         });
     }
-    out
+    Ok(out)
 }
 
 fn section_name(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
+    bytes[..end].iter().map(|&b| char::from(b)).collect()
+}
+
+/// File-backed executable range recorded in the x64 exception directory.
+/// It can describe part of a function, and leaf functions may have no record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct X64FunctionRange {
+    pub start_rva: u32,
+    /// Exclusive end.
+    pub end_rva: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct X64FunctionTable {
+    pub ranges: Vec<X64FunctionRange>,
+    pub warnings: Vec<String>,
+    #[serde(skip)]
+    pub(crate) records: Vec<unwind::RuntimeFunction>,
+}
+
+pub(crate) fn x64_function_table(data: &[u8], pe: &PeInfo) -> X64FunctionTable {
+    // Called with metadata parsed from these same bytes. Keep the exported
+    // PeInfo shape shared with Python and collect this evidence separately.
+    let mut table = X64FunctionTable::default();
+    if !pe.ok || pe.machine != 0x8664 {
+        return table;
+    }
+    let optional = u32_le(data, 0x3c) as usize + 24;
+    if u16_le(data, optional) != PE32_PLUS || u32_le(data, optional + 108) <= 3 {
+        return table;
+    }
+    let directory = optional + 112 + 3 * 8;
+    let rva = u32_le(data, directory);
+    let size = u32_le(data, directory + 4) as usize;
+    if rva == 0 && size == 0 {
+        return table;
+    }
+
+    const RECORD_SIZE: usize = 12;
+    let Some((start, _)) = rva_range(&pe.sections, pe.size_of_headers, rva, size, data.len())
+        .filter(|_| rva.is_multiple_of(4) && size != 0 && size.is_multiple_of(RECORD_SIZE))
+    else {
+        table.warnings.push(
+            "The x64 exception directory has an invalid size, alignment, or file mapping.".into(),
+        );
+        return table;
+    };
+
+    let mut skipped = 0;
+    for record in data[start..start + size]
+        .as_chunks::<RECORD_SIZE>()
+        .0
+        .iter()
+        .take(MAX_X64_FUNCTION_RECORDS)
+    {
+        let start_rva = u32_le(record, 0);
+        let end_rva = u32_le(record, 4);
+        let unwind_rva = u32_le(record, 8);
+        let executable_range = start_rva != 0
+            && start_rva < end_rva
+            && pe.sections.iter().any(|s| {
+                s.executable && s.contains_rva(start_rva) && end_rva - s.vaddr <= s.raw_size
+            });
+        let valid_unwind = unwind_rva.is_multiple_of(4)
+            && rva_range(&pe.sections, pe.size_of_headers, unwind_rva, 4, data.len()).is_some();
+        if executable_range && valid_unwind {
+            table.records.push(unwind::RuntimeFunction {
+                range: X64FunctionRange { start_rva, end_rva },
+                unwind_rva,
+            });
+        } else {
+            skipped += 1;
+        }
+    }
+    table.records.sort_unstable_by_key(|record| {
+        (
+            record.range.start_rva,
+            record.range.end_rva,
+            record.unwind_rva,
+        )
+    });
+    table.records.dedup();
+    table
+        .ranges
+        .extend(table.records.iter().map(|record| record.range));
+    table.ranges.dedup();
+    if skipped != 0 {
+        table.warnings.push(format!(
+            "Skipped {skipped} x64 exception records with invalid code ranges or unwind pointers."
+        ));
+    }
+    if size / RECORD_SIZE > MAX_X64_FUNCTION_RECORDS {
+        table.warnings.push(format!(
+            "The x64 exception directory scan stopped at {MAX_X64_FUNCTION_RECORDS} records."
+        ));
+    }
+    table
 }
 
 // ---------------------------------------------------------------------------
@@ -322,73 +480,295 @@ fn section_name(bytes: &[u8]) -> String {
 fn parse_imports(
     data: &[u8],
     sections: &[Section],
+    size_of_headers: u32,
     imp_rva: u32,
+    imp_size: u32,
     is_pe32_plus: bool,
 ) -> (Vec<String>, u32) {
-    let mut dlls: Vec<String> = Vec::new();
-    let mut total: u32 = 0;
-
-    let Some(mut off) = rva_to_off(sections, imp_rva, data.len()) else {
-        return (dlls, 0);
-    };
-
-    // IMAGE_IMPORT_DESCRIPTOR is 20 bytes; NULL descriptor terminates.
-    loop {
-        if off + 20 > data.len() {
-            break;
-        }
-        let orig_first_thunk = u32_le(data, off);
-        let name_rva = u32_le(data, off + 12);
-        let first_thunk = u32_le(data, off + 16);
-
-        // NULL descriptor: all zeros.
-        if orig_first_thunk == 0 && name_rva == 0 && first_thunk == 0 {
-            break;
-        }
-
-        if let Some(name_off) = rva_to_off(sections, name_rva, data.len()) {
-            dlls.push(read_cstr(data, name_off, 256));
-        }
-
-        // Prefer OriginalFirstThunk (aka Import Lookup Table) to count entries;
-        // fall back to FirstThunk (IAT) when OFT is 0 (rare for real binaries).
-        let thunk_rva = if orig_first_thunk != 0 {
-            orig_first_thunk
-        } else {
-            first_thunk
-        };
-        if let Some(mut t) = rva_to_off(sections, thunk_rva, data.len()) {
-            let step = if is_pe32_plus { 8 } else { 4 };
-            loop {
-                if t + step > data.len() {
-                    break;
-                }
-                let entry = if is_pe32_plus {
-                    u64_le(data, t)
-                } else {
-                    u32_le(data, t) as u64
-                };
-                if entry == 0 {
-                    break;
-                }
-                total = total.saturating_add(1);
-                t += step;
-            }
-        }
-
-        off += 20;
-    }
-
+    let mut dlls = Vec::new();
+    let mut total = 0;
+    visit_imports(
+        data,
+        sections,
+        size_of_headers,
+        (imp_rva, imp_size),
+        is_pe32_plus,
+        Cancellation::NEVER,
+        |record| match record {
+            ImportRecord::Library { name, .. } if !name.is_empty() => dlls.push(name.to_owned()),
+            ImportRecord::Library { .. } | ImportRecord::LookupEnd(_) => {}
+            ImportRecord::Thunk { .. } => total += 1,
+        },
+    )
+    .expect("cancellation is disabled");
     (dlls, total)
 }
 
-/// Translate an RVA to a file offset by walking the section table.
-fn rva_to_off(sections: &[Section], rva: u32, data_len: usize) -> Option<usize> {
+enum ImportRecord<'a> {
+    Library {
+        name: &'a str,
+        name_rva: u32,
+        descriptor_rva: u32,
+        bound_iat_fallback: bool,
+    },
+    Thunk {
+        library: &'a str,
+        lookup_rva: u32,
+        slot: u32,
+        entry: u64,
+    },
+    LookupEnd(u32),
+}
+
+#[derive(Default)]
+struct ImportWalk {
+    descriptor_terminator: Option<u32>,
+    incomplete_lookups: usize,
+}
+
+fn visit_imports(
+    data: &[u8],
+    sections: &[Section],
+    size_of_headers: u32,
+    (imp_rva, imp_size): (u32, u32),
+    is_pe32_plus: bool,
+    cancel: Cancellation<'_>,
+    mut visit: impl FnMut(ImportRecord<'_>),
+) -> Result<ImportWalk, Cancelled> {
+    let mut walk = ImportWalk::default();
+    let mut scanned_thunks = 0;
+    let step = if is_pe32_plus { 8 } else { 4 };
+    for i in 0..MAX_IMPORT_DLLS.min(imp_size / 20) {
+        cancel.check()?;
+        let Some(desc_rva) = imp_rva.checked_add(i * 20) else {
+            break;
+        };
+        let Some((off, _)) = rva_range(sections, size_of_headers, desc_rva, 20, data.len()) else {
+            break;
+        };
+        let oft = u32_le(data, off);
+        let ts = u32_le(data, off + 4);
+        let fwd = u32_le(data, off + 8);
+        let name_rva = u32_le(data, off + 12);
+        let ft = u32_le(data, off + 16);
+        if oft == 0 && ts == 0 && fwd == 0 && name_rva == 0 && ft == 0 {
+            walk.descriptor_terminator = Some(desc_rva);
+            break;
+        }
+        let library = rva_range(sections, size_of_headers, name_rva, 1, data.len())
+            .map(|(name_off, end)| read_cstr(data, name_off, (end - name_off).min(256)))
+            .unwrap_or_default();
+        visit(ImportRecord::Library {
+            name: &library,
+            name_rva,
+            descriptor_rva: desc_rva,
+            bound_iat_fallback: oft == 0 && ts != 0,
+        });
+        let mut thunk_rva = if oft != 0 { oft } else { ft };
+        let mut slot = ft;
+        let mut terminated = false;
+        // A global scan budget also counts terminators. Repeated descriptors
+        // cannot multiply the per-array work into an unbounded import walk.
+        while scanned_thunks < MAX_THUNKS {
+            cancel.check()?;
+            let Some((pos, _)) = rva_range(sections, size_of_headers, thunk_rva, step, data.len())
+            else {
+                break;
+            };
+            scanned_thunks += 1;
+            let entry = if is_pe32_plus {
+                u64_le(data, pos)
+            } else {
+                u32_le(data, pos) as u64
+            };
+            if entry == 0 {
+                terminated = true;
+                visit(ImportRecord::LookupEnd(thunk_rva));
+                break;
+            }
+            visit(ImportRecord::Thunk {
+                library: &library,
+                lookup_rva: thunk_rva,
+                slot,
+                entry,
+            });
+            if slot != 0 {
+                slot = slot.checked_add(step as u32).unwrap_or(0);
+            }
+            let Some(next) = thunk_rva.checked_add(step as u32) else {
+                break;
+            };
+            thunk_rva = next;
+        }
+        walk.incomplete_lookups += usize::from(!terminated);
+    }
+    Ok(walk)
+}
+
+/// Loader-written IAT ranges. Delay imports and missing IAT bounds prevent
+/// treating an arbitrary on-disk pointer slot as immutable.
+pub(crate) fn loader_owned_pointer_range(data: &[u8], pe: &PeInfo) -> Option<std::ops::Range<u64>> {
+    if !pe.ok {
+        return None;
+    }
+    let optional = u32_le(data, 0x3c) as usize + 24;
+    let is_pe32_plus = u16_le(data, optional) == PE32_PLUS;
+    let entries = optional + if is_pe32_plus { 112 } else { 96 };
+    let count = u32_le(data, entries - 4);
+    let directory = |index: u32| {
+        if index < count {
+            let offset = entries + index as usize * 8;
+            (u32_le(data, offset), u32_le(data, offset + 4))
+        } else {
+            (0, 0)
+        }
+    };
+    if directory(13) != (0, 0) {
+        return None;
+    }
+    let (iat, size) = directory(12);
+    if iat == 0 || size == 0 {
+        return (directory(1) == (0, 0) && (iat, size) == (0, 0)).then_some(0..0);
+    }
+    let start = u64::from(iat);
+    let end = u64::from(iat.checked_add(size)?);
+    let (import_rva, import_size) = directory(1);
+    if (import_rva, import_size) != (0, 0) {
+        let mut valid = import_rva != 0 && import_size >= 20;
+        let width = if is_pe32_plus { 8 } else { 4 };
+        visit_imports(
+            data,
+            &pe.sections,
+            pe.size_of_headers,
+            (import_rva, import_size),
+            is_pe32_plus,
+            Cancellation::NEVER,
+            |record| {
+                if let ImportRecord::Thunk { slot, .. } = record {
+                    let slot = u64::from(slot);
+                    valid &= slot >= start && slot + width <= end;
+                }
+            },
+        )
+        .expect("cancellation is disabled");
+        if !valid {
+            return None;
+        }
+    }
+    Some(start..end)
+}
+
+/// Resolve normal import slots referenced by the current instruction window.
+/// Slot addresses are RVAs in the IAT, while symbols come from the lookup table.
+pub(crate) fn resolve_import_slots(
+    data: &[u8],
+    pe: &PeInfo,
+    wanted: &std::collections::BTreeSet<u32>,
+) -> std::collections::BTreeMap<u32, (String, String)> {
+    let mut resolved = std::collections::BTreeMap::new();
+    if !pe.ok || wanted.is_empty() {
+        return resolved;
+    }
+    // Called with metadata already parsed and bounds-checked from these bytes.
+    let optional = u32_le(data, 0x3c) as usize + 24;
+    let is_pe32_plus = u16_le(data, optional) == PE32_PLUS;
+    let directory_start = optional + if is_pe32_plus { 112 } else { 96 };
+    if u32_le(data, directory_start - 4) <= 1 {
+        return resolved;
+    }
+    let import_rva = u32_le(data, directory_start + 8);
+    let import_size = u32_le(data, directory_start + 12);
+    let ordinal_bit = if is_pe32_plus { 1u64 << 63 } else { 1u64 << 31 };
+    visit_imports(
+        data,
+        &pe.sections,
+        pe.size_of_headers,
+        (import_rva, import_size),
+        is_pe32_plus,
+        Cancellation::NEVER,
+        |record| {
+            let ImportRecord::Thunk {
+                library,
+                slot,
+                entry,
+                ..
+            } = record
+            else {
+                return;
+            };
+            if library.is_empty()
+                || !wanted.contains(&slot)
+                || resolved.contains_key(&slot)
+                || rva_range(
+                    &pe.sections,
+                    pe.size_of_headers,
+                    slot,
+                    if is_pe32_plus { 8 } else { 4 },
+                    data.len(),
+                )
+                .is_none()
+            {
+                return;
+            }
+            let symbol = if entry & ordinal_bit != 0 {
+                if entry & !(ordinal_bit | 0xffff) != 0 {
+                    return;
+                }
+                format!("#{}", entry & 0xffff)
+            } else {
+                let Some((start, end)) = u32::try_from(entry).ok().and_then(|name_rva| {
+                    rva_range(&pe.sections, pe.size_of_headers, name_rva, 3, data.len())
+                }) else {
+                    return;
+                };
+                let text = &data[start + 2..end.min(start + 258)];
+                let Some(length) = text.iter().position(|&byte| byte == 0) else {
+                    return;
+                };
+                if length == 0
+                    || !text[..length]
+                        .iter()
+                        .all(|&byte| (0x20..=0x7e).contains(&byte))
+                {
+                    return;
+                }
+                String::from_utf8_lossy(&text[..length]).into_owned()
+            };
+            resolved.insert(slot, (library.to_owned(), symbol));
+        },
+    )
+    .expect("cancellation is disabled");
+    resolved
+}
+
+/// Translate an entire RVA range to file bytes and return its backing end.
+/// Virtual zero-fill and bytes in adjacent sections/overlays are not backing.
+pub(crate) fn rva_range(
+    sections: &[Section],
+    size_of_headers: u32,
+    rva: u32,
+    size: usize,
+    data_len: usize,
+) -> Option<(usize, usize)> {
+    if rva == 0 || rva as u64 + size as u64 > 1u64 << 32 {
+        return None;
+    }
+    if rva < size_of_headers {
+        let end = (size_of_headers as usize).min(data_len);
+        return ((rva as usize).checked_add(size)? <= end).then_some((rva as usize, end));
+    }
     for s in sections {
-        if s.contains_rva(rva) && s.raw_ptr != 0 {
-            let file_off = s.raw_ptr.checked_add(rva.checked_sub(s.vaddr)?)? as usize;
-            if file_off < data_len {
-                return Some(file_off);
+        if s.raw_ptr != 0 && s.contains_rva(rva) {
+            let delta = (rva - s.vaddr) as usize;
+            if delta.checked_add(size)? > s.raw_size as usize {
+                continue;
+            }
+            let off = (s.raw_ptr as usize).checked_add(delta)?;
+            let end = (s.raw_ptr as usize)
+                .checked_add(s.raw_size as usize)?
+                .min(data_len);
+            if off.checked_add(size)? <= end {
+                return Some((off, end));
             }
         }
     }
@@ -396,10 +776,8 @@ fn rva_to_off(sections: &[Section], rva: u32, data_len: usize) -> Option<usize> 
 }
 
 fn read_cstr(data: &[u8], off: usize, limit: usize) -> String {
-    let hi = (off + limit).min(data.len());
-    let slice = &data[off..hi];
-    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-    String::from_utf8_lossy(&slice[..end]).into_owned()
+    let hi = off.saturating_add(limit).min(data.len());
+    section_name(&data[off..hi])
 }
 
 // ---------------------------------------------------------------------------
@@ -408,14 +786,25 @@ fn read_cstr(data: &[u8], off: usize, limit: usize) -> String {
 
 /// Shannon entropy in bits per byte (0.0 to 8.0). Empty input yields 0.0.
 pub fn shannon_entropy(data: &[u8]) -> f64 {
+    shannon_entropy_cancellable(data, Cancellation::NEVER).expect("cancellation is disabled")
+}
+
+fn shannon_entropy_cancellable(data: &[u8], cancel: Cancellation<'_>) -> Result<f64, Cancelled> {
     if data.is_empty() {
-        return 0.0;
+        return Ok(0.0);
     }
     let mut counts = [0u64; 256];
-    for &b in data {
-        counts[b as usize] += 1;
+    for chunk in data.chunks(64 * 1024) {
+        cancel.check()?;
+        for &byte in chunk {
+            counts[byte as usize] += 1;
+        }
     }
-    let n = data.len() as f64;
+    Ok(entropy_from_counts(&counts, data.len()))
+}
+
+pub(crate) fn entropy_from_counts(counts: &[u64; 256], length: usize) -> f64 {
+    let n = length as f64;
     let mut h = 0.0f64;
     for &c in counts.iter() {
         if c == 0 {
@@ -450,6 +839,18 @@ fn u64_le(data: &[u8], off: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entropy_scan_observes_cancellation_between_chunks() {
+        let bytes = vec![42; 4 * 64 * 1024];
+        let checks = std::cell::Cell::new(0);
+        let cancelled = || {
+            checks.set(checks.get() + 1);
+            checks.get() == 3
+        };
+        assert!(shannon_entropy_cancellable(&bytes, Cancellation::new(&cancelled)).is_err());
+        assert_eq!(checks.get(), 3);
+    }
 
     #[test]
     fn empty_input_fails_closed() {
@@ -520,6 +921,49 @@ mod tests {
         assert!(s.contains_rva(0x11FF));
         assert!(!s.contains_rva(0x1200));
         assert!(!s.contains_rva(0x0FFF));
+    }
+
+    #[test]
+    fn import_walk_has_global_thunk_and_descriptor_budgets() {
+        let thunk_off = 0x150;
+        let mut data = vec![1; thunk_off + (MAX_THUNKS as usize + 1) * 8];
+        data[0x100..0x150].fill(0);
+        // Two descriptors point at the same unterminated thunk array. The
+        // budget must apply globally instead of 100,000 times per descriptor.
+        for off in [0x100, 0x114] {
+            data[off..off + 4].copy_from_slice(&0x1050u32.to_le_bytes());
+            data[off + 12..off + 16].copy_from_slice(&0x103Cu32.to_le_bytes());
+        }
+        data[0x13C..0x145].copy_from_slice(b"test.dll\0");
+        let sections = vec![Section {
+            name: ".idata".into(),
+            vaddr: 0x1000,
+            vsize: data.len() as u32 - 0x100,
+            raw_ptr: 0x100,
+            raw_size: data.len() as u32 - 0x100,
+            entropy: 0.0,
+            readable: true,
+            writable: false,
+            executable: false,
+        }];
+        let (dlls, count) = parse_imports(&data, &sections, 0, 0x1000, 60, true);
+        assert_eq!(dlls, ["test.dll", "test.dll"]);
+        assert_eq!(count, MAX_THUNKS);
+
+        // No valid thunk/name references, but no null descriptors either.
+        let mut data = vec![0u8; 0x100 + (MAX_IMPORT_DLLS as usize + 1) * 20];
+        let name_off = data.len();
+        data.extend_from_slice(b"test.dll\0");
+        let name_rva = 0x1000 + name_off as u32 - 0x100;
+        for i in 0..=MAX_IMPORT_DLLS as usize {
+            data[0x100 + i * 20 + 12..0x100 + i * 20 + 16].copy_from_slice(&name_rva.to_le_bytes());
+        }
+        let mut sections = sections;
+        sections[0].raw_size = data.len() as u32 - 0x100;
+        sections[0].vsize = sections[0].raw_size;
+        let (dlls, count) = parse_imports(&data, &sections, 0, 0x1000, u32::MAX, true);
+        assert_eq!(dlls.len(), MAX_IMPORT_DLLS as usize);
+        assert_eq!(count, 0);
     }
 
     /// Hand-build a minimal PE32+ with 2 sections and confirm the section table

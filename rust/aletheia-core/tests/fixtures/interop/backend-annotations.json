@@ -1,0 +1,31 @@
+{
+  "format": "aletheia-backend-annotations",
+  "schema_version": 1,
+  "backend": "ghidra",
+  "backend_version": "12.1.2",
+  "sample_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pe_machine": 34404,
+  "coverage": {
+    "functions_scanned": 1,
+    "functions_reported": 1,
+    "analysis_timed_out": false
+  },
+  "functions": [
+    {
+      "rva": 4104,
+      "name": "ReviewedAlpha",
+      "name_source": "user_defined",
+      "signature": {
+        "return_type": "int32_t",
+        "parameters": [
+          {
+            "name": "input",
+            "ty": "int32_t"
+          }
+        ]
+      },
+      "type_source": "user_defined",
+      "prototype": "int __fastcall ReviewedAlpha(int input)"
+    }
+  ]
+}

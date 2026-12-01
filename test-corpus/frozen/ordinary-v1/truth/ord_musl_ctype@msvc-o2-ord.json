@@ -1,0 +1,257 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_musl_ctype@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "isalnum",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 45
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isalpha",
+      "rva": 4144,
+      "chunks": [
+        {
+          "start": 4144,
+          "size": 15
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isascii",
+      "rva": 4160,
+      "chunks": [
+        {
+          "start": 4160,
+          "size": 15
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isblank",
+      "rva": 4176,
+      "chunks": [
+        {
+          "start": 4176,
+          "size": 19
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "iscntrl",
+      "rva": 4208,
+      "chunks": [
+        {
+          "start": 4208,
+          "size": 19
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isdigit",
+      "rva": 4240,
+      "chunks": [
+        {
+          "start": 4240,
+          "size": 12
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isgraph",
+      "rva": 4256,
+      "chunks": [
+        {
+          "start": 4256,
+          "size": 12
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "islower",
+      "rva": 4272,
+      "chunks": [
+        {
+          "start": 4272,
+          "size": 12
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isprint",
+      "rva": 4288,
+      "chunks": [
+        {
+          "start": 4288,
+          "size": 12
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ispunct",
+      "rva": 4304,
+      "chunks": [
+        {
+          "start": 4304,
+          "size": 47
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isspace",
+      "rva": 4352,
+      "chunks": [
+        {
+          "start": 4352,
+          "size": 22
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isupper",
+      "rva": 4384,
+      "chunks": [
+        {
+          "start": 4384,
+          "size": 12
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "isxdigit",
+      "rva": 4400,
+      "chunks": [
+        {
+          "start": 4400,
+          "size": 45
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "toascii",
+      "rva": 4448,
+      "chunks": [
+        {
+          "start": 4448,
+          "size": 6
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "tolower",
+      "rva": 4464,
+      "chunks": [
+        {
+          "start": 4464,
+          "size": 31
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "toupper",
+      "rva": 4496,
+      "chunks": [
+        {
+          "start": 4496,
+          "size": 31
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

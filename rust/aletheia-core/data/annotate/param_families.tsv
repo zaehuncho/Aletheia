@@ -1,0 +1,50 @@
+# Aletheia parameter families, format 1 (T18-P5; suite plan T18 §4.8, master plan C36).
+# A row gives one untyped parameter a value family, so an immediate passed there may be named
+# (basis ParameterFamily). Parameters whose metadata type is already NTSTATUS, HRESULT or
+# WIN32_ERROR need no row (basis ParameterType); SetLastError is listed anyway because §4.8
+# names it. Rows are strictly ascending by (module, function, position). Columns are tab-separated:
+#   module     lowercase module name without extension
+#   function   exported name, an ASCII identifier
+#   position   one-based parameter position
+#   parameter  the parameter name at that position, as the cited prototype spells it
+#   family     ntstatus, hresult, win32_error, window_message or ioctl (CTL_CODE-encoded,
+#              which includes FSCTL codes)
+#   source     win32metadata (the bundled data/win32/imports.tsv prototype, checked by
+#              annotate::tests::win32_family_rows_match_metadata_prototypes), or
+#              sdk:<path>#<Name> / wdk:<path>#<Name> (a Windows Kits declaration, checked against
+#              native_api's table when it lists the export and by the ignored header test)
+# Appending a row: cite one of the sources above and keep the order.
+module	function	position	parameter	family	source
+kernel32	DeviceIoControl	2	dwIoControlCode	ioctl	win32metadata
+kernel32	SetLastError	1	dwErrCode	win32_error	win32metadata
+ntdll	NtDeviceIoControlFile	6	IoControlCode	ioctl	sdk:um/winternl.h#NtDeviceIoControlFile
+ntdll	NtFsControlFile	6	FsControlCode	ioctl	wdk:km/ntifs.h#NtFsControlFile
+user32	BroadcastSystemMessageA	3	Msg	window_message	win32metadata
+user32	BroadcastSystemMessageExA	3	Msg	window_message	win32metadata
+user32	BroadcastSystemMessageExW	3	Msg	window_message	win32metadata
+user32	BroadcastSystemMessageW	3	Msg	window_message	win32metadata
+user32	CallWindowProcA	3	Msg	window_message	win32metadata
+user32	CallWindowProcW	3	Msg	window_message	win32metadata
+user32	DefDlgProcA	2	Msg	window_message	win32metadata
+user32	DefDlgProcW	2	Msg	window_message	win32metadata
+user32	DefFrameProcA	3	uMsg	window_message	win32metadata
+user32	DefFrameProcW	3	uMsg	window_message	win32metadata
+user32	DefMDIChildProcA	2	uMsg	window_message	win32metadata
+user32	DefMDIChildProcW	2	uMsg	window_message	win32metadata
+user32	DefWindowProcA	2	Msg	window_message	win32metadata
+user32	DefWindowProcW	2	Msg	window_message	win32metadata
+user32	PostMessageA	2	Msg	window_message	win32metadata
+user32	PostMessageW	2	Msg	window_message	win32metadata
+user32	PostThreadMessageA	2	Msg	window_message	win32metadata
+user32	PostThreadMessageW	2	Msg	window_message	win32metadata
+user32	SendDlgItemMessageA	3	Msg	window_message	win32metadata
+user32	SendDlgItemMessageW	3	Msg	window_message	win32metadata
+user32	SendMessageA	2	Msg	window_message	win32metadata
+user32	SendMessageCallbackA	2	Msg	window_message	win32metadata
+user32	SendMessageCallbackW	2	Msg	window_message	win32metadata
+user32	SendMessageTimeoutA	2	Msg	window_message	win32metadata
+user32	SendMessageTimeoutW	2	Msg	window_message	win32metadata
+user32	SendMessageW	2	Msg	window_message	win32metadata
+user32	SendNotifyMessageA	2	Msg	window_message	win32metadata
+user32	SendNotifyMessageW	2	Msg	window_message	win32metadata
+user32	SetLastErrorEx	1	dwErrCode	win32_error	win32metadata

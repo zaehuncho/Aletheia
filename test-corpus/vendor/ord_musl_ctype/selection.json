@@ -1,0 +1,435 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_musl_ctype",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [],
+    "shim": "musl shim and prelude (design section 1.4)"
+  },
+  "files": [
+    {
+      "file": "upstream/isalnum.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isalnum.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isalpha.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isalpha.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isascii.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isascii.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isblank.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isblank.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/iscntrl.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/iscntrl.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isdigit.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isdigit.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isgraph.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isgraph.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/islower.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/islower.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isprint.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isprint.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/ispunct.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/ispunct.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isspace.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isspace.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isupper.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isupper.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/isxdigit.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/isxdigit.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/toascii.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/toascii.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/tolower.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/tolower.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/toupper.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/toupper.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "isalnum",
+      "file": "upstream/isalnum.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "isalpha",
+      "file": "upstream/isalpha.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isascii",
+      "file": "upstream/isascii.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isblank",
+      "file": "upstream/isblank.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "iscntrl",
+      "file": "upstream/iscntrl.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "isdigit",
+      "file": "upstream/isdigit.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isgraph",
+      "file": "upstream/isgraph.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "islower",
+      "file": "upstream/islower.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isprint",
+      "file": "upstream/isprint.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "ispunct",
+      "file": "upstream/ispunct.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "isspace",
+      "file": "upstream/isspace.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isupper",
+      "file": "upstream/isupper.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "isxdigit",
+      "file": "upstream/isxdigit.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "toascii",
+      "file": "upstream/toascii.c",
+      "line": 4,
+      "family": "ctype"
+    },
+    {
+      "name": "tolower",
+      "file": "upstream/tolower.c",
+      "line": 3,
+      "family": "ctype"
+    },
+    {
+      "name": "toupper",
+      "file": "upstream/toupper.c",
+      "line": 3,
+      "family": "ctype"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "__isalnum_l",
+      "file": "upstream/isalnum.c",
+      "line": 8,
+      "reason": "forwarder",
+      "detail": "body is `return isalnum(c);`"
+    },
+    {
+      "name": "__isalpha_l",
+      "file": "upstream/isalpha.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isalpha(c);`"
+    },
+    {
+      "name": "__isblank_l",
+      "file": "upstream/isblank.c",
+      "line": 8,
+      "reason": "forwarder",
+      "detail": "body is `return isblank(c);`"
+    },
+    {
+      "name": "__iscntrl_l",
+      "file": "upstream/iscntrl.c",
+      "line": 8,
+      "reason": "forwarder",
+      "detail": "body is `return iscntrl(c);`"
+    },
+    {
+      "name": "__isdigit_l",
+      "file": "upstream/isdigit.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isdigit(c);`"
+    },
+    {
+      "name": "__isgraph_l",
+      "file": "upstream/isgraph.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isgraph(c);`"
+    },
+    {
+      "name": "__islower_l",
+      "file": "upstream/islower.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return islower(c);`"
+    },
+    {
+      "name": "__isprint_l",
+      "file": "upstream/isprint.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isprint(c);`"
+    },
+    {
+      "name": "__ispunct_l",
+      "file": "upstream/ispunct.c",
+      "line": 8,
+      "reason": "forwarder",
+      "detail": "body is `return ispunct(c);`"
+    },
+    {
+      "name": "__isspace_l",
+      "file": "upstream/isspace.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isspace(c);`"
+    },
+    {
+      "name": "__isupper_l",
+      "file": "upstream/isupper.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return isupper(c);`"
+    },
+    {
+      "name": "__isxdigit_l",
+      "file": "upstream/isxdigit.c",
+      "line": 8,
+      "reason": "forwarder",
+      "detail": "body is `return isxdigit(c);`"
+    },
+    {
+      "name": "__tolower_l",
+      "file": "upstream/tolower.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return tolower(c);`"
+    },
+    {
+      "name": "__toupper_l",
+      "file": "upstream/toupper.c",
+      "line": 9,
+      "reason": "forwarder",
+      "detail": "body is `return toupper(c);`"
+    }
+  ],
+  "aliases": [
+    {
+      "name": "isalnum_l",
+      "target": "__isalnum_l",
+      "file": "upstream/isalnum.c",
+      "line": 13
+    },
+    {
+      "name": "isalpha_l",
+      "target": "__isalpha_l",
+      "file": "upstream/isalpha.c",
+      "line": 14
+    },
+    {
+      "name": "isblank_l",
+      "target": "__isblank_l",
+      "file": "upstream/isblank.c",
+      "line": 13
+    },
+    {
+      "name": "iscntrl_l",
+      "target": "__iscntrl_l",
+      "file": "upstream/iscntrl.c",
+      "line": 13
+    },
+    {
+      "name": "isdigit_l",
+      "target": "__isdigit_l",
+      "file": "upstream/isdigit.c",
+      "line": 14
+    },
+    {
+      "name": "isgraph_l",
+      "target": "__isgraph_l",
+      "file": "upstream/isgraph.c",
+      "line": 14
+    },
+    {
+      "name": "islower_l",
+      "target": "__islower_l",
+      "file": "upstream/islower.c",
+      "line": 14
+    },
+    {
+      "name": "isprint_l",
+      "target": "__isprint_l",
+      "file": "upstream/isprint.c",
+      "line": 14
+    },
+    {
+      "name": "ispunct_l",
+      "target": "__ispunct_l",
+      "file": "upstream/ispunct.c",
+      "line": 13
+    },
+    {
+      "name": "isspace_l",
+      "target": "__isspace_l",
+      "file": "upstream/isspace.c",
+      "line": 14
+    },
+    {
+      "name": "isupper_l",
+      "target": "__isupper_l",
+      "file": "upstream/isupper.c",
+      "line": 14
+    },
+    {
+      "name": "isxdigit_l",
+      "target": "__isxdigit_l",
+      "file": "upstream/isxdigit.c",
+      "line": 13
+    },
+    {
+      "name": "tolower_l",
+      "target": "__tolower_l",
+      "file": "upstream/tolower.c",
+      "line": 14
+    },
+    {
+      "name": "toupper_l",
+      "target": "__toupper_l",
+      "file": "upstream/toupper.c",
+      "line": 14
+    }
+  ],
+  "counts": {
+    "selected": 16,
+    "excluded": 14,
+    "aliases": 14,
+    "families": {
+      "ctype": 16
+    },
+    "exclusion_reasons": {
+      "forwarder": 14
+    },
+    "files": {
+      "ok": 16
+    }
+  }
+}

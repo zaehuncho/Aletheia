@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "aletheia-core"
 version.workspace = true
 edition.workspace = true
@@ -11,21 +11,42 @@ description = "Aletheia PE analysis engine. Ported from the Python reference; va
 name = "aletheia_core"
 path = "src/lib.rs"
 
+[features]
+yara-rules = ["dep:yara-x"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+sha2 = "0.10.9"
+sha1 = "0.11"
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "gas", "intel", "nasm", "masm"] }
+pdb = "=0.8.0"
+quick-xml = "=0.41.0"
+memchr = "2"
+object = { version = "=0.39.1", default-features = false, features = ["read_core", "elf", "macho"] }
+demangler = { version = "=0.2.0", default-features = false, features = ["cpp-msvc"] }
+rustc-demangle = "=0.1.28"
+yara-x = { version = "=1.24.0", optional = true, default-features = false, features = [
+  "constant-folding", "exact-atoms", "fast-regexp", "pulley",
+  "pe-module", "hash-module", "math-module", "string-module",
+] }
+exarmo-aarch64 = "=0.4.0"
+wasmparser = { version = "=0.254.2", default-features = false, features = ["std", "validate", "simd"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
+  "Win32_Storage_FileSystem",
   "Win32_System_Threading",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Memory",
   "Win32_System_ProcessStatus",
   "Win32_System_Kernel",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
   "Win32_Security",
+  "Win32_Security_Cryptography",
 ] }
 
 

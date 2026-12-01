@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "base_source": "patch_v1.c",
+  "comparison_source": "patch_v2.c",
+  "pairs": [
+    { "base": "allocate_item", "comparison": "allocate_item", "status": "unchanged" },
+    { "base": "clamp_kind", "comparison": "clamp_kind", "status": "unchanged" },
+    { "base": "copy_bytes", "comparison": "copy_bytes", "status": "unchanged" },
+    { "base": "fold_checksum", "comparison": "fold_checksum", "status": "unchanged" },
+    {
+      "base": "parse_record",
+      "comparison": "parse_record",
+      "status": "modified",
+      "expected_rules": ["R1", "R3"],
+      "base_lines": [
+        { "line": 44, "text": "if (!copy_bytes(destination, destination_size, source + 1, source_size - 1, length))" }
+      ],
+      "comparison_lines": [
+        { "line": 68, "text": "if (!validate_header(source, source_size))" },
+        { "line": 71, "text": "if (length > destination_size)" },
+        { "line": 73, "text": "if (!copy_bytes(destination, destination_size, source + 1, source_size - 1, length))" }
+      ]
+    },
+    {
+      "base": "read_chunk",
+      "comparison": "read_chunk",
+      "status": "modified",
+      "expected_rules": ["R2"],
+      "base_lines": [{ "line": 51, "text": "if (cursor < limit) {" }],
+      "comparison_lines": [{ "line": 13, "text": "if ((unsigned int)cursor < (unsigned int)limit) {" }]
+    },
+    {
+      "base": "release_item",
+      "comparison": "release_item",
+      "status": "modified",
+      "expected_rules": ["R4"],
+      "base_lines": [
+        { "line": 66, "text": "if (!HeapFree(heap, 0, value)) {" }
+      ],
+      "comparison_lines": [
+        { "line": 47, "text": "if (!HeapFree(heap, 0, value))" },
+        { "line": 49, "text": "slot = 0;" }
+      ]
+    },
+    {
+      "base": "clamp_items",
+      "comparison": "clamp_items",
+      "status": "modified",
+      "base_lines": [{ "line": 75, "text": "return count > MAX_ITEMS ? MAX_ITEMS : count;" }],
+      "comparison_lines": [{ "line": 23, "text": "return count > MAX_ITEMS ? MAX_ITEMS : count;" }]
+    }
+  ],
+  "added": [
+    { "name": "validate_header", "lines": [{ "line": 62, "text": "return source[0] <= source_size - 1;" }] }
+  ],
+  "removed": [
+    { "name": "legacy_path", "lines": [{ "line": 80, "text": "return fold_checksum(value, 0x4c454741u);" }] }
+  ]
+}

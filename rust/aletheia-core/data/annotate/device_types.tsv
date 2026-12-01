@@ -1,0 +1,105 @@
+# Aletheia CTL_CODE device types, format 1 (T18-P5; suite plan T18 §4.8, master plan C36, D44).
+# One row per FILE_DEVICE_* value, strictly ascending by value. Columns are tab-separated:
+#   value   device type, 0x followed by exactly four uppercase hex digits
+#   name    the FILE_DEVICE_* macro name, as spelled in the cited header
+#   source  sdk:<path> under the Windows Kits include root recorded in provenance.json
+# Rows were generated from the #define FILE_DEVICE_* lines of shared/devioctl.h in Windows Kits
+# 10.0.26100.0 (um/winioctl.h repeats the same 93 values); no header text is redistributed.
+# Values 0x0000-0x7FFF are Microsoft's and 0x8000-0xFFFF are reserved for customers
+# (devioctl.h), so a customer device type never has a row here.
+# T20 reads this table through annotate::ioctl and keeps no copy (T20 §4.7).
+# The ignored test annotate::ioctl::tests::device_types_match_windows_kits_header re-checks it.
+value	name	source
+0x0001	FILE_DEVICE_BEEP	sdk:shared/devioctl.h
+0x0002	FILE_DEVICE_CD_ROM	sdk:shared/devioctl.h
+0x0003	FILE_DEVICE_CD_ROM_FILE_SYSTEM	sdk:shared/devioctl.h
+0x0004	FILE_DEVICE_CONTROLLER	sdk:shared/devioctl.h
+0x0005	FILE_DEVICE_DATALINK	sdk:shared/devioctl.h
+0x0006	FILE_DEVICE_DFS	sdk:shared/devioctl.h
+0x0007	FILE_DEVICE_DISK	sdk:shared/devioctl.h
+0x0008	FILE_DEVICE_DISK_FILE_SYSTEM	sdk:shared/devioctl.h
+0x0009	FILE_DEVICE_FILE_SYSTEM	sdk:shared/devioctl.h
+0x000A	FILE_DEVICE_INPORT_PORT	sdk:shared/devioctl.h
+0x000B	FILE_DEVICE_KEYBOARD	sdk:shared/devioctl.h
+0x000C	FILE_DEVICE_MAILSLOT	sdk:shared/devioctl.h
+0x000D	FILE_DEVICE_MIDI_IN	sdk:shared/devioctl.h
+0x000E	FILE_DEVICE_MIDI_OUT	sdk:shared/devioctl.h
+0x000F	FILE_DEVICE_MOUSE	sdk:shared/devioctl.h
+0x0010	FILE_DEVICE_MULTI_UNC_PROVIDER	sdk:shared/devioctl.h
+0x0011	FILE_DEVICE_NAMED_PIPE	sdk:shared/devioctl.h
+0x0012	FILE_DEVICE_NETWORK	sdk:shared/devioctl.h
+0x0013	FILE_DEVICE_NETWORK_BROWSER	sdk:shared/devioctl.h
+0x0014	FILE_DEVICE_NETWORK_FILE_SYSTEM	sdk:shared/devioctl.h
+0x0015	FILE_DEVICE_NULL	sdk:shared/devioctl.h
+0x0016	FILE_DEVICE_PARALLEL_PORT	sdk:shared/devioctl.h
+0x0017	FILE_DEVICE_PHYSICAL_NETCARD	sdk:shared/devioctl.h
+0x0018	FILE_DEVICE_PRINTER	sdk:shared/devioctl.h
+0x0019	FILE_DEVICE_SCANNER	sdk:shared/devioctl.h
+0x001A	FILE_DEVICE_SERIAL_MOUSE_PORT	sdk:shared/devioctl.h
+0x001B	FILE_DEVICE_SERIAL_PORT	sdk:shared/devioctl.h
+0x001C	FILE_DEVICE_SCREEN	sdk:shared/devioctl.h
+0x001D	FILE_DEVICE_SOUND	sdk:shared/devioctl.h
+0x001E	FILE_DEVICE_STREAMS	sdk:shared/devioctl.h
+0x001F	FILE_DEVICE_TAPE	sdk:shared/devioctl.h
+0x0020	FILE_DEVICE_TAPE_FILE_SYSTEM	sdk:shared/devioctl.h
+0x0021	FILE_DEVICE_TRANSPORT	sdk:shared/devioctl.h
+0x0022	FILE_DEVICE_UNKNOWN	sdk:shared/devioctl.h
+0x0023	FILE_DEVICE_VIDEO	sdk:shared/devioctl.h
+0x0024	FILE_DEVICE_VIRTUAL_DISK	sdk:shared/devioctl.h
+0x0025	FILE_DEVICE_WAVE_IN	sdk:shared/devioctl.h
+0x0026	FILE_DEVICE_WAVE_OUT	sdk:shared/devioctl.h
+0x0027	FILE_DEVICE_8042_PORT	sdk:shared/devioctl.h
+0x0028	FILE_DEVICE_NETWORK_REDIRECTOR	sdk:shared/devioctl.h
+0x0029	FILE_DEVICE_BATTERY	sdk:shared/devioctl.h
+0x002A	FILE_DEVICE_BUS_EXTENDER	sdk:shared/devioctl.h
+0x002B	FILE_DEVICE_MODEM	sdk:shared/devioctl.h
+0x002C	FILE_DEVICE_VDM	sdk:shared/devioctl.h
+0x002D	FILE_DEVICE_MASS_STORAGE	sdk:shared/devioctl.h
+0x002E	FILE_DEVICE_SMB	sdk:shared/devioctl.h
+0x002F	FILE_DEVICE_KS	sdk:shared/devioctl.h
+0x0030	FILE_DEVICE_CHANGER	sdk:shared/devioctl.h
+0x0031	FILE_DEVICE_SMARTCARD	sdk:shared/devioctl.h
+0x0032	FILE_DEVICE_ACPI	sdk:shared/devioctl.h
+0x0033	FILE_DEVICE_DVD	sdk:shared/devioctl.h
+0x0034	FILE_DEVICE_FULLSCREEN_VIDEO	sdk:shared/devioctl.h
+0x0035	FILE_DEVICE_DFS_FILE_SYSTEM	sdk:shared/devioctl.h
+0x0036	FILE_DEVICE_DFS_VOLUME	sdk:shared/devioctl.h
+0x0037	FILE_DEVICE_SERENUM	sdk:shared/devioctl.h
+0x0038	FILE_DEVICE_TERMSRV	sdk:shared/devioctl.h
+0x0039	FILE_DEVICE_KSEC	sdk:shared/devioctl.h
+0x003A	FILE_DEVICE_FIPS	sdk:shared/devioctl.h
+0x003B	FILE_DEVICE_INFINIBAND	sdk:shared/devioctl.h
+0x003E	FILE_DEVICE_VMBUS	sdk:shared/devioctl.h
+0x003F	FILE_DEVICE_CRYPT_PROVIDER	sdk:shared/devioctl.h
+0x0040	FILE_DEVICE_WPD	sdk:shared/devioctl.h
+0x0041	FILE_DEVICE_BLUETOOTH	sdk:shared/devioctl.h
+0x0042	FILE_DEVICE_MT_COMPOSITE	sdk:shared/devioctl.h
+0x0043	FILE_DEVICE_MT_TRANSPORT	sdk:shared/devioctl.h
+0x0044	FILE_DEVICE_BIOMETRIC	sdk:shared/devioctl.h
+0x0045	FILE_DEVICE_PMI	sdk:shared/devioctl.h
+0x0046	FILE_DEVICE_EHSTOR	sdk:shared/devioctl.h
+0x0047	FILE_DEVICE_DEVAPI	sdk:shared/devioctl.h
+0x0048	FILE_DEVICE_GPIO	sdk:shared/devioctl.h
+0x0049	FILE_DEVICE_USBEX	sdk:shared/devioctl.h
+0x0050	FILE_DEVICE_CONSOLE	sdk:shared/devioctl.h
+0x0051	FILE_DEVICE_NFP	sdk:shared/devioctl.h
+0x0052	FILE_DEVICE_SYSENV	sdk:shared/devioctl.h
+0x0053	FILE_DEVICE_VIRTUAL_BLOCK	sdk:shared/devioctl.h
+0x0054	FILE_DEVICE_POINT_OF_SERVICE	sdk:shared/devioctl.h
+0x0055	FILE_DEVICE_STORAGE_REPLICATION	sdk:shared/devioctl.h
+0x0056	FILE_DEVICE_TRUST_ENV	sdk:shared/devioctl.h
+0x0057	FILE_DEVICE_UCM	sdk:shared/devioctl.h
+0x0058	FILE_DEVICE_UCMTCPCI	sdk:shared/devioctl.h
+0x0059	FILE_DEVICE_PERSISTENT_MEMORY	sdk:shared/devioctl.h
+0x005A	FILE_DEVICE_NVDIMM	sdk:shared/devioctl.h
+0x005B	FILE_DEVICE_HOLOGRAPHIC	sdk:shared/devioctl.h
+0x005C	FILE_DEVICE_SDFXHCI	sdk:shared/devioctl.h
+0x005D	FILE_DEVICE_UCMUCSI	sdk:shared/devioctl.h
+0x005E	FILE_DEVICE_PRM	sdk:shared/devioctl.h
+0x005F	FILE_DEVICE_EVENT_COLLECTOR	sdk:shared/devioctl.h
+0x0060	FILE_DEVICE_USB4	sdk:shared/devioctl.h
+0x0061	FILE_DEVICE_SOUNDWIRE	sdk:shared/devioctl.h
+0x0062	FILE_DEVICE_FABRIC_NVME	sdk:shared/devioctl.h
+0x0063	FILE_DEVICE_SVM	sdk:shared/devioctl.h
+0x0064	FILE_DEVICE_HARDWARE_ACCELERATOR	sdk:shared/devioctl.h
+0x0065	FILE_DEVICE_I3C	sdk:shared/devioctl.h

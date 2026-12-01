@@ -5,8 +5,10 @@ hand-built ON-DISK synthetic PE (deterministic, byte-exact asserts), not just on
 a real system exe; the real-EXE tests are a smoke layer on top and skip cleanly
 where the file doesn't exist (non-Windows)."""
 import os
+import random
 import struct
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -57,6 +59,7 @@ def _disk_pe(sections, data_dirs=None, entry=0x1000):
 
 RSRC_RVA = 0x1000
 RSRC_OFF = 0x400
+RSRC_DIR = 64 + 24 + 112 + 2 * 8
 
 
 def _dir(buf, pos, num_named, num_id):
@@ -156,7 +159,7 @@ def test_resources_synthetic_manifest_leaf():
     assert pe_bytes[r.offset:r.offset + r.size] == payload
 
 
-def test_resources_synthetic_named_type():
+def _named_resource_pe():
     # a NAMED type entry ("CFG" via IMAGE_RESOURCE_DIR_STRING_U) -> #7 -> lang 0
     payload = b"cfgdata!"
     rsrc = bytearray(0x200)
@@ -170,8 +173,12 @@ def test_resources_synthetic_named_type():
     struct.pack_into("<H", rsrc, 88, 3)                       # name length 3
     rsrc[90:96] = "CFG".encode("utf-16le")
     rsrc[96:96 + len(payload)] = payload
-    pe_bytes = _disk_pe([(".rsrc", RSRC_RVA, RSRC_OFF, bytes(rsrc))],
-                        data_dirs={2: (RSRC_RVA, 0x200)})
+    return _disk_pe([(".rsrc", RSRC_RVA, RSRC_OFF, bytes(rsrc))],
+                    data_dirs={2: (RSRC_RVA, 0x200)}), payload
+
+
+def test_resources_synthetic_named_type():
+    pe_bytes, payload = _named_resource_pe()
     res = extract.extract_resources(pe_bytes)
     assert len(res) == 1
     assert (res[0].type, res[0].name, res[0].lang) == ("CFG", "#7", 0)
@@ -200,6 +207,59 @@ def test_resources_cycle_guard_terminates():
     pe_bytes = _disk_pe([(".rsrc", RSRC_RVA, RSRC_OFF, bytes(rsrc))],
                         data_dirs={2: (RSRC_RVA, 0x100)})
     assert extract.extract_resources(pe_bytes) == []
+
+
+def test_resource_data_entry_must_fit_inside_declared_directory():
+    data = bytearray(_manifest_pe()[0])
+    struct.pack_into("<I", data, RSRC_DIR + 4, 87)  # One byte short of the leaf record.
+    assert extract.extract_resources(bytes(data)) == []
+
+
+def test_resource_data_entry_cannot_be_read_from_file_overlay():
+    data = bytearray(_manifest_pe()[0])
+    struct.pack_into("<I", data, RSRC_DIR + 4, 0x210)
+    struct.pack_into("<I", data, RSRC_OFF + 68, 0x200)
+    data += struct.pack("<IIII", RSRC_RVA + 88, 1, 0, 0)
+    assert extract.extract_resources(bytes(data)) == []
+
+
+def test_resource_payload_span_must_be_file_backed():
+    data = bytearray(_manifest_pe()[0])
+    struct.pack_into("<II", data, RSRC_OFF + 72, RSRC_RVA + 0x1FF, 2)
+    data += b"\x00"  # Physically present, but outside the owning section.
+    resource, = extract.extract_resources(bytes(data))
+    assert (resource.rva, resource.size, resource.offset) == (RSRC_RVA + 0x1FF, 2, None)
+
+
+def test_bounded_resource_mutation_corpus():
+    started = time.perf_counter()
+    rng = random.Random(0x45D7)
+    regions = [(RSRC_DIR, RSRC_DIR + 8), (RSRC_OFF, RSRC_OFF + 104)]
+    case_count = 0
+    for seed in (_manifest_pe()[0], _named_resource_pe()[0]):
+        for case in range(256):
+            data = bytearray(seed)
+            start, end = regions[case % len(regions)]
+            width = rng.choice((1, 2, 4))
+            at = rng.randrange(start, end - width + 1)
+            old = int.from_bytes(data[at:at + width], "little")
+            mask = (1 << (8 * width)) - 1
+            value = rng.choice((0, mask, (old + 1) & mask, rng.getrandbits(8 * width)))
+            data[at:at + width] = (old ^ 1 if value == old else value).to_bytes(width, "little")
+            if case % 11 == 0:
+                del data[rng.randrange(len(data)):]
+            original = bytes(data)
+            resources = extract.extract_resources(original)
+            assert len(resources) <= extract._MAX_RES_LEAVES, (case, at)
+            for resource in resources:
+                if resource.offset is not None:
+                    assert 0 <= resource.offset < len(original), (case, at)
+                    assert resource.offset + resource.size <= len(original), (case, at)
+            if len(original) == len(seed):
+                # Appended data cannot supply a missing resource node or payload.
+                assert extract.extract_resources(original + bytes(range(128))) == resources, (case, at)
+            case_count += 1
+    print(f"{case_count} resource mutations checked in {time.perf_counter() - started:.3f}s")
 
 
 @pytest.mark.skipif(not os.path.exists(NOTEPAD), reason="no system notepad.exe")

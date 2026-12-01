@@ -1,0 +1,46 @@
+{
+  "format": "aletheia.recipe",
+  "version": 1,
+  "id": "msvc-od-ord",
+  "tier": "A",
+  "target": {
+    "format": "pe",
+    "arch": "x64"
+  },
+  "toolchain": {
+    "kind": "msvc",
+    "min_version": "14.44",
+    "flags": [
+      "/nologo",
+      "/c",
+      "/Od",
+      "/GS-",
+      "/Zl",
+      "/Z7",
+      "/std:c17",
+      "/W3",
+      "/DNDEBUG",
+      "/Brepro"
+    ]
+  },
+  "link_flags": [
+    "/NOLOGO",
+    "/DLL",
+    "/NOENTRY",
+    "/NODEFAULTLIB",
+    "/MACHINE:X64",
+    "/INCREMENTAL:NO",
+    "/NOIMPLIB",
+    "/Brepro",
+    "/OPT:REF",
+    "/OPT:NOICF",
+    "/MAP",
+    "/DEBUG:FULL",
+    "vcruntime.lib",
+    "ucrt.lib"
+  ],
+  "deterministic": true,
+  "produces_pdb": true,
+  "needs_network": false,
+  "notes": "Test data for Recipe.link_flags (corpus WP3), shaped like the design's msvc-od-ord recipe; not a corpus recipe."
+}

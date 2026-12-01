@@ -1,0 +1,127 @@
+{
+  "format": "aletheia-annotations",
+  "schema_version": 1,
+  "producer": {
+    "tool": "fixture",
+    "tool_version": "1.0"
+  },
+  "sample_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pe_machine": 34404,
+  "image_base": "0xfffff80000100000",
+  "coverage": {
+    "functions_scanned": 1,
+    "functions_reported": 1,
+    "analysis_timed_out": false,
+    "limit_reached": null
+  },
+  "function_names": [
+    {
+      "value": {
+        "rva": 4104,
+        "name": "ReviewedAlpha"
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "user"
+      }
+    }
+  ],
+  "function_comments": [
+    {
+      "value": {
+        "rva": 4104,
+        "text": "line 1\nline 2"
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "user"
+      }
+    }
+  ],
+  "address_comments": [
+    {
+      "value": {
+        "rva": 4108,
+        "slot": "eol",
+        "text": "Cross-reference"
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "analysis"
+      }
+    },
+    {
+      "value": {
+        "rva": 4108,
+        "slot": "plate",
+        "text": "Call from Alpha"
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "import"
+      }
+    }
+  ],
+  "labels": [
+    {
+      "value": {
+        "rva": 4128,
+        "name": "Dispatch"
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "assistant"
+      }
+    }
+  ],
+  "signatures": [
+    {
+      "value": {
+        "rva": 4104,
+        "return_type": "int32_t",
+        "parameters": [
+          {
+            "name": "input",
+            "ty": "int32_t"
+          }
+        ]
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "user"
+      }
+    }
+  ],
+  "bookmarks": [
+    {
+      "value": {
+        "kind": "code",
+        "entry_rva": 4104,
+        "instruction_rva": 4108
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "user"
+      }
+    },
+    {
+      "value": {
+        "kind": "hex",
+        "file_offset": 128
+      },
+      "source": {
+        "tool": "fixture",
+        "tool_version": "1.0",
+        "origin": "user"
+      }
+    }
+  ],
+  "types": []
+}

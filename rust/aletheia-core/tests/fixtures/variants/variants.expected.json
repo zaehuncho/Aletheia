@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "builds": [
+    { "id": "A1", "source": "family_a.c", "variant": 1, "root": "a_summary", "variant_function": "a_variant" },
+    { "id": "A2", "source": "family_a.c", "variant": 2, "root": "a_summary", "variant_function": "a_variant" },
+    { "id": "A3", "source": "family_a.c", "variant": 3, "root": "a_summary", "variant_function": "a_variant" },
+    { "id": "B1", "source": "family_b.c", "variant": 1, "root": "b_summary", "variant_function": "b_variant" },
+    { "id": "B2", "source": "family_b.c", "variant": 2, "root": "b_summary", "variant_function": "b_variant" },
+    { "id": "C", "source": "singletons.c", "variant": 1, "root": "c_summary" },
+    { "id": "D", "source": "singletons.c", "variant": 2, "root": "d_summary" }
+  ],
+  "ubiquitous_functions": ["fixture_common"],
+  "clusters": [
+    { "members": ["A1", "A2", "A3"], "family_core": ["a_accumulate", "a_limit", "a_mix", "a_summary"] },
+    { "members": ["B1", "B2"], "family_core": ["b_bucket", "b_checksum", "b_scale", "b_summary"] },
+    { "members": ["C"], "family_core": ["c_fold", "c_index", "c_summary"] },
+    { "members": ["D"], "family_core": ["d_reduce", "d_step", "d_summary"] }
+  ]
+}

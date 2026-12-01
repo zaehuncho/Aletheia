@@ -1,109 +1,134 @@
 # Contributing to Aletheia
 
-Thanks for reading this. Aletheia is a defensive reverse-engineering
-toolkit, so the contribution bar is a little different from a typical
-open-source project: correctness beats features, and honesty about
-what a heuristic can and can't do beats a confident false positive.
+Aletheia is a defensive reverse-engineering toolkit. Pair behavior changes
+with a bounded reproducer and make the limits of a heuristic visible. Follow
+the [code of conduct](CODE_OF_CONDUCT.md) and use the
+[security policy](SECURITY.md) for private vulnerability reports.
 
-## What we'll accept
+## What to include
 
-- **Bug fixes** with a repro and a test that pins the fix. If the bug
-  is a false-positive detection, the fix must not regress the true
-  positives — this repo uses golden files for that (see below).
-- **New protector / packer signatures** with:
-  - A citation for the signature (paper, sample hash, disassembly of
-    the loader — anything a reader can check independently).
-  - A test on a synthetic PE that exhibits the tell.
-  - A note in `docs/limits.md` if the signature is heuristic vs. exact.
-- **Rust ports of Python modules.** The Python side is the reference
-  implementation; every ported module must reproduce byte-identical
-  output on the shared golden files in `tests/goldens/`. See
-  `rust/aletheia-core/src/lib.rs` for the correctness contract.
-- **Documentation** — especially where a limit is documented on a
-  return type but missing from the user-facing README.
+- **Bug fixes.** Include the expected and actual behavior and a regression
+  test. For detection changes, cover the false positive and retain the
+  existing true positives.
+- **Signatures.** Cite a public source, such as a paper, source repository,
+  or sample hash with a documented loader pattern. Add a synthetic PE test
+  exercising the pattern and document its confidence and limits in
+  [the limits guide](docs/limits.md).
+- **Rust ports.** Preserve byte-identical Python and Rust results on the
+  shared golden files for the behavior being ported. The
+  [architecture guide](docs/architecture.md) shows where to put a change.
+- **Documentation.** Update user-facing limits when a public result or
+  diagnostic changes.
 
-## What we won't accept
+The project accepts defensive analysis contributions under the scope in
+[SECURITY.md](SECURITY.md). Share authorized synthetic or known-source
+reproducers and cite other samples by SHA-256. Observe the clean-room rules
+when consulting sources and building fixtures.
 
-- **Detection-evasion tooling.** Aletheia is defensive: it analyzes
-  and identifies. Anti-cheat evasion, HVCI bypasses, driver-based
-  unhooking, and analogous offensive plumbing are out of scope and
-  will be closed without review. See `SECURITY.md` for the boundary.
-- **Signatures without citations.** "This byte pattern is UPX" without
-  a reference sample or a UPX-source pointer is a maintenance liability
-  we can't accept.
-- **Silent behavior changes.** If a change alters what a public function
-  emits on the golden files, the golden files need to be regenerated
-  (`ALETHEIA_UPDATE_GOLDENS=1 python -m pytest -q`) *and* the PR
-  description needs to explain why the new output is correct.
+## Development setup
 
-## Development
+| Platform | Prerequisites |
+| --- | --- |
+| Windows | Git, Python 3.12 or later, rustup, and the MSVC x64 C++ build tools with a Windows SDK. For the desktop, use Node.js 24 with npm and the WebView2 runtime. |
+| Linux | Git, Python 3.12 or later, the pinned Rust release, and a host C toolchain for portable core changes. |
+| macOS | Git, Python 3.12 or later, the pinned Rust release, and Xcode Command Line Tools for portable core changes. |
 
-### Python side
+Create a virtual environment with `python -m venv .venv`. From the
+repository root, install the development extras with the environment's
+Python.
 
-```bash
-python -m venv .venv
-.\.venv\Scripts\activate                 # Windows
-python -m pip install -e ".[dev]"        # from pyproject if present, else nothing to install
-python -m pytest -q                      # 389 tests, ~8s
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-Zero required runtime deps beyond stdlib. `capstone` is optional (the
-disassembler falls back cleanly). Type-checking via `pyright` if you
-have it installed; not required.
-
-### Rust side
-
-Requires the `x86_64-pc-windows-msvc` toolchain (pinned in
-`rust/rust-toolchain.toml`).
-
-```bash
-cd rust
-cargo test  -p aletheia-core --release    # engine tests
-cargo build -p aletheia-core --release    # engine only
+```sh
+.venv/bin/python -m pip install -e '.[dev]'
 ```
 
-For the workbench UI:
+With that environment active, the commands below use `python`. Python's
+runtime uses the standard library, with Capstone available as an optional
+decoder. The Rust toolchain is pinned in `rust/rust-toolchain.toml`.
 
-```bash
-cd rust/aletheia-app
+For the workbench UI, run these commands from `rust/aletheia-app`. The
+Tauri CLI comes from the lockfile.
+
+```sh
 npm ci
-npm run tauri -- dev                      # dev with hot reload
-npm run bundle                            # release .exe + MSI + NSIS installer
+npm run tauri -- dev
 ```
 
-The Tauri CLI is pinned in `package-lock.json`; do not install a global copy for release builds.
+The [hypervisor build notes](hv/README.md) and [bring-up checklist](hv/BRINGUP.md)
+document the separate WDK and snapshotted-VM workflow. Follow their
+clean-room provenance rules and cite the relevant SDM or APM section for
+hardware constants.
 
-### HV side
+## Test lanes
 
-The `hv/` tree is a clean-room defensive hypervisor scaffold. Build,
-sign, load, and test it only inside a snapshotted VM with WDK 10 and
-VS 2022. See `hv/BRINGUP.md` for the checklist and
-`hv/README.md` for the clean-room provenance rules — TL;DR: cite the
-SDM / APM section for every constant; never consult a proprietary or
-anti-cheat HV source.
+Run the offline Python selection and publication policy check from the
+repository root for a fast local pass.
 
-Inside that VM, `./build.ps1 -VmOnlyAcknowledged` makes the environment
-boundary explicit. The driver is not part of normal desktop release artifacts.
+```sh
+python -m pytest -q --ignore=tests/test_debugger.py --ignore=tests/test_unpack.py --ignore=tests/test_antidebug.py --ignore=tests/test_behavior.py --ignore=tests/test_imports.py --ignore=tests/test_pdb.py --ignore=tests/test_procdump.py
+python tools/release_check.py
+```
+
+Run the native fast checks from `rust/` with dependencies cached.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy -p aletheia-core --lib --locked --offline -- -D warnings
+cargo test -p aletheia-core --lib --locked --offline
+```
+
+Run the full workbench gate on Windows after installing the locked frontend
+dependencies. Launch the verifier from the repository root and include the
+resulting evidence in the pull request. Add `--offline-python` to use the
+same offline Python selection shown above.
+
+```sh
+python tools/verify_workbench.py --output artifacts/workbench-check.json
+```
+
+### Fixture tiers
+
+- **Tier A** fixtures built from in-repo source may run natively. Use the
+  matching known-source fixture and record any toolchain skip.
+- **Tier B** covers packed or protected fixtures and binaries carrying
+  third-party runtime stubs. Default local runs and hosted CI skip their
+  execution and record the skip. Local host execution requires an explicit,
+  warned opt-in through `--tier-b-on-host` in a runner that supports S1.
+  Hosted CI keeps those fixtures static.
+
+### Golden files
+
+For an intentional golden-output change, set `ALETHEIA_UPDATE_GOLDENS=1` for
+the pytest run that regenerates `tests/goldens/`. Review the generated diff,
+rerun the tests with ordinary settings, and explain the expected change in
+the pull request.
 
 ## Coding conventions
 
 - Match the surrounding code's naming, comment density, and idiom.
-- Every public function that can lie carries a `warnings` field or a
-  return-type note documenting when it lies and how much.
-- Errors are typed enums with `#[error(...)]` messages, not `String`.
-- `unsafe` blocks name the invariant they rely on in a `SAFETY:` comment.
+- Document incomplete results and uncertainty in public reports.
+- Use typed errors and record the invariant in each `SAFETY:` comment.
 
-## Signing your commits
+## Sign off and submit
 
-We ask (don't require) that commits are signed with the same
-`Co-Authored-By:` trailer the maintainers use. Not for legal reasons —
-so future readers of `git blame` can trace who reviewed a heuristic.
+Sign off each commit under the [Developer Certificate of Origin 1.1](https://developercertificate.org/).
+`git commit -s` adds the `Signed-off-by` trailer using your configured name
+and email. Check the latest message locally from the repository root.
 
-## Reporting security issues
+```sh
+git log -1 --format=%B | python tools/dco_check.py
+```
 
-**Do not open a public issue for a security bug.** See `SECURITY.md`.
+Add user-visible changes under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+In the pull request, record the checks you ran and their evidence, and call
+out changes to file handling, process execution, IPC, or containment.
+
+Good first issues name the relevant files, an acceptance check, and a mentor.
+Candidates come from the [roadmap](ROADMAP.md), claims checks, and docs checks.
 
 ## License
 
-By contributing, you agree that your contribution will be licensed
-under the same MIT license as the rest of the project (see `LICENSE`).
+Contributions are licensed under the project's [MIT license](LICENSE).

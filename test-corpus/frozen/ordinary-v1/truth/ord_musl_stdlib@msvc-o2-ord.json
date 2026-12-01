@@ -1,0 +1,227 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_musl_stdlib@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "musl_abs",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 8
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_labs",
+      "rva": 4112,
+      "chunks": [
+        {
+          "start": 4112,
+          "size": 8
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_llabs",
+      "rva": 4128,
+      "chunks": [
+        {
+          "start": 4128,
+          "size": 11
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_imaxabs",
+      "rva": 4144,
+      "chunks": [
+        {
+          "start": 4144,
+          "size": 11
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_div",
+      "rva": 4160,
+      "chunks": [
+        {
+          "start": 4160,
+          "size": 20
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_ldiv",
+      "rva": 4192,
+      "chunks": [
+        {
+          "start": 4192,
+          "size": 20
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_lldiv",
+      "rva": 4224,
+      "chunks": [
+        {
+          "start": 4224,
+          "size": 19
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_imaxdiv",
+      "rva": 4256,
+      "chunks": [
+        {
+          "start": 4256,
+          "size": 19
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_atoi",
+      "rva": 4288,
+      "chunks": [
+        {
+          "start": 4288,
+          "size": 153
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_atol",
+      "rva": 4448,
+      "chunks": [
+        {
+          "start": 4448,
+          "size": 153
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_atoll",
+      "rva": 4608,
+      "chunks": [
+        {
+          "start": 4608,
+          "size": 162
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_bsearch",
+      "rva": 4784,
+      "chunks": [
+        {
+          "start": 4784,
+          "size": 160
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___qsort_r",
+      "rva": 5136,
+      "chunks": [
+        {
+          "start": 5136,
+          "size": 1682
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_qsort",
+      "rva": 7648,
+      "chunks": [
+        {
+          "start": 7648,
+          "size": 26
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

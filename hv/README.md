@@ -1,5 +1,7 @@
 # Aletheia HV — clean-room Intel VT-x/EPT **and AMD-V/NPT** introspection hypervisor
 
+> **Status, 2026-11-26.** This file describes the tree before it was restructured. The sources are now split into a vendor-neutral core with separate Intel and AMD backends (`src/core`, `src/intel`, `src/amd`, headers under `include/`), the backend interface is frozen in [`include/hv/backend.h`](include/hv/backend.h), and the old control flow is replaced by skeletons: START returns "not implemented". The driver compiles and links but has never been loaded or run. Work is paused until a test VM exists. Current design, review verdict, and what remains: [`design/00-README.md`](design/00-README.md). The file table and build commands below are out of date.
+
 A minimal, defensive **virtual-machine-introspection (VMI)** hypervisor for the
 [Aletheia](../README.md) blue-team reverse-engineering toolkit. It thin-slices itself
 underneath an already-running Windows x64 host, installs an identity nested-paging map
@@ -42,7 +44,7 @@ All code is original, written against the public specification.
 ## Architecture
 
 The runtime is a straight line through four layers. Each is one translation unit implementing
-the contract in [`include/hv.h`](include/hv.h).
+the contract in [`include/hv/backend.h`](include/hv/backend.h) (the old single `include/hv.h` was split on 2026-11-26).
 
 ```
                  DriverEntry (driver.c)
@@ -94,7 +96,7 @@ lets us see exactly that transition without touching guest page tables:
    fires. That RIP is a strong OEP candidate — we log `HV_EVENT_EPT_EXEC` and can dump the page.
 
 All of this is driven by `vmi_on_ept_violation()` flipping the `read_access` / `write_access` /
-`execute_access` bits in [`ept_defs.h`](include/ept_defs.h)'s `EPT_PTE`, followed by an
+`execute_access` bits in [`ept_defs.h`](include/intel/ept_defs.h)'s `EPT_PTE`, followed by an
 `INVEPT`.
 
 ---

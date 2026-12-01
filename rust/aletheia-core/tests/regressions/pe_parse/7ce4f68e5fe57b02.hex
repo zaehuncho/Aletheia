@@ -1,0 +1,5 @@
+# Hand-made truncated PE 1: a 64-byte DOS header whose e_lfanew (0x40)
+# points at the end of the file, so the PE signature and COFF header are missing.
+# expect-error: e_lfanew 0x40 is implausible
+4d 5a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00

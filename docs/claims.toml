@@ -1,0 +1,85 @@
+format = "aletheia-claims"
+schema_version = 1
+
+# Historical README entries use the first recorded date where the run date
+# is unavailable. The README hash identifies the source of those figures.
+
+[[claim]]
+id = "readme.notepad.static"
+text = "The static pass reported likely clean at 100% detector confidence in 30 ms for the local notepad.exe."
+scope = "One Windows system binary in the historical README table. The fixture build, run count, hardware, and exact version were unrecorded. Retired in the ledger because the sample is unavailable as a redistributable fixture."
+command = "Unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "retired"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "readme.canary.static"
+text = "Static triage of the raw canary reported likely clean at 100% detector confidence in 30 ms."
+scope = "The historical README row for aletheia_canary.exe. The fixture hash, hardware, version, and run count were unrecorded."
+command = "Unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "unpublished"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "readme.upx-canary.static"
+text = "Static triage of the UPX-packed canary reported packed at 100% detector confidence in 30 ms."
+scope = "The historical README row for aletheia_canary_upx.exe. The fixture hash, hardware, version, and run count were unrecorded."
+command = "Unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "unpublished"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "readme.canary.dynamic"
+text = "Detection took 2.7 s for the raw canary, rounded to approximately 3 s in the prose."
+scope = "The historical README fixture on its local Windows setup. The fixture hash, hardware, version, and run count were unrecorded."
+command = "Unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "unpublished"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "readme.upx-canary.dynamic"
+text = "Detection took 14 ms for the UPX-packed canary."
+scope = "The historical README unit-test canary result. The fixture hash, hardware, version, and exact invocation were unrecorded."
+command = "Unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "unpublished"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "readme.notepad.python"
+text = "The Python pipeline took 6.3 s for the local notepad.exe and reported 203 decompiled functions."
+scope = "The historical README example on one Windows system binary. Exact build, hardware, and run count were unrecorded. Retired in the ledger because the sample is unavailable as a redistributable fixture."
+command = "The README gives python aletheia.py benchmark C:/Windows/System32/notepad.exe --out bench/ as the example. The measured invocation was unrecorded."
+measured = 2026-08-31
+aletheia_version = "unrecorded"
+status = "retired"
+evidence = { kind = "local-only", path = "README.md", sha256 = "5d7a825995903d27f46d133c55a616a453a92fe3f557063d66b48bd9d6f6e51d" }
+
+[[claim]]
+id = "checklist.ghidra.cold"
+text = "The native single-function command took 18–21 ms, and fresh Ghidra headless startup, import, whole-program analysis, and export took 10.6–11.3 s."
+scope = "One run per exact PE fixture for Alpha, nested_switch, call_stack, and fixture_branch. The native command used the debug CLI and Ghidra used 12.1.2. The ranges describe different command scopes. The cold-run hardware and exact native build were unrecorded."
+command = "See tools/ghidra_export/README.md, Compare function source links."
+measured = 2026-11-26
+aletheia_version = "unrecorded"
+status = "unpublished"
+evidence = { kind = "local-only", path = "docs/implementation-checklist.md" }
+
+[[claim]]
+id = "checklist.ghidra.warm"
+text = "Median Aletheia and Ghidra times were 285 µs and 8.20 ms for nested_switch, 39 µs and 1.40 ms for chain_entry, 15 µs and 1.32 ms for read_nested_values, and 9 µs and 0.77 ms for read_pointed_values."
+scope = "Four exact SHA-256/RVA Win64 fixtures, 12 warmups and 50 requests per engine and function, Ryzen 7 5800X, Windows 11 Pro build 26200, Rust 1.98.0 MSVC, Ghidra 12.1.2. Already-loaded images, with startup, import, and whole-program analysis outside the timed calls. Aletheia returned source links, and Ghidra used its native decompiler process with syntax tree output disabled."
+command = "See E:/Aletheia-build/warm-decompile-20261126/run-notes.md for the native probe, Ghidra headless fixture script, and summarizer commands."
+measured = 2026-11-26
+aletheia_version = "0.2.0"
+status = "unpublished"
+evidence = { kind = "local-only", path = "E:/Aletheia-build/warm-decompile-20261126/summary.json", sha256 = "0319ba351a8e042487a937c75e99d2c82b7291dc731caf26b9db4528e82e89bc" }

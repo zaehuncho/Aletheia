@@ -18,11 +18,9 @@ Two deliberate notes:
   likely URLs / IPs / paths / registry keys / DLL names for a human. They will
   produce the occasional false positive (a ``1.2.3.4`` version string reads as an
   IPv4) and miss anything obfuscated. Triage convenience, not ground truth.
-* ``PEInfo`` does not expose the optional header's data directories, so the
-  resource walker reads data-directory index 2 straight from the header here
-  (a ~15-line duplication of pe.py's offset math, kept local so ``pe.py`` stays
-  untouched). Leaf ``OffsetToData`` values are RVAs and are translated to file
-  offsets through pe.py's section table.
+* The resource walker reads data-directory index 2 from the validated PE
+  header and bounds its tree to the declared file-backed range. Leaf payload
+  RVAs are mapped separately through pe.py's section table.
 """
 from __future__ import annotations
 
@@ -31,9 +29,8 @@ import struct
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from .pe import PEInfo, Section, _rva_to_off, parse_bytes, shannon_entropy
+from .pe import PEInfo, _rva_range, parse_bytes, shannon_entropy
 
-_PE32_MAGIC = 0x10B
 _PE32PLUS_MAGIC = 0x20B
 _RES_DIR_INDEX = 2             # IMAGE_DIRECTORY_ENTRY_RESOURCE
 _MAX_RES_LEAVES = 4096         # total data entries we will ever emit
@@ -149,8 +146,8 @@ class ResourceEntry:
     """One resource leaf. ``type``/``name`` come from the Type and Name/ID tree
     levels ("RT_MANIFEST", "#101", or the literal name string), ``lang`` from
     the Language level. ``rva``/``size`` are the leaf data entry as declared;
-    ``offset`` is the RVA translated to a file offset (None if it maps to no
-    section raw data -- kept anyway as triage signal)."""
+    ``offset`` is the RVA translated to a file offset when the declared
+    payload fits in its file-backed range. Unmapped leaves retain metadata."""
     type: str
     name: str
     lang: int
@@ -159,60 +156,47 @@ class ResourceEntry:
     offset: Optional[int]
 
 
-def _data_dir_rva(data: bytes, index: int) -> int:
-    """Data-directory ``index``'s RVA read straight from the optional header
-    (PEInfo does not carry the directories). 0 on anything malformed."""
-    try:
-        (e_lfanew,) = struct.unpack_from("<I", data, 0x3C)
-        if data[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
-            return 0
-        opt = e_lfanew + 4 + 20
-        (magic,) = struct.unpack_from("<H", data, opt)
-        if magic == _PE32PLUS_MAGIC:
-            num_off, dd_off = opt + 108, opt + 112
-        elif magic == _PE32_MAGIC:
-            num_off, dd_off = opt + 92, opt + 96
-        else:
-            return 0
-        (num_dd,) = struct.unpack_from("<I", data, num_off)
-        if index >= num_dd:
-            return 0
-        (rva,) = struct.unpack_from("<I", data, dd_off + 8 * index)
-        return rva
-    except struct.error:
-        return 0
+def _resource_directory(data: bytes) -> tuple[int, int]:
+    """Read the resource directory RVA and size after parse_bytes validates the PE."""
+    (e_lfanew,) = struct.unpack_from("<I", data, 0x3C)
+    opt = e_lfanew + 24
+    (magic,) = struct.unpack_from("<H", data, opt)
+    dd_off = opt + (112 if magic == _PE32PLUS_MAGIC else 96)
+    (num_dd,) = struct.unpack_from("<I", data, dd_off - 4)
+    if num_dd <= _RES_DIR_INDEX:
+        return 0, 0
+    return struct.unpack_from("<II", data, dd_off + 8 * _RES_DIR_INDEX)
 
 
-def _res_entry_name(data: bytes, base: int,
-                    name_field: int) -> Tuple[Optional[int], str]:
+def _res_entry_name(tree: memoryview, name_field: int) -> Tuple[Optional[int], str]:
     """Resolve one directory entry's Name field -> ``(id, label)``.
 
     High bit set: offset (from the resource base) to an IMAGE_RESOURCE_DIR_STRING_U
     (WORD length + UTF-16LE chars) -> ``(None, "<name>")``. Clear: an integer ID
     -> ``(id, "#<id>")``."""
     if name_field & 0x80000000:
-        pos = base + (name_field & 0x7FFFFFFF)
-        if pos + 2 > len(data):
+        pos = name_field & 0x7FFFFFFF
+        if pos + 2 > len(tree):
             return None, "?"
-        (ln,) = struct.unpack_from("<H", data, pos)
-        ln = min(ln, _MAX_RES_NAME_CHARS)
-        raw = data[pos + 2:pos + 2 + 2 * ln]
-        return None, raw.decode("utf-16le", "replace")
+        (ln,) = struct.unpack_from("<H", tree, pos)
+        if pos + 2 + 2 * ln > len(tree):
+            return None, "?"
+        end = pos + 2 + 2 * min(ln, _MAX_RES_NAME_CHARS)
+        return None, bytes(tree[pos + 2:end]).decode("utf-16le", "replace")
     return name_field, "#%d" % name_field
 
 
-def _walk_res_dir(data: bytes, sections: List[Section], base: int, rel: int,
-                  level: int, path: Tuple[Tuple[Optional[int], str], ...],
-                  out: List[ResourceEntry], seen: set) -> None:
+def _walk_res_dir(data: bytes, pe: PEInfo, tree: memoryview, pos: int,
+                  path: Tuple[Tuple[Optional[int], str], ...], out: List[ResourceEntry],
+                  seen: set[int]) -> None:
     """Walk one IMAGE_RESOURCE_DIRECTORY node (Type -> Name/ID -> Language).
 
-    All bounds-checked; a node that runs past EOF, exceeds the per-directory
+    All bounds-checked; a node that runs past the tree, exceeds the per-directory
     entry cap, sits deeper than the 3 standard levels, or revisits an offset
     (cycle) is silently skipped -- fail closed, keep what was already found."""
-    pos = base + rel
-    if pos + 16 > len(data) or len(out) >= _MAX_RES_LEAVES:
+    if pos + 16 > len(tree) or len(out) >= _MAX_RES_LEAVES:
         return
-    num_named, num_id = struct.unpack_from("<HH", data, pos + 12)
+    num_named, num_id = struct.unpack_from("<HH", tree, pos + 12)
     total = num_named + num_id
     if total > _MAX_DIR_ENTRIES:
         return
@@ -220,52 +204,51 @@ def _walk_res_dir(data: bytes, sections: List[Section], base: int, rel: int,
         if len(out) >= _MAX_RES_LEAVES:
             return
         epos = pos + 16 + 8 * k
-        if epos + 8 > len(data):
+        if epos + 8 > len(tree):
             return
-        name_field, off_field = struct.unpack_from("<II", data, epos)
-        rid, label = _res_entry_name(data, base, name_field)
+        name_field, off_field = struct.unpack_from("<II", tree, epos)
+        rid, label = _res_entry_name(tree, name_field)
         here = path + ((rid, label),)
         if off_field & 0x80000000:                     # subdirectory
             sub = off_field & 0x7FFFFFFF
-            if level >= 2 or sub in seen:              # too deep / cycle
+            if len(here) >= 3 or sub in seen:          # too deep / cycle
                 continue
             seen.add(sub)
-            _walk_res_dir(data, sections, base, sub, level + 1, here, out, seen)
+            _walk_res_dir(data, pe, tree, sub, here, out, seen)
         else:                                          # IMAGE_RESOURCE_DATA_ENTRY
-            dpos = base + off_field
-            if dpos + 16 > len(data):
+            if off_field + 16 > len(tree):
                 continue
-            drva, dsize, _codepage, _rsvd = struct.unpack_from("<IIII", data, dpos)
+            drva, dsize, _codepage, _rsvd = struct.unpack_from("<IIII", tree, off_field)
             tid, tlabel = here[0]
             type_name = tlabel if tid is None else _RT_NAMES.get(tid, "#%d" % tid)
             name = here[1][1] if len(here) >= 2 else "?"
             lang = 0
             if len(here) >= 3 and here[2][0] is not None:
                 lang = here[2][0]
+            mapped = _rva_range(data, pe, drva, max(dsize, 1))
             out.append(ResourceEntry(
                 type=type_name, name=name, lang=lang, rva=drva, size=dsize,
-                offset=_rva_to_off(sections, drva)))
+                offset=mapped[0] if mapped is not None else None))
 
 
 def extract_resources(data: bytes) -> List[ResourceEntry]:
     """Walk the PE resource directory (data-directory index 2) down to its data
     leaves. Returns ``[]`` for a non-PE, a PE without resources, or a garbage
     tree (fail closed -- bounded entries/depth, cycle-guarded)."""
-    try:
-        pe = parse_bytes(data)
-        if not pe.ok:
-            return []
-        rsrc_rva = _data_dir_rva(data, _RES_DIR_INDEX)
-        if not rsrc_rva:
-            return []
-        base = _rva_to_off(pe.sections, rsrc_rva)
-        if base is None:
-            return []
-        out: List[ResourceEntry] = []
-        _walk_res_dir(data, pe.sections, base, 0, 0, (), out, {0})
-        return out
-    except Exception:            # noqa: BLE001 - hostile input must yield [], not a crash
+    pe = parse_bytes(data)
+    if not pe.ok:
         return []
+    rsrc_rva, rsrc_size = _resource_directory(data)
+    if rsrc_size < 16 or rsrc_rva + rsrc_size > 1 << 32:
+        return []
+    mapped = _rva_range(data, pe, rsrc_rva, 16)
+    if mapped is None:
+        return []
+    base, backing_end = mapped
+    tree = memoryview(data)[base:min(base + rsrc_size, backing_end)]
+    out: List[ResourceEntry] = []
+    _walk_res_dir(data, pe, tree, 0, (), out, {0})
+    return out
 
 
 # ===========================================================================

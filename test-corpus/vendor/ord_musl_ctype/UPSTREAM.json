@@ -1,0 +1,124 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_musl_ctype",
+  "name": "musl",
+  "release": "1.2.5",
+  "url": "https://git.musl-libc.org/git/musl",
+  "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+  "tag": "v1.2.5",
+  "archive": {
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "root": "musl-1.2.5"
+  },
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "COPYRIGHT",
+      "path": "COPYRIGHT",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/isalnum.c",
+      "path": "src/ctype/isalnum.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2c82aaca8d3037dd57d432896d9b3771874230c763bbb1a790f216e2577bd8bf"
+    },
+    {
+      "file": "upstream/isalpha.c",
+      "path": "src/ctype/isalpha.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "b7fdb98ed32f7e30acca92115685952adf983fe0a58c10c080543ab723518ebd"
+    },
+    {
+      "file": "upstream/isascii.c",
+      "path": "src/ctype/isascii.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "82c7e70afe3a58b237c994b3d8fb2ec0212d2c3c629f9310b1fa2c88fe9f1ff2"
+    },
+    {
+      "file": "upstream/isblank.c",
+      "path": "src/ctype/isblank.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2fe71bd5c48604d04f2582e35e1230c2c302bd175ebcfa3c7ed15cf191156bd3"
+    },
+    {
+      "file": "upstream/iscntrl.c",
+      "path": "src/ctype/iscntrl.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "c4790426059cd35679f133bbb328793bbcd392b92fd6db58b2622bb450aaf1da"
+    },
+    {
+      "file": "upstream/isdigit.c",
+      "path": "src/ctype/isdigit.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "7e224dac8298f55d05eccc1238d97a99b9811825b6ddfa1b2242576064c210da"
+    },
+    {
+      "file": "upstream/isgraph.c",
+      "path": "src/ctype/isgraph.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3de06a27ed178f61385ae2327ce7f45c1f1316b8b5921a97799d409d0436f142"
+    },
+    {
+      "file": "upstream/islower.c",
+      "path": "src/ctype/islower.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "765bcfd0db456145badfd97ed5ff45619951783f936760aca7c08e6ae3e5d0d1"
+    },
+    {
+      "file": "upstream/isprint.c",
+      "path": "src/ctype/isprint.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "5d32f5dd37c41c74ca3eac890c627a95abe6bc0fb894e6ea4c5fd4f8024ef324"
+    },
+    {
+      "file": "upstream/ispunct.c",
+      "path": "src/ctype/ispunct.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "c35d2a85ff92dce9538626365d540edd2602e85bc62f6c8337994999d74bf896"
+    },
+    {
+      "file": "upstream/isspace.c",
+      "path": "src/ctype/isspace.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "c1dbd26bc677fade40299d7a8383762143c4807aec3284e72a26a36c330cc539"
+    },
+    {
+      "file": "upstream/isupper.c",
+      "path": "src/ctype/isupper.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f8f161355220063d468fdf79fc427f516c22144dc2f672f8bb936e7bcc9ecca7"
+    },
+    {
+      "file": "upstream/isxdigit.c",
+      "path": "src/ctype/isxdigit.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8dfb7d82bbf4c0e876ef047e094642a38d1e23294ed227077a5fa6422be340b5"
+    },
+    {
+      "file": "upstream/toascii.c",
+      "path": "src/ctype/toascii.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "47c28aebaf1d741ffe347809c828fad7046aadd81e2c69572a227348332904be"
+    },
+    {
+      "file": "upstream/tolower.c",
+      "path": "src/ctype/tolower.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "ecdd1dedb49853eab7a79381726c4bf3c70c08be6b8fc9b9ece270769355ff7a"
+    },
+    {
+      "file": "upstream/toupper.c",
+      "path": "src/ctype/toupper.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "d63476d65fa366bd1e3fe2e0af1dd0b7b50327b8ade2e6c7820bbc1dc90c00da"
+    }
+  ],
+  "notes": "Files copied unmodified from the musl 1.2.5 release tarball. Directory-local headers included by quotes are vendored beside the sources; musl's internal and public headers are replaced by in-repo shim headers (ordinary-corpus design section 1.4), not vendored. The 16 non-wide files of src/ctype."
+}

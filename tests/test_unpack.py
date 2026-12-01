@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from aletheia.debugger import Debugger  # noqa: E402
-from aletheia.pe import parse_bytes  # noqa: E402
+from aletheia.pe import parse_headers  # noqa: E402
 from aletheia.unpack import (  # noqa: E402
     ImageMap, UnpackMonitor, is_dynamic_executable, run_unpack,
 )
@@ -164,7 +164,7 @@ def test_monitor_detects_execution_in_allocated_region():
 
         # Breakpoint the real entry point so we can borrow the thread from a clean,
         # in-image moment, then divert it into the freshly written buffer.
-        pe = parse_bytes(d.read_memory(ev.image_base, 0x1000))
+        pe = parse_headers(d.read_memory(ev.image_base, 0x1000))
         assert pe.ok, f"failed to parse mapped PE: {pe.error}"
         entry = ev.image_base + pe.entry_rva
 

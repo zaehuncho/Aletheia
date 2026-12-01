@@ -1,0 +1,402 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_musl_stdlib",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_musl_stdlib/src/abs.c",
+    "test-corpus/programs/ord_musl_stdlib/src/labs.c",
+    "test-corpus/programs/ord_musl_stdlib/src/llabs.c",
+    "test-corpus/programs/ord_musl_stdlib/src/imaxabs.c",
+    "test-corpus/programs/ord_musl_stdlib/src/div.c",
+    "test-corpus/programs/ord_musl_stdlib/src/ldiv.c",
+    "test-corpus/programs/ord_musl_stdlib/src/lldiv.c",
+    "test-corpus/programs/ord_musl_stdlib/src/imaxdiv.c",
+    "test-corpus/programs/ord_musl_stdlib/src/atoi.c",
+    "test-corpus/programs/ord_musl_stdlib/src/atol.c",
+    "test-corpus/programs/ord_musl_stdlib/src/atoll.c",
+    "test-corpus/programs/ord_musl_stdlib/src/bsearch.c",
+    "test-corpus/programs/ord_musl_stdlib/src/qsort.c",
+    "test-corpus/programs/ord_musl_stdlib/src/qsort_nr.c",
+    "test-corpus/programs/ord_musl_stdlib/exports.c",
+    "test-corpus/programs/ord_musl_stdlib/shim/atomic.h",
+    "test-corpus/programs/ord_musl_stdlib/shim/prelude.h"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "musl_abs",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/abs.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_labs",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/labs.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_llabs",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/llabs.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_imaxabs",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/imaxabs.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_div",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "record",
+          "bytes": 8
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/div.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_ldiv",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "record",
+          "bytes": 8
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/ldiv.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_lldiv",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "record",
+          "bytes": 16
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/lldiv.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_imaxdiv",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "record",
+          "bytes": 16
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/imaxdiv.c",
+        "line": 3
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "musl_atoi",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/atoi.c",
+        "line": 4
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "musl_atol",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/atol.c",
+        "line": 4
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "musl_atoll",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/atoll.c",
+        "line": 4
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "musl_bsearch",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/bsearch.c",
+        "line": 3
+      },
+      "family": "sort_search"
+    },
+    {
+      "name": "musl___qsort_r",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/qsort.c",
+        "line": 158
+      },
+      "family": "sort_search"
+    },
+    {
+      "name": "musl_qsort",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_stdlib/upstream/qsort_nr.c",
+        "line": 11
+      },
+      "family": "sort_search"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "musl 1.2.5 src/stdlib, abs to qsort_nr (vendored byte for byte, MIT), one wrapper per file under shim/prelude.h, which renames every selected function to musl_<name> (abs, labs, and llabs are MSVC intrinsics) and declares __qsort_r; shim/atomic.h supplies a_ctz_l through _BitScanForward64. div and ldiv return 8-byte records, lldiv and imaxdiv 16-byte records through a hidden pointer; long is 32 bits under Win64. atoi, atol, and atoll call the C runtime's isspace and isdigit. Exports are listed in exports.c."
+}

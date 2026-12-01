@@ -1,0 +1,182 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_integer@msvc-od-ord",
+  "functions": [
+    {
+      "name": "mul_high_u64",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 229
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "split_seconds",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 198
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "signed_div_mix",
+      "rva": 4544,
+      "chunks": [
+        {
+          "start": 4544,
+          "size": 121
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "mod_prime_digits",
+      "rva": 4672,
+      "chunks": [
+        {
+          "start": 4672,
+          "size": 105
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "rotate_left_u32",
+      "rva": 4784,
+      "chunks": [
+        {
+          "start": 4784,
+          "size": 65
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "mix64",
+      "rva": 4864,
+      "chunks": [
+        {
+          "start": 4864,
+          "size": 154
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "byte_swap_u32",
+      "rva": 5024,
+      "chunks": [
+        {
+          "start": 5024,
+          "size": 51
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "popcount_u64",
+      "rva": 5088,
+      "chunks": [
+        {
+          "start": 5088,
+          "size": 66
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "clamp3_i32",
+      "rva": 5168,
+      "chunks": [
+        {
+          "start": 5168,
+          "size": 131
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "saturating_add_i32",
+      "rva": 5312,
+      "chunks": [
+        {
+          "start": 5312,
+          "size": 79
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "checked_mul_u32",
+      "rva": 5408,
+      "chunks": [
+        {
+          "start": 5408,
+          "size": 60
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

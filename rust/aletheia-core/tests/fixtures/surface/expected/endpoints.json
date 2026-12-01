@@ -1,0 +1,159 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "endpoints.c",
+  "accepted_by": ["T20-M2"],
+  "notes": "Call-site endpoints. Each endpoint names the function that holds its call site (site_function) and the API it calls; function names resolve through the build's PDB publics. The test makes the import libraries from the imports table with lib /DEF, so no Windows SDK is needed. Every name is fictitious.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false, "compiler_flags": []},
+  "builds": ["/Od", "/O2"],
+  "target_kind": "UserDll",
+  "imports": {
+    "advapi32.dll": ["RegisterServiceCtrlHandlerExW", "StartServiceCtrlDispatcherW"],
+    "kernel32.dll": ["CloseHandle", "CreateFileW", "CreateNamedPipeW", "DeviceIoControl"],
+    "ole32.dll": ["CoRegisterClassObject"],
+    "rpcrt4.dll": ["RpcServerRegisterIf3", "RpcServerUseProtseqEpW"],
+    "user32.dll": ["DefWindowProcW", "RegisterClassExW", "wsprintfW"]
+  },
+  "exports": [
+    "fixture_register_com",
+    "fixture_register_window",
+    "fixture_send_ioctl",
+    "fixture_start_dynamic_pipe",
+    "fixture_start_pipe",
+    "fixture_start_rpc",
+    "fixture_start_service"
+  ],
+  "endpoints": [
+    {
+      "kind": "named_pipe",
+      "api": "kernel32!CreateNamedPipeW",
+      "site_function": "fixture_start_pipe",
+      "name": "\\\\.\\pipe\\aletheia_fixture",
+      "open_mode": 3,
+      "open_mode_names": ["PIPE_ACCESS_DUPLEX"],
+      "pipe_mode": 14,
+      "pipe_mode_names": ["PIPE_TYPE_MESSAGE", "PIPE_READMODE_MESSAGE", "PIPE_REJECT_REMOTE_CLIENTS"],
+      "max_instances": 1,
+      "reject_remote_clients": true
+    },
+    {
+      "kind": "named_pipe",
+      "api": "kernel32!CreateNamedPipeW",
+      "site_function": "fixture_start_dynamic_pipe",
+      "name": null,
+      "diagnostic": "NameUnresolved",
+      "name_builder": "user32!wsprintfW",
+      "format": "\\\\.\\pipe\\aletheia_%u",
+      "open_mode": 1,
+      "open_mode_names": ["PIPE_ACCESS_INBOUND"],
+      "pipe_mode": 8,
+      "pipe_mode_names": ["PIPE_TYPE_BYTE", "PIPE_REJECT_REMOTE_CLIENTS"],
+      "max_instances": 255,
+      "reject_remote_clients": true
+    },
+    {
+      "kind": "window_class",
+      "api": "user32!RegisterClassExW",
+      "site_function": "fixture_register_window",
+      "class_name": "AletheiaFixtureWindow",
+      "window_proc": "fixture_window_proc",
+      "style": 3,
+      "struct": "stack"
+    },
+    {
+      "kind": "service",
+      "api": "advapi32!StartServiceCtrlDispatcherW",
+      "site_function": "fixture_start_service",
+      "service_name": "AletheiaFixtureService",
+      "service_main": "fixture_service_main",
+      "struct": "global"
+    },
+    {
+      "kind": "service_handler",
+      "api": "advapi32!RegisterServiceCtrlHandlerExW",
+      "site_function": "fixture_service_main",
+      "service_name": "AletheiaFixtureService",
+      "handler": "fixture_service_handler"
+    },
+    {
+      "kind": "rpc_protseq",
+      "api": "rpcrt4!RpcServerUseProtseqEpW",
+      "site_function": "fixture_start_rpc",
+      "protseq": "ncalrpc",
+      "endpoint": "aletheia_fixture_lrpc",
+      "max_call_requests": 10
+    },
+    {
+      "kind": "rpc_interface",
+      "api": "rpcrt4!RpcServerRegisterIf3",
+      "site_function": "fixture_start_rpc",
+      "interface": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10001",
+      "interface_version": [1, 0],
+      "transfer_syntax": "8a885d04-1ceb-11c9-9fe8-08002b104860",
+      "transfer_syntax_version": [2, 0],
+      "structure_length": 96,
+      "dispatch": ["fixture_rpc_dispatch"],
+      "flags": 33,
+      "flag_names": ["RPC_IF_AUTOLISTEN", "RPC_IF_ALLOW_LOCAL_ONLY"],
+      "max_calls": 1234,
+      "max_rpc_size": 65536,
+      "callback": "fixture_if_callback",
+      "security_descriptor": false
+    },
+    {
+      "kind": "com_class_object",
+      "api": "ole32!CoRegisterClassObject",
+      "site_function": "fixture_register_com",
+      "clsid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10002",
+      "cls_context": 4,
+      "cls_context_names": ["CLSCTX_LOCAL_SERVER"],
+      "registration_flags": 1,
+      "registration_flag_names": ["REGCLS_MULTIPLEUSE"],
+      "class_factory_vtable": [
+        "fixture_factory_query_interface",
+        "fixture_factory_add_ref",
+        "fixture_factory_release",
+        "fixture_factory_create_instance",
+        "fixture_factory_lock_server"
+      ]
+    },
+    {
+      "kind": "device_client",
+      "api": "kernel32!CreateFileW",
+      "site_function": "fixture_send_ioctl",
+      "device_path": "\\\\.\\AletheiaFixture",
+      "ioctl": {
+        "api": "kernel32!DeviceIoControl",
+        "code": 2236419,
+        "code_hex": "0x222003",
+        "device_type": 34,
+        "function": 2048,
+        "method": 3,
+        "method_name": "METHOD_NEITHER",
+        "access": 0,
+        "access_name": "FILE_ANY_ACCESS",
+        "input_size": 16,
+        "output_size": 16
+      }
+    }
+  ],
+  "functions": [
+    "fixture_factory_add_ref",
+    "fixture_factory_create_instance",
+    "fixture_factory_lock_server",
+    "fixture_factory_query_interface",
+    "fixture_factory_release",
+    "fixture_if_callback",
+    "fixture_register_com",
+    "fixture_register_window",
+    "fixture_rpc_dispatch",
+    "fixture_send_ioctl",
+    "fixture_service_handler",
+    "fixture_service_main",
+    "fixture_start_dynamic_pipe",
+    "fixture_start_pipe",
+    "fixture_start_rpc",
+    "fixture_start_service",
+    "fixture_window_proc"
+  ]
+}

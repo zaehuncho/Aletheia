@@ -1,0 +1,317 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_rxi_vec",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_rxi_vec/src/vec.c",
+    "test-corpus/programs/ord_rxi_vec/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "vec_expand_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 11
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_reserve_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 24
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_reserve_po2_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 36
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_compact_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 46
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_insert_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 64
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_splice_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 76
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_swapsplice_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 86
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "vec_swap_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_vec/upstream/vec.c",
+        "line": 96
+      },
+      "family": "data_structure"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "rxi/vec src/vec.c (vendored byte for byte, MIT) through the wrapper src/vec.c: realloc growth, memmove splices, out-parameters. Family data_structure. Exports are listed in exports.c."
+}

@@ -1,0 +1,54 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_siphash",
+  "name": "SipHash",
+  "release": null,
+  "url": "https://github.com/veorq/SipHash",
+  "revision": "32d067603b93b47828700880649198e0bfbbcffa",
+  "tag": null,
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "CC0-1.0 OR MIT",
+  "license_files": [
+    {
+      "file": "LICENSE_CC0",
+      "path": "LICENSE_CC0",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/LICENSE_CC0",
+      "sha256": "5537d4d10b76b81b6e8dfd8b644480a4b1efa332fbb0cdb61126c5be781ef7b4"
+    },
+    {
+      "file": "LICENSE_MIT",
+      "path": "LICENSE_MIT",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/LICENSE_MIT",
+      "sha256": "f2e682acda10fead70f7a72918f5b229db02aaea32769a62c1378654e942bc98"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/siphash.c",
+      "path": "siphash.c",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/siphash.c",
+      "sha256": "94b6c1f3a24072a8a5afc4fea7fb9e95c5fc2e99657b6b712d991029ffdaa88c"
+    },
+    {
+      "file": "upstream/siphash.h",
+      "path": "siphash.h",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/siphash.h",
+      "sha256": "30d4269093e5886cb9e7ea826899ef02daddac682e73c335c53dd748b9e20bfb"
+    },
+    {
+      "file": "upstream/halfsiphash.c",
+      "path": "halfsiphash.c",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/halfsiphash.c",
+      "sha256": "096b33b69e7858c2da392bf45341ee09d41cda781cf523b16c3c78e606c8301c"
+    },
+    {
+      "file": "upstream/halfsiphash.h",
+      "path": "halfsiphash.h",
+      "url": "https://raw.githubusercontent.com/veorq/SipHash/32d067603b93b47828700880649198e0bfbbcffa/halfsiphash.h",
+      "sha256": "c863e7042379a0bc78f50d5ac61819b9097ca613a3af293b8a810cd514e758b5"
+    }
+  ],
+  "notes": "Upstream also offers Apache-2.0 WITH LLVM-exception; that alternative is not declared or vendored."
+}

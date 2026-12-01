@@ -1,0 +1,83 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_inih",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [],
+    "shim": null
+  },
+  "files": [
+    {
+      "file": "upstream/ini.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/ini.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "ini_parse_stream",
+      "file": "upstream/ini.c",
+      "line": 95,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "ini_parse_string",
+      "file": "upstream/ini.c",
+      "line": 321,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "ini_parse_string_length",
+      "file": "upstream/ini.c",
+      "line": 326,
+      "family": "parse_state_machine"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "ini_parse_file",
+      "file": "upstream/ini.c",
+      "line": 273,
+      "reason": "os_or_locale",
+      "detail": "reads a FILE through fgets and ferror (design section 1.3)"
+    },
+    {
+      "name": "ini_parse",
+      "file": "upstream/ini.c",
+      "line": 280,
+      "reason": "os_or_locale",
+      "detail": "opens and closes a file by name with fopen and fclose (design section 1.3)"
+    }
+  ],
+  "aliases": [],
+  "counts": {
+    "selected": 3,
+    "excluded": 2,
+    "aliases": 0,
+    "families": {
+      "parse_state_machine": 3
+    },
+    "exclusion_reasons": {
+      "os_or_locale": 2
+    },
+    "files": {
+      "ok": 1
+    }
+  }
+}

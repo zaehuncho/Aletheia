@@ -1,0 +1,113 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "uefi_module.c",
+  "headers": ["uefi_spec.h"],
+  "accepted_by": ["T20-M7"],
+  "notes": "UEFI boot-service driver built without EDK2 and never loaded or run. Functions and data are named, never given as RVAs: functions resolve through the build's PDB publics, globals through the PDB's data publics. Service offsets are x64: 24 (EFI_TABLE_HEADER) plus 8 times the slot index in uefi_spec.h. The fixture's GUIDs are in no specification, so an analysis shows them raw. MSVC 19.44 calls a service as call [reg + offset] at /Od and as mov r64, [reg + offset] then call r64 at /O2.",
+  "image": {
+    "machine": "x64",
+    "kind": "efi",
+    "extension": "efi",
+    "subsystem": 11,
+    "entry_point": true,
+    "import_table": false
+  },
+  "build": {
+    "compiler_flags": ["/GS-", "/Zl", "/Z7"],
+    "linker_flags": ["/SUBSYSTEM:EFI_BOOT_SERVICE_DRIVER", "/ENTRY:EfiMain", "/NODEFAULTLIB", "/DEBUG"]
+  },
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "uefi_module", "subsystem": "boot_service_driver"},
+  "entry": {"function": "EfiMain", "arguments": ["ImageHandle", "SystemTable"]},
+  "tables": {
+    "header_bytes": 24,
+    "slot_bytes": 8,
+    "system_table": {"RuntimeServices": 88, "BootServices": 96}
+  },
+  "services": [
+    {"table": "EFI_BOOT_SERVICES", "service": "AllocatePool", "index": 5, "offset": 64},
+    {"table": "EFI_BOOT_SERVICES", "service": "FreePool", "index": 6, "offset": 72},
+    {"table": "EFI_BOOT_SERVICES", "service": "HandleProtocol", "index": 16, "offset": 152},
+    {"table": "EFI_BOOT_SERVICES", "service": "LocateProtocol", "index": 37, "offset": 320},
+    {"table": "EFI_BOOT_SERVICES", "service": "InstallMultipleProtocolInterfaces", "index": 38, "offset": 328},
+    {"table": "EFI_RUNTIME_SERVICES", "service": "GetVariable", "index": 6, "offset": 72},
+    {"table": "EFI_RUNTIME_SERVICES", "service": "SetVariable", "index": 8, "offset": 88}
+  ],
+  "guids": [
+    {"symbol": "gEfiRngProtocolGuid", "guid": "3152bca5-eade-433d-862e-c01cdc291f44", "kind": "specification", "name": "EFI_RNG_PROTOCOL_GUID", "used_by": ["LocateProtocol"]},
+    {"symbol": "gEfiLoadedImageProtocolGuid", "guid": "5b1b31a1-9562-11d2-8e3f-00a0c969723b", "kind": "specification", "name": "EFI_LOADED_IMAGE_PROTOCOL_GUID", "used_by": ["HandleProtocol"]},
+    {"symbol": "gAletheiaFixtureProtocolGuid", "guid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10601", "kind": "fixture", "name": null, "used_by": ["InstallMultipleProtocolInterfaces"]},
+    {"symbol": "gAletheiaFixtureVariableGuid", "guid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10602", "kind": "fixture", "name": null, "used_by": ["GetVariable", "SetVariable"]}
+  ],
+  "installed_protocols": [
+    {
+      "service": "InstallMultipleProtocolInterfaces",
+      "guid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10601",
+      "interface": "mAletheiaFixtureProtocol",
+      "revision": 65536,
+      "members": [
+        {"offset": 8, "name": "GetInfo", "function": "FixtureProtocolGetInfo"},
+        {"offset": 16, "name": "Transform", "function": "FixtureProtocolTransform"}
+      ]
+    }
+  ],
+  "variables": [
+    {
+      "name": "AletheiaFixtureConfig",
+      "vendor_guid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10602",
+      "services": ["GetVariable", "SetVariable"],
+      "set_attributes": 3,
+      "set_attribute_names": ["EFI_VARIABLE_NON_VOLATILE", "EFI_VARIABLE_BOOTSERVICE_ACCESS"],
+      "data_bytes": 8
+    }
+  ],
+  "variants": [
+    {
+      "name": "base",
+      "defines": [],
+      "functions": [
+        "EfiMain",
+        "FixtureBootServicesTableLibConstructor",
+        "FixtureDriverEntry",
+        "FixtureLoadConfig",
+        "FixtureProcessLibraryConstructorList",
+        "FixtureProtocolGetInfo",
+        "FixtureProtocolTransform",
+        "FixtureRuntimeServicesTableLibConstructor"
+      ],
+      "globals": [
+        {"name": "gImageHandle", "holds": "ImageHandle", "set_in": "FixtureBootServicesTableLibConstructor"},
+        {"name": "gST", "holds": "SystemTable", "set_in": "FixtureBootServicesTableLibConstructor"},
+        {"name": "gBS", "holds": "SystemTable->BootServices", "system_table_offset": 96, "set_in": "FixtureBootServicesTableLibConstructor"},
+        {"name": "gRT", "holds": "SystemTable->RuntimeServices", "system_table_offset": 88, "set_in": "FixtureRuntimeServicesTableLibConstructor"}
+      ],
+      "constructor_path": ["EfiMain", "FixtureProcessLibraryConstructorList", "FixtureBootServicesTableLibConstructor"],
+      "calls": [
+        {"service": "AllocatePool", "site_function": "FixtureDriverEntry", "base": "gBS"},
+        {"service": "LocateProtocol", "site_function": "FixtureDriverEntry", "base": "gBS"},
+        {"service": "HandleProtocol", "site_function": "FixtureDriverEntry", "base": "gBS"},
+        {"service": "FreePool", "site_function": "FixtureDriverEntry", "base": "gBS"},
+        {"service": "InstallMultipleProtocolInterfaces", "site_function": "FixtureDriverEntry", "base": "gBS"},
+        {"service": "GetVariable", "site_function": "FixtureLoadConfig", "base": "gRT"},
+        {"service": "SetVariable", "site_function": "FixtureLoadConfig", "base": "gRT"}
+      ]
+    },
+    {
+      "name": "register_only",
+      "defines": ["FIXTURE_VARIANT_REGISTER_ONLY"],
+      "functions": ["EfiMain", "FixtureProtocolGetInfo", "FixtureProtocolTransform"],
+      "globals": [],
+      "absent_globals": ["gBS", "gImageHandle", "gRT", "gST"],
+      "calls": [
+        {"service": "AllocatePool", "site_function": "EfiMain", "base": "SystemTable->BootServices"},
+        {"service": "LocateProtocol", "site_function": "EfiMain", "base": "SystemTable->BootServices"},
+        {"service": "HandleProtocol", "site_function": "EfiMain", "base": "SystemTable->BootServices"},
+        {"service": "FreePool", "site_function": "EfiMain", "base": "SystemTable->BootServices"},
+        {"service": "InstallMultipleProtocolInterfaces", "site_function": "EfiMain", "base": "SystemTable->BootServices"},
+        {"service": "GetVariable", "site_function": "EfiMain", "base": "SystemTable->RuntimeServices"},
+        {"service": "SetVariable", "site_function": "EfiMain", "base": "SystemTable->RuntimeServices"}
+      ]
+    }
+  ]
+}

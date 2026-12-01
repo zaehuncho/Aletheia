@@ -1,0 +1,82 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_musl_search",
+  "name": "musl",
+  "release": "1.2.5",
+  "url": "https://git.musl-libc.org/git/musl",
+  "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+  "tag": "v1.2.5",
+  "archive": {
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "root": "musl-1.2.5"
+  },
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "COPYRIGHT",
+      "path": "COPYRIGHT",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/hsearch.c",
+      "path": "src/search/hsearch.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f2412d0959655f2aa8f63545ee414fa938875c47f0d081231d036cbf6b1b42e5"
+    },
+    {
+      "file": "upstream/insque.c",
+      "path": "src/search/insque.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2f16aeabe85a54fa81ea6c22b9e83f1ae9b6e474cf64e3d637cca0f527102c18"
+    },
+    {
+      "file": "upstream/lsearch.c",
+      "path": "src/search/lsearch.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2a42feea258b9751480fb679d5c73f19e8dd2b422a1b526649474786d3645675"
+    },
+    {
+      "file": "upstream/tdelete.c",
+      "path": "src/search/tdelete.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "b45dba463d919500bfb83bac123490e7fb4b934a4f8665cca684da7b01cbdb1d"
+    },
+    {
+      "file": "upstream/tdestroy.c",
+      "path": "src/search/tdestroy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8edb026f0e6a05b4c346b19bd96488ef041eef7eb21c75533c012f1bb1947c10"
+    },
+    {
+      "file": "upstream/tfind.c",
+      "path": "src/search/tfind.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "08b00beeffdd3ba5b8853c1e6a0b8cfc9cf7a789086164ffa59866d4b010f941"
+    },
+    {
+      "file": "upstream/tsearch.c",
+      "path": "src/search/tsearch.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2b694a0b5d5298ae62df241f5729a36016d2ec5f95b2546f7f05d23ff51373dd"
+    },
+    {
+      "file": "upstream/twalk.c",
+      "path": "src/search/twalk.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "840581c1330b960234eee1424e3c95d5feba1244e526dfc3bd89ae7562d8ca29"
+    },
+    {
+      "file": "upstream/tsearch.h",
+      "path": "src/search/tsearch.h",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8d3e27ca196493b5c96f32ba1f1adf0ded1792ca472ec33a6190fb785c2b0722"
+    }
+  ],
+  "notes": "Files copied unmodified from the musl 1.2.5 release tarball. Directory-local headers included by quotes are vendored beside the sources; musl's internal and public headers are replaced by in-repo shim headers (ordinary-corpus design section 1.4), not vendored. lsearch.c is vendored so its compile exclusion can be reproduced."
+}

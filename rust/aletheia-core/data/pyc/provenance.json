@@ -1,0 +1,10 @@
+{
+  "interpreter": "CPython 3.12.10",
+  "tag": "v3.12.10",
+  "source_module": "Lib/opcode.py",
+  "upstream_license": "PSF-2.0",
+  "generation": "python -I tests/fixtures/embedded/pyc/gen_pyc.py",
+  "pyc_magic": "cb0d0d0a",
+  "marshal_format": 4,
+  "opcode_table_sha256": "4a9e856e0886d3da0960462fc677a1bfed6835e7df1e81780fe3da38da7277a5"
+}

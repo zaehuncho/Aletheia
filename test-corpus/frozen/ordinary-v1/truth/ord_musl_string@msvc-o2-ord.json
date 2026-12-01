@@ -1,0 +1,634 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_musl_string@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "musl_bcopy",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 14
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_bzero",
+      "rva": 4112,
+      "chunks": [
+        {
+          "start": 4112,
+          "size": 10
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memccpy",
+      "rva": 4128,
+      "chunks": [
+        {
+          "start": 4128,
+          "size": 43
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memchr",
+      "rva": 4176,
+      "chunks": [
+        {
+          "start": 4176,
+          "size": 28
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memcmp",
+      "rva": 4208,
+      "chunks": [
+        {
+          "start": 4208,
+          "size": 47
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memcpy",
+      "rva": 4256,
+      "chunks": [
+        {
+          "start": 4256,
+          "size": 28
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memmem",
+      "rva": 4288,
+      "chunks": [
+        {
+          "start": 4288,
+          "size": 492
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memmove",
+      "rva": 5488,
+      "chunks": [
+        {
+          "start": 5488,
+          "size": 119
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_mempcpy",
+      "rva": 5616,
+      "chunks": [
+        {
+          "start": 5616,
+          "size": 23
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___memrchr",
+      "rva": 5648,
+      "chunks": [
+        {
+          "start": 5648,
+          "size": 31
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_memset",
+      "rva": 5680,
+      "chunks": [
+        {
+          "start": 5680,
+          "size": 98
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___stpcpy",
+      "rva": 5792,
+      "chunks": [
+        {
+          "start": 5792,
+          "size": 34
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___stpncpy",
+      "rva": 5840,
+      "chunks": [
+        {
+          "start": 5840,
+          "size": 55
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcasecmp",
+      "rva": 5904,
+      "chunks": [
+        {
+          "start": 5904,
+          "size": 124
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcasestr",
+      "rva": 6032,
+      "chunks": [
+        {
+          "start": 6032,
+          "size": 111
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcat",
+      "rva": 6144,
+      "chunks": [
+        {
+          "start": 6144,
+          "size": 47
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strchr",
+      "rva": 6192,
+      "chunks": [
+        {
+          "start": 6192,
+          "size": 30
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl___strchrnul",
+      "rva": 6224,
+      "chunks": [
+        {
+          "start": 6224,
+          "size": 58
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcmp",
+      "rva": 6288,
+      "chunks": [
+        {
+          "start": 6288,
+          "size": 34
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcpy",
+      "rva": 6336,
+      "chunks": [
+        {
+          "start": 6336,
+          "size": 23
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strcspn",
+      "rva": 6368,
+      "chunks": [
+        {
+          "start": 6368,
+          "size": 229
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strdup",
+      "rva": 6608,
+      "chunks": [
+        {
+          "start": 6608,
+          "size": 70
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strlcat",
+      "rva": 6688,
+      "chunks": [
+        {
+          "start": 6688,
+          "size": 97
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strlcpy",
+      "rva": 6800,
+      "chunks": [
+        {
+          "start": 6800,
+          "size": 81
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strlen",
+      "rva": 6896,
+      "chunks": [
+        {
+          "start": 6896,
+          "size": 23
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strncasecmp",
+      "rva": 6928,
+      "chunks": [
+        {
+          "start": 6928,
+          "size": 171
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strncat",
+      "rva": 7104,
+      "chunks": [
+        {
+          "start": 7104,
+          "size": 96
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strncmp",
+      "rva": 7200,
+      "chunks": [
+        {
+          "start": 7200,
+          "size": 56
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strncpy",
+      "rva": 7264,
+      "chunks": [
+        {
+          "start": 7264,
+          "size": 23
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strndup",
+      "rva": 7296,
+      "chunks": [
+        {
+          "start": 7296,
+          "size": 96
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strnlen",
+      "rva": 7392,
+      "chunks": [
+        {
+          "start": 7392,
+          "size": 53
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strpbrk",
+      "rva": 7456,
+      "chunks": [
+        {
+          "start": 7456,
+          "size": 32
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strrchr",
+      "rva": 7488,
+      "chunks": [
+        {
+          "start": 7488,
+          "size": 44
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strsep",
+      "rva": 7536,
+      "chunks": [
+        {
+          "start": 7536,
+          "size": 94
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strspn",
+      "rva": 7632,
+      "chunks": [
+        {
+          "start": 7632,
+          "size": 193
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strstr",
+      "rva": 7840,
+      "chunks": [
+        {
+          "start": 7840,
+          "size": 413
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strtok",
+      "rva": 9104,
+      "chunks": [
+        {
+          "start": 9104,
+          "size": 134
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strtok_r",
+      "rva": 9248,
+      "chunks": [
+        {
+          "start": 9248,
+          "size": 145
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_strverscmp",
+      "rva": 9408,
+      "chunks": [
+        {
+          "start": 9408,
+          "size": 364
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_swab",
+      "rva": 9776,
+      "chunks": [
+        {
+          "start": 9776,
+          "size": 57
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [
+    {
+      "name": "musl_strtok::p",
+      "rva": 16384,
+      "size": 8,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "strtok.obj",
+      "aliases": [
+        "?p@?1??musl_strtok@@9@9"
+      ],
+      "pointer_fields": [
+        0
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

@@ -1,0 +1,431 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aletheia.program v1",
+  "description": "A corpus program: test-corpus/programs/<id>/program.json. Authored input: unknown fields are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "aletheia.program"
+    },
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX identifier or OR-expression; every alternative on the MIT-compatible allowlist (0BSD, Apache-2.0, BSD-2-Clause, BSD-3-Clause, BSL-1.0, CC0-1.0, ISC, MIT, MIT-0, Unlicense, Zlib)."
+    },
+    "language": {
+      "enum": [
+        "c",
+        "cpp",
+        "masm",
+        "gas",
+        "rust",
+        "go",
+        "csharp",
+        "python",
+        "powershell",
+        "javascript",
+        "lua",
+        "idl"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "description": "Repository-relative, '/' separators, no '..', '.', empty, or colon components."
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "execution": {
+      "enum": [
+        "oracle",
+        "native",
+        "opt_in",
+        "none"
+      ]
+    },
+    "exports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/export"
+      },
+      "maxItems": 1024
+    },
+    "api_calls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/api_call"
+      },
+      "maxItems": 4096
+    },
+    "inputs": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Oracle input plan, relative to the program directory."
+    },
+    "iocs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ioc"
+      },
+      "maxItems": 4096
+    },
+    "reach_targets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reach_target"
+      },
+      "maxItems": 4096
+    },
+    "recipes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "license",
+    "language",
+    "sources",
+    "execution",
+    "exports",
+    "recipes"
+  ],
+  "$defs": {
+    "param_kind": {
+      "description": "A value an export may take as a parameter: any value kind except void, which is valid only as a return (the reader refuses it as a parameter).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/kind_int"
+        },
+        {
+          "$ref": "#/$defs/kind_buffer"
+        },
+        {
+          "$ref": "#/$defs/kind_xmm"
+        },
+        {
+          "$ref": "#/$defs/kind_pointer"
+        },
+        {
+          "$ref": "#/$defs/kind_callback"
+        },
+        {
+          "$ref": "#/$defs/kind_record"
+        }
+      ]
+    },
+    "return_kind": {
+      "description": "A value an export may return: any value kind except buffer and callback, which are valid only as parameters (the reader refuses them as returns).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/kind_void"
+        },
+        {
+          "$ref": "#/$defs/kind_int"
+        },
+        {
+          "$ref": "#/$defs/kind_xmm"
+        },
+        {
+          "$ref": "#/$defs/kind_pointer"
+        },
+        {
+          "$ref": "#/$defs/kind_record"
+        }
+      ]
+    },
+    "kind_void": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "void"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "kind_int": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "int"
+        },
+        "bits": {
+          "enum": [
+            8,
+            16,
+            32,
+            64
+          ]
+        },
+        "signed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "bits",
+        "signed"
+      ]
+    },
+    "kind_buffer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "buffer"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "kind",
+        "bytes"
+      ]
+    },
+    "kind_xmm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "xmm"
+        },
+        "scalar": {
+          "enum": [
+            "f32",
+            "f64"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "scalar"
+      ]
+    },
+    "kind_pointer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "pointer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "A data pointer: as a parameter, an offset in an input-plan block or null; as a return, classified by the oracle (corpus WP3)."
+    },
+    "kind_callback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "callback"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "A function pointer the input plan sets to a harness callback or null. Valid only as a parameter (corpus WP3)."
+    },
+    "kind_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "record"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      },
+      "required": [
+        "kind",
+        "bytes"
+      ],
+      "description": "A by-value aggregate of 1 to 4096 bytes, passed and returned under the Win64 rule (corpus WP3)."
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/param_kind"
+          },
+          "maxItems": 16
+        },
+        "returns": {
+          "$ref": "#/$defs/return_kind"
+        }
+      },
+      "required": [
+        "params",
+        "returns"
+      ]
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"
+        },
+        "signature": {
+          "$ref": "#/$defs/signature"
+        },
+        "oracle": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/source_location"
+        },
+        "family": {
+          "enum": [
+            "string",
+            "ctype",
+            "checksum_hash",
+            "sort_search",
+            "parse_state_machine",
+            "data_structure",
+            "integer_arith",
+            "gap_switch",
+            "gap_loops",
+            "gap_recursion",
+            "gap_records",
+            "gap_calls",
+            "gap_crt",
+            "gap_integer"
+          ],
+          "description": "Reporting family in the ordinary-code corpus (corpus WP3); absent in older manifests."
+        }
+      },
+      "required": [
+        "name",
+        "signature",
+        "oracle"
+      ]
+    },
+    "source_location": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Repository-relative file holding the definition, '/' separators, no '..', '.', empty, or colon components."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "description": "1-based line of the definition."
+        }
+      },
+      "required": [
+        "path",
+        "line"
+      ],
+      "description": "Declared definition site of an export (corpus WP3); absent in older manifests."
+    },
+    "api_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"
+        },
+        "source_line": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "api": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}![A-Za-z0-9_@?$]{1,256}$"
+        }
+      },
+      "required": [
+        "function",
+        "source_line",
+        "api"
+      ]
+    },
+    "ioc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "domain",
+            "ipv4",
+            "url",
+            "email"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": ".invalid, .example, example.com/.net/.org, or RFC 5737 addresses only."
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ]
+    },
+    "reach_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"
+        },
+        "source_line": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "function",
+        "source_line"
+      ]
+    }
+  }
+}

@@ -2,9 +2,22 @@
     Aletheia HV -- direct WDK build script.
 
     Bypasses MSBuild / .vcxproj so the compile-error iteration loop is fast:
-    cl.exe compiles each .c to .obj, ml64.exe assembles asm_x64.asm, link.exe
+    cl.exe compiles each .c to .obj, ml64.exe assembles each .asm, link.exe
     produces aletheia_hv.sys. Signature is a separate step (signtool sign
     /a /v ...) so a failed build never wastes a signature.
+
+    SOURCE LIST (since HV-P1a): the files to build come from the manifest
+    fragments in hv.manifest.d\ (core, intel, amd, analysis, tests), read by
+    tools\read_manifest.ps1. Every .c and .asm entry under src\ is built, in
+    fragment order. A file that is in no fragment is not built; a fragment
+    entry whose file is missing, or that has no owner or class, stops the
+    build before anything is compiled. Objects are named after the path below
+    src\ (src\intel\vmexit.c -> build\intel_vmexit.obj).
+
+    WHAT THE RESULT IS (since HV-P1b): a driver that creates its control
+    device, probes, and answers QUERY. START and every later IOCTL end in
+    "not implemented"; the driver cannot virtualize a processor. The
+    user-mode checks of the interface are tests\run_p1b_checks.ps1.
 
     USAGE (inside a VM with the Windows Driver Kit installed):
       # from the repo's hv\ folder, in an elevated PowerShell:
@@ -30,8 +43,6 @@ param(
 $ErrorActionPreference = "Stop"
 $hvRoot   = Split-Path -Parent $PSCommandPath
 $buildDir = Join-Path $hvRoot "build"
-$srcDir   = Join-Path $hvRoot "src"
-$incDir   = Join-Path $hvRoot "include"
 
 if ($Clean) { Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue; Write-Host "clean." -Fore Cyan; return }
 if (-not $VmOnlyAcknowledged) {
@@ -98,47 +109,65 @@ $env:INCLUDE = "$msvcInc;$incKm;$incSh;$incUcrt"
 $env:LIB     = "$msvcLib;$kmLib"
 
 # Kernel-mode flags per the WDK conventions.
+#   /utf-8  : several sources carry UTF-8 punctuation in comments; without it the result depends
+#             on the build machine's ANSI code page (C4819 becomes an error under /WX on DBCS).
+#   /Fd     : keep the compiler PDB in build\ instead of dropping vc140.pdb in the current dir.
 $clFlags = @(
     "/nologo", "/c",
     "/W4", "/WX", "/GS", "/Gy", "/Zi", "/sdl", "/Qspectre", "/guard:cf", "/ZH:SHA_256",
+    "/utf-8",
     "/D_AMD64_", "/DAMD64", "/D_WIN64", "/DKERNEL_MODE=1",
-    "/DPOOL_NX_OPTIN=1", "/DNDEBUG", "/kernel"
+    "/DPOOL_NX_OPTIN=1", "/DNDEBUG", "/kernel",
+    "/Fd$(Join-Path $buildDir 'vc140.pdb')"
 )
 if ($VerbosePreference -eq "Continue") { $clFlags = @($clFlags | Where-Object { $_ -ne "/nologo" }) }
 
-# ---- 1. Compile each .c ------------------------------------------------------
-$cSources = @("vmx.c","vmcs.c","ept.c","svm.c","vmcb.c","npt.c","vmexit.c","vmi.c","driver.c") |
-            ForEach-Object { Join-Path $srcDir $_ } | Where-Object { Test-Path $_ }
-if (-not $cSources) { throw "No .c sources found under $srcDir." }
+# ---- 1. Read the manifest ----------------------------------------------------
+# Read-HvManifest throws on a malformed line, an entry without owner or class, a duplicate, or a
+# listed file that does not exist, so a missing source is an error here and not a link error later.
+. (Join-Path $hvRoot "tools\read_manifest.ps1")
+$manifest = Read-HvManifest -HvRoot $hvRoot
+$sources  = @($manifest | Where-Object { $_.Kind -eq 'c' -or $_.Kind -eq 'asm' })
+if (-not $sources) { throw "hv.manifest.d lists no .c or .asm source under src\." }
+# Include path (HV-P1b): one root, include\. Every #include names its directory ("hv/core.h",
+# "x86/arch.h", "abi/aletheia_hv_abi.h", "intel/vmx_defs.h", "legacy/hv_legacy.h", ...).
+$clInc = @(Get-HvIncludeDirs -HvRoot $hvRoot | ForEach-Object { "/I$_" })
+# ml64 finds the shared structure offsets (asm_offsets.inc) through src\x86.
+$mlInc = @(Get-HvAsmIncludeDirs -HvRoot $hvRoot | ForEach-Object { "/I$_" })
 
+# ---- 2. Compile each .c, assemble each .asm ----------------------------------
 $objs = @()
-foreach ($c in $cSources) {
-    $obj = Join-Path $buildDir ([IO.Path]::GetFileNameWithoutExtension($c) + ".obj")
-    Write-Host "[cc] $(Split-Path -Leaf $c)" -Fore DarkGray
-    & $cl @clFlags "/I$incDir" "/Fo$obj" $c
-    if ($LASTEXITCODE -ne 0) { throw "cl.exe failed on $c (exit $LASTEXITCODE)" }
+foreach ($s in $sources) {
+    $obj = Join-Path $buildDir $s.Obj
+    if ($s.Kind -eq 'c') {
+        Write-Host "[cc] $($s.Path)" -Fore DarkGray
+        & $cl @clFlags @clInc "/Fo$obj" $s.FullPath
+        if ($LASTEXITCODE -ne 0) { throw "cl.exe failed on $($s.Path) (exit $LASTEXITCODE)" }
+    } else {
+        Write-Host "[ml] $($s.Path)" -Fore DarkGray
+        & $ml /nologo /c /W3 /WX @mlInc "/Fo$obj" $s.FullPath
+        if ($LASTEXITCODE -ne 0) { throw "ml64.exe failed on $($s.Path) (exit $LASTEXITCODE)" }
+    }
     $objs += $obj
 }
 
-# ---- 2. Assemble asm_x64.asm -------------------------------------------------
-$asm = Join-Path $srcDir "asm_x64.asm"
-$asmObj = Join-Path $buildDir "asm_x64.obj"
-Write-Host "[ml] asm_x64.asm" -Fore DarkGray
-& $ml /nologo /c /Fo$asmObj $asm
-if ($LASTEXITCODE -ne 0) { throw "ml64.exe failed on asm_x64.asm (exit $LASTEXITCODE)" }
-$objs += $asmObj
-
 # ---- 3. Link the .sys --------------------------------------------------------
 $sys = Join-Path $buildDir "$OutName.sys"
+# /GS (and wdmsec.lib, which is itself built /GS) references __security_cookie,
+# __security_check_cookie and __report_rangecheckfailure. With /NODEFAULTLIB those come from the
+# WDK's BufferOverflowFastFailK.lib, whose GsDriverEntry initialises the stack cookie and then
+# calls DriverEntry -- so GsDriverEntry, not DriverEntry, is the image entry point. (Linking with
+# /ENTRY:DriverEntry and without that library fails with LNK2001 on those three symbols.)
+# /WX: linker warnings are errors as well.
 $linkFlags = @(
-    "/nologo", "/DRIVER",
+    "/nologo", "/DRIVER", "/WX",
     "/SUBSYSTEM:NATIVE,6.01",
     "/MACHINE:X64", "/DEBUG", "/OPT:REF", "/OPT:ICF",
     "/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/GUARD:CF", "/INTEGRITYCHECK",
-    "/ENTRY:DriverEntry",
+    "/ENTRY:GsDriverEntry",
     "/NODEFAULTLIB", "/INCREMENTAL:NO", "/RELEASE",
     "/OUT:$sys",
-    "ntoskrnl.lib", "hal.lib", "wdmsec.lib"
+    "ntoskrnl.lib", "hal.lib", "wdmsec.lib", "BufferOverflowFastFailK.lib"
 )
 Write-Host "[link] $OutName.sys" -Fore DarkGray
 & $link @linkFlags $objs

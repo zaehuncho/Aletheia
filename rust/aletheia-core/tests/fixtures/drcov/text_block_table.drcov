@@ -1,0 +1,11 @@
+DRCOV VERSION: 3
+DRCOV FLAVOR: drcov
+Module Table: version 5, count 3
+Columns: id, containing_id, start, end, entry, offset, preferred_base, checksum, timestamp, path
+  0,   0, 0x00007ff6b9d10000, 0x00007ff6b9d17000, 0x00007ff6b9d11234, 0000000000000000, 0x0000000140000000, 0x0000c1a5, 0x6543210f,  C:\work\sample, with comma.exe
+  1,   1, 0x00007ffd2a5d0000, 0x00007ffd2a7e8000, 0x0000000000000000, 0000000000000000, 0x0000000180000000, 0x0021b6f3, 0x1e6c4d2a,  C:\Windows\SYSTEM32\ntdll.dll
+  2,   2, 0x00007ffd29010000, 0x00007ffd290cd000, 0x00007ffd29027c50, 0000000000000000, 0x0000000180000000, 0x000c5e2b, 0x9f2b1c0d,  C:\Windows\System32\KERNEL32.DLL
+BB Table: 2 bbs
+module id, start, size:
+module[  0]: 0x000000000000100a,   5
+module[  0]: 0x0000000000001010,  12

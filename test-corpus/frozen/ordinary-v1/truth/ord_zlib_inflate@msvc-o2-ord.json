@@ -1,0 +1,663 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_zlib_inflate@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "adler32_z",
+      "rva": 4112,
+      "chunks": [
+        {
+          "start": 4112,
+          "size": 963
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "get_crc_table",
+      "rva": 5824,
+      "chunks": [
+        {
+          "start": 5824,
+          "size": 8
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "crc32_z",
+      "rva": 5552,
+      "chunks": [
+        {
+          "start": 5552,
+          "size": 258
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "crc32_combine64",
+      "rva": 5360,
+      "chunks": [
+        {
+          "start": 5360,
+          "size": 97
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "crc32_combine_gen64",
+      "rva": 5472,
+      "chunks": [
+        {
+          "start": 5472,
+          "size": 10
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "crc32_combine_op",
+      "rva": 5488,
+      "chunks": [
+        {
+          "start": 5488,
+          "size": 64
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateResetKeep",
+      "rva": 14224,
+      "chunks": [
+        {
+          "start": 14224,
+          "size": 179
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateReset",
+      "rva": 13776,
+      "chunks": [
+        {
+          "start": 13776,
+          "size": 256
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateReset2",
+      "rva": 14032,
+      "chunks": [
+        {
+          "start": 14032,
+          "size": 191
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateInit2_",
+      "rva": 13120,
+      "chunks": [
+        {
+          "start": 13120,
+          "size": 378
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateInit_",
+      "rva": 13504,
+      "chunks": [
+        {
+          "start": 13504,
+          "size": 16
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflatePrime",
+      "rva": 13648,
+      "chunks": [
+        {
+          "start": 13648,
+          "size": 118
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflate",
+      "rva": 5968,
+      "chunks": [
+        {
+          "start": 5968,
+          "size": 6212
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateEnd",
+      "rva": 12736,
+      "chunks": [
+        {
+          "start": 12736,
+          "size": 114
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateGetDictionary",
+      "rva": 12864,
+      "chunks": [
+        {
+          "start": 12864,
+          "size": 170
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateSetDictionary",
+      "rva": 14416,
+      "chunks": [
+        {
+          "start": 14416,
+          "size": 205
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateGetHeader",
+      "rva": 13040,
+      "chunks": [
+        {
+          "start": 13040,
+          "size": 74
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateSync",
+      "rva": 14624,
+      "chunks": [
+        {
+          "start": 14624,
+          "size": 436
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateSyncPoint",
+      "rva": 15072,
+      "chunks": [
+        {
+          "start": 15072,
+          "size": 76
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateCopy",
+      "rva": 12272,
+      "chunks": [
+        {
+          "start": 12272,
+          "size": 451
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateUndermine",
+      "rva": 15152,
+      "chunks": [
+        {
+          "start": 15152,
+          "size": 68
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateValidate",
+      "rva": 15232,
+      "chunks": [
+        {
+          "start": 15232,
+          "size": 83
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateMark",
+      "rva": 13520,
+      "chunks": [
+        {
+          "start": 13520,
+          "size": 119
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateCodesUsed",
+      "rva": 12192,
+      "chunks": [
+        {
+          "start": 12192,
+          "size": 73
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateBackInit_",
+      "rva": 19776,
+      "chunks": [
+        {
+          "start": 19776,
+          "size": 261
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateBack",
+      "rva": 15728,
+      "chunks": [
+        {
+          "start": 15728,
+          "size": 3968
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflateBackEnd",
+      "rva": 19696,
+      "chunks": [
+        {
+          "start": 19696,
+          "size": 65
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflate_table",
+      "rva": 20048,
+      "chunks": [
+        {
+          "start": 20048,
+          "size": 1433
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "inflate_fast",
+      "rva": 21488,
+      "chunks": [
+        {
+          "start": 21488,
+          "size": 1238
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zlibVersion",
+      "rva": 22800,
+      "chunks": [
+        {
+          "start": 22800,
+          "size": 8
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zlibCompileFlags",
+      "rva": 22784,
+      "chunks": [
+        {
+          "start": 22784,
+          "size": 6
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zError",
+      "rva": 22736,
+      "chunks": [
+        {
+          "start": 22736,
+          "size": 38
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zmemcpy",
+      "rva": 22928,
+      "chunks": [
+        {
+          "start": 22928,
+          "size": 33
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zmemcmp",
+      "rva": 22816,
+      "chunks": [
+        {
+          "start": 22816,
+          "size": 101
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "zmemzero",
+      "rva": 22976,
+      "chunks": [
+        {
+          "start": 22976,
+          "size": 15
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [
+    {
+      "rva": 31024,
+      "size": 8,
+      "target_rva": 31104,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31032,
+      "size": 8,
+      "target_rva": 31120,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31040,
+      "size": 8,
+      "target_rva": 31131,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31048,
+      "size": 8,
+      "target_rva": 31136,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31056,
+      "size": 8,
+      "target_rva": 31152,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31064,
+      "size": 8,
+      "target_rva": 31168,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31072,
+      "size": 8,
+      "target_rva": 31184,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31080,
+      "size": 8,
+      "target_rva": 31208,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31088,
+      "size": 8,
+      "target_rva": 31224,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 31096,
+      "size": 8,
+      "target_rva": 31131,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".rdata",
+      "object": "z_errmsg",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    }
+  ],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "source": "known_purpose.c",
+  "root": "fixture_root",
+  "functions": [
+    {
+      "name": "format_request_line",
+      "purpose": "Format a bounded HTTP request line with a fallback page path",
+      "strings": ["/index.html"]
+    },
+    {
+      "name": "build_request",
+      "purpose": "Format and send an HTTP GET request on a caller-supplied socket",
+      "strings": ["GET %s HTTP/1.1"],
+      "imports": ["ws2_32.dll!send"],
+      "callees": ["format_request_line"]
+    },
+    {
+      "name": "parse_header",
+      "purpose": "Locate the value in a bounded Content-Type header",
+      "strings": ["Content-Type:"]
+    },
+    {
+      "name": "crc32_update",
+      "purpose": "Update a CRC-32 checksum for a byte span and report its profile",
+      "strings": ["CRC-32/ISO-HDLC"]
+    },
+    {
+      "name": "xor_decode",
+      "purpose": "Decode a tagged byte span with a caller-supplied XOR key",
+      "strings": ["XOR1"]
+    },
+    {
+      "name": "open_config",
+      "purpose": "Open the existing INI configuration file for reading",
+      "strings": ["config.ini"],
+      "imports": ["kernel32.dll!CreateFileW"]
+    },
+    {
+      "name": "write_log",
+      "purpose": "Write a fixed diagnostic log record to a caller-supplied file handle",
+      "strings": ["Aletheia fixture log"],
+      "imports": ["kernel32.dll!WriteFile"]
+    },
+    {
+      "name": "registry_read",
+      "purpose": "Read the sample label from a registry subkey",
+      "strings": ["Software\\Aletheia\\Fixture", "SampleLabel"],
+      "imports": ["advapi32.dll!RegGetValueW"]
+    },
+    {
+      "name": "monotonic_ticks",
+      "purpose": "Read elapsed milliseconds from the Windows uptime counter",
+      "imports": ["kernel32.dll!GetTickCount64"]
+    },
+    {
+      "name": "release_config",
+      "purpose": "Release an open Windows file handle",
+      "imports": ["kernel32.dll!CloseHandle"]
+    },
+    {
+      "name": "read_environment",
+      "purpose": "Read a named process environment variable",
+      "strings": ["ALETHEIA_FIXTURE_MODE"],
+      "imports": ["kernel32.dll!GetEnvironmentVariableW"]
+    },
+    {
+      "name": "fixture_root",
+      "purpose": "Dispatch operation codes to the fixture routines",
+      "callees": [
+        "build_request", "parse_header", "crc32_update", "xor_decode", "open_config",
+        "write_log", "registry_read", "monotonic_ticks", "release_config", "read_environment"
+      ]
+    }
+  ],
+  "queries": [
+    { "text": "Fill an HTTP request line with a fallback page path", "expected": "format_request_line" },
+    { "text": "Send a GET request through an existing socket", "expected": "build_request" },
+    { "text": "Find and trim the media type field in an HTTP header", "expected": "parse_header" },
+    { "text": "Update a CRC-32 checksum over a buffer", "expected": "crc32_update" },
+    { "text": "Decode a tagged payload with a repeating byte XOR", "expected": "xor_decode" },
+    { "text": "Open an existing INI configuration file in read-only mode", "expected": "open_config" },
+    { "text": "Write a diagnostic message to an open log handle", "expected": "write_log" },
+    { "text": "Look up a sample label in the Windows registry", "expected": "registry_read" },
+    { "text": "Read a monotonic millisecond uptime counter", "expected": "monotonic_ticks" },
+    { "text": "Close the file handle after using the configuration", "expected": "release_config" },
+    { "text": "Read a mode setting from the process environment", "expected": "read_environment" },
+    { "text": "Dispatch numeric action codes to different operations", "expected": "fixture_root" }
+  ]
+}

@@ -1,0 +1,167 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_calls@msvc-od-ord",
+  "functions": [
+    {
+      "name": "clamp_add",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 81
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "scale_then_clamp",
+      "rva": 4192,
+      "chunks": [
+        {
+          "start": 4192,
+          "size": 127
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "normalize_sample",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 61
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "weighted_sum6",
+      "rva": 4416,
+      "chunks": [
+        {
+          "start": 4416,
+          "size": 81
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "blend8",
+      "rva": 4512,
+      "chunks": [
+        {
+          "start": 4512,
+          "size": 160
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "mix_with_calls",
+      "rva": 4688,
+      "chunks": [
+        {
+          "start": 4688,
+          "size": 464
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "apply_binary_op",
+      "rva": 5328,
+      "chunks": [
+        {
+          "start": 5328,
+          "size": 97
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "fold_i32",
+      "rva": 5440,
+      "chunks": [
+        {
+          "start": 5440,
+          "size": 104
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "sum_of_squares",
+      "rva": 5584,
+      "chunks": [
+        {
+          "start": 5584,
+          "size": 44
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "dispatch_sample",
+      "rva": 5648,
+      "chunks": [
+        {
+          "start": 5648,
+          "size": 102
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

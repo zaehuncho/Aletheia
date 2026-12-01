@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "package": "T18-P5",
+  "written": "2026-11-27",
+  "method": "Numbers and macro names were read from the Windows Kits headers listed under windows_kits (read only) and from the public Microsoft Learn page listed under documents. The device-type rows and the facility tables were generated from the headers' #define lines by a script kept outside the repository; only macro names and their values are recorded, and no header text is redistributed. Nothing was taken from phnt, WDK metadata, ReactOS, Wine or any GPL or unlicensed project.",
+  "tables": [
+    {
+      "table": "data/annotate/device_types.tsv",
+      "contents": "Every FILE_DEVICE_* value (93 rows, 0x0001 to 0x0065)",
+      "from": "shared/devioctl.h #define FILE_DEVICE_* lines; um/winioctl.h defines the same 93 names and values",
+      "check": "annotate::ioctl::tests::device_types_match_windows_kits_header (ignored; compares the table with both headers)"
+    },
+    {
+      "table": "data/annotate/param_families.tsv",
+      "contents": "Untyped parameters that carry a status, window-message or control-code value",
+      "from": "Rows with source win32metadata: parameter names and positions of the bundled data/win32/imports.tsv (Microsoft.Windows.SDK.Win32Metadata, see win32_metadata). Rows with source sdk:/wdk:: the cited Windows Kits declaration (um/winternl.h NtDeviceIoControlFile, km/ntifs.h NtFsControlFile). Which parameter belongs to which family was chosen by hand from the parameter's documented meaning.",
+      "check": "annotate::tests::win32_family_rows_match_metadata_prototypes (every run); annotate::tests::nt_family_rows_match_native_api_table_if_present (every run; skipped with a message while data/ntapi/prototypes.tsv lacks the export); annotate::tests::nt_family_rows_match_windows_kits_declarations (ignored)"
+    },
+    {
+      "table": "src/annotate/codes.rs HRESULT_FACILITIES",
+      "contents": "156 FACILITY_* names and values, aliases kept",
+      "from": "shared/winerror.h #define FACILITY_* <number> lines, without FACILITY_NT_BIT",
+      "check": "annotate::codes::tests::facility_tables_match_windows_kits_headers (ignored)"
+    },
+    {
+      "table": "src/annotate/codes.rs NTSTATUS_FACILITIES",
+      "contents": "59 FACILITY_* names and values, including the header's misspelled FACILTIY_MUI_ERROR_CODE",
+      "from": "shared/ntstatus.h #define FACILITY_* / FACILTIY_* <number> lines, without FACILITY_MAXIMUM_VALUE",
+      "check": "annotate::codes::tests::facility_tables_match_windows_kits_headers (ignored)"
+    },
+    {
+      "table": "src/annotate/codes.rs constants and layouts",
+      "contents": "HRESULT and NTSTATUS bit layouts, HRESULT_FACILITY mask 0x1fff, FACILITY_NT_BIT, FACILITY_WIN32, FACILITY_NTWIN32, ERROR_SEVERITY_ERROR, HRESULT_FROM_WIN32, HRESULT_FROM_NT, NTSTATUS_FROM_WIN32",
+      "from": "shared/winerror.h (HRESULT diagram, HRESULT_FACILITY, FACILITY_NT_BIT, __HRESULT_FROM_WIN32, HRESULT_FROM_NT), shared/ntstatus.h (NTSTATUS diagram, FACILITY_NTWIN32, __NTSTATUS_FROM_WIN32), um/winnt.h (ERROR_SEVERITY_ERROR)",
+      "check": "annotate::codes::tests::facility_tables_match_windows_kits_headers (ignored) re-reads the numeric constants; the layout and macro tests run every time"
+    },
+    {
+      "table": "src/annotate/ioctl.rs layout and names",
+      "contents": "CTL_CODE layout, METHOD_* (with METHOD_DIRECT_TO_HARDWARE and METHOD_DIRECT_FROM_HARDWARE aliases), FILE_ANY_ACCESS / FILE_SPECIAL_ACCESS / FILE_READ_ACCESS / FILE_WRITE_ACCESS, the Microsoft and customer ranges of device types and function codes",
+      "from": "shared/devioctl.h",
+      "check": "annotate::ioctl::tests::device_types_match_windows_kits_header (ignored) re-reads METHOD_* and FILE_*_ACCESS"
+    },
+    {
+      "table": "src/annotate/messages.rs ranges",
+      "contents": "WM_USER 0x0400, WM_APP 0x8000, and the five message-number ranges",
+      "from": "um/winuser.h (WM_USER, WM_APP); documents[0] (the ranges)",
+      "check": "annotate::messages::tests::message_bases_match_windows_kits_header (ignored)"
+    },
+    {
+      "table": "Win32 error names (not copied)",
+      "contents": "Read at run time from the bundled data/win32/enums.tsv key Windows.Win32.Foundation.WIN32_ERROR through win32_api::associated_enum",
+      "from": "win32_metadata",
+      "check": "annotate::codes::tests::win32_errors_are_named_through_the_metadata_enum"
+    }
+  ],
+  "windows_kits": {
+    "version": "10.0.26100.0",
+    "include_root": "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0",
+    "files": [
+      {
+        "path": "shared/devioctl.h",
+        "bytes": 7435,
+        "sha256": "53517c9e0e43807f3e638c7d8db6179ee4ebb04bd860f3f0d16a8dd4585c27f8"
+      },
+      {
+        "path": "um/winioctl.h",
+        "bytes": 575079,
+        "sha256": "e4f42e55b43604f34c8d7080c2435363845ba13484f4163b2d8ac5f730bd8fd2"
+      },
+      {
+        "path": "shared/winerror.h",
+        "bytes": 1622014,
+        "sha256": "0284ea46280c14063bb714d08c9ec48de18de6a7f0384323b263fec234428833"
+      },
+      {
+        "path": "shared/ntstatus.h",
+        "bytes": 707107,
+        "sha256": "34cdc350a1f1fae13dc0194557f7b27fa012b6ff615900f31f05390d3eb7d4cb"
+      },
+      {
+        "path": "um/winnt.h",
+        "bytes": 876232,
+        "sha256": "8693f0ad4ada355c912d40ca41ce929b480e92291bda2f9227acf56736bffbff"
+      },
+      {
+        "path": "um/winuser.h",
+        "bytes": 428811,
+        "sha256": "014e26f0041535ebcc53c7b46f1d280f66283ec5eb4612b4e82f5b0f6c0d428c"
+      },
+      {
+        "path": "um/winternl.h",
+        "bytes": 30360,
+        "sha256": "a43424486349c38f697c009512dfe4eb8fca733d7665afab42f50752170b9785"
+      },
+      {
+        "path": "km/ntifs.h",
+        "bytes": 960423,
+        "sha256": "791f680cddff7ec398fcd798aa744ad17ce6d12946f731969d71227406da1b57"
+      }
+    ]
+  },
+  "documents": [
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-user",
+      "fetched": "2026-11-27",
+      "sha256": "75c4914472388eac6452c35d586be2fdda02e293573de9af90d65e4f0e051bd4",
+      "note": "SHA-256 of the HTML as fetched on that date; the page changes over time and no build or test reads it."
+    }
+  ],
+  "win32_metadata": {
+    "package": "Microsoft.Windows.SDK.Win32Metadata",
+    "version": "71.0.45-preview",
+    "winmd_sha256": "b9e476a81e14060040804e4cf09b2973fc53a174befc7b3b670d4db72eef55af",
+    "imports_tsv_sha256": "ffafebea70ef031dfe2d627e0628a6bab8fc50abacd97b9057c952562f4b7539",
+    "enums_tsv_sha256": "59416cea1736797c42d32fc8fe2ed9aa430b2bee2006f3681d703eefdda0f96a"
+  }
+}

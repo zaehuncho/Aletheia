@@ -1,0 +1,171 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_xxhash",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [
+      "XXH_NO_XXH3",
+      "XXH_IMPLEMENTATION",
+      "XXH_STATIC_LINKING_ONLY"
+    ],
+    "shim": null
+  },
+  "files": [
+    {
+      "file": "upstream/xxhash.h",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); compiled through a wrapper translation unit that defines configuration.defines and includes the header; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/xxhash.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "XXH_versionNumber",
+      "file": "upstream/xxhash.h",
+      "line": 2888,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32",
+      "file": "upstream/xxhash.h",
+      "line": 3180,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_createState",
+      "file": "upstream/xxhash.h",
+      "line": 3203,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_freeState",
+      "file": "upstream/xxhash.h",
+      "line": 3208,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_copyState",
+      "file": "upstream/xxhash.h",
+      "line": 3215,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_reset",
+      "file": "upstream/xxhash.h",
+      "line": 3221,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_update",
+      "file": "upstream/xxhash.h",
+      "line": 3232,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_digest",
+      "file": "upstream/xxhash.h",
+      "line": 3278,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH32_canonicalFromHash",
+      "file": "upstream/xxhash.h",
+      "line": 3297,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64",
+      "file": "upstream/xxhash.h",
+      "line": 3678,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_createState",
+      "file": "upstream/xxhash.h",
+      "line": 3700,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_freeState",
+      "file": "upstream/xxhash.h",
+      "line": 3705,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_copyState",
+      "file": "upstream/xxhash.h",
+      "line": 3712,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_reset",
+      "file": "upstream/xxhash.h",
+      "line": 3718,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_update",
+      "file": "upstream/xxhash.h",
+      "line": 3728,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_digest",
+      "file": "upstream/xxhash.h",
+      "line": 3773,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "XXH64_canonicalFromHash",
+      "file": "upstream/xxhash.h",
+      "line": 3792,
+      "family": "checksum_hash"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "XXH32_hashFromCanonical",
+      "file": "upstream/xxhash.h",
+      "line": 3304,
+      "reason": "forwarder",
+      "detail": "body is `return XXH_readBE32(src);`"
+    },
+    {
+      "name": "XXH64_hashFromCanonical",
+      "file": "upstream/xxhash.h",
+      "line": 3800,
+      "reason": "forwarder",
+      "detail": "body is `return XXH_readBE64(src);`"
+    }
+  ],
+  "aliases": [],
+  "counts": {
+    "selected": 17,
+    "excluded": 2,
+    "aliases": 0,
+    "families": {
+      "checksum_hash": 17
+    },
+    "exclusion_reasons": {
+      "forwarder": 2
+    },
+    "files": {
+      "ok": 1
+    }
+  }
+}

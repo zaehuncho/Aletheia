@@ -1,0 +1,62 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "harness_target.c",
+  "accepted_by": ["T20-M10"],
+  "notes": "One exported record parser for harness generation. The record format is documented at the top of the source; each seed's result follows from that format, and the test checks every seed against its own model of the format, not against the compiled code. Nothing here is loaded or run by P3.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false, "compiler_flags": []},
+  "builds": ["/Od", "/O2"],
+  "target_kind": "UserDll",
+  "imports": {},
+  "exports": ["parse_record"],
+  "harness_targets": [
+    {
+      "export": "parse_record",
+      "function": "parse_record",
+      "prototype": "int parse_record(const uint8_t *data, size_t size)",
+      "calling_convention": "win64",
+      "return_type": "int",
+      "parameters": [
+        {"index": 0, "name": "data", "type": "const uint8_t *", "role": "input_buffer", "length_parameter": 1},
+        {"index": 1, "name": "size", "type": "size_t", "role": "input_length"}
+      ],
+      "shapes": ["libfuzzer", "persistent_loop", "replay"],
+      "format": {
+        "magic": 21057,
+        "versions": [1, 2],
+        "max_fields": 8,
+        "header_size": 4,
+        "checksum_version": 2
+      },
+      "results": {
+        "null": -1,
+        "short": -2,
+        "magic": -3,
+        "version": -4,
+        "count": -5,
+        "field": -6,
+        "checksum": -7,
+        "trailing": -8
+      },
+      "seeds": [
+        {"name": "v1_one_field", "hex": "4152010101020a0b", "result": 1},
+        {"name": "v1_empty_field", "hex": "415201010000", "result": 1},
+        {"name": "v1_no_fields", "hex": "41520100", "result": 0},
+        {"name": "v2_two_fields", "hex": "41520202030105040005000000", "result": 2},
+        {"name": "v2_one_field", "hex": "4152020101010505000000", "result": 1},
+        {"name": "short", "hex": "4152", "result": -2},
+        {"name": "bad_magic", "hex": "41530100", "result": -3},
+        {"name": "bad_version", "hex": "41520300", "result": -4},
+        {"name": "too_many_fields", "hex": "41520109", "result": -5},
+        {"name": "field_overrun", "hex": "4152010101050a", "result": -6},
+        {"name": "bad_checksum", "hex": "4152020101010506000000", "result": -7},
+        {"name": "trailing_byte", "hex": "4152010000", "result": -8}
+      ]
+    }
+  ],
+  "functions": [
+    "parse_record",
+    "record_read_u16",
+    "record_read_u32"
+  ]
+}

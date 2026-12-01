@@ -1,0 +1,201 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "rpc_fixture.idl",
+  "sources": {"idl": "rpc_fixture.idl", "server": "rpc_server.c", "client": "rpc_client.c"},
+  "accepted_by": ["T20-M3", "T20-M15"],
+  "notes": "One MIDL interface built as a server DLL and a client DLL, once per MIDL protocol, never loaded or run. Procedure facts are what MIDL 8.01 writes into the Oi2 procedure and Oif type format strings for /env x64 /Oicf; stack offsets are bytes on x64. MIDL encodes the [in] unsigned long parameter as FC_LONG in the procedure string and as FC_ULONG in the size_is correlation. Functions resolve through each DLL's PDB publics. The interface UUID is fictitious. The /protocol dce client stubs pass &ProcFormatString[offset] to NdrClientCall2: one RIP-relative lea at /O2, the string base plus 1 * offset at /Od.",
+  "midl": {
+    "flags": ["/env", "x64", "/Oicf"],
+    "protocols": ["dce", "all"]
+  },
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false},
+  "build": {"compiler_flags": ["/GS-", "/Zl", "/Z7"]},
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "user_dll"},
+  "interface": {
+    "name": "AletheiaFixtureRpc",
+    "uuid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10501",
+    "version": [1, 2],
+    "structure_length": 96,
+    "transfer_syntax": "8a885d04-1ceb-11c9-9fe8-08002b104860",
+    "transfer_syntax_version": [2, 0],
+    "ndr64_syntax": "71710533-beba-4937-8319-b5dbef9ccc36",
+    "ndr64_syntax_version": [1, 0]
+  },
+  "protocols": [
+    {
+      "protocol": "dce",
+      "syntaxes": ["ndr20"],
+      "server_flags": 67108864,
+      "server_flag_names": ["RPCFLG_HAS_CALLBACK"],
+      "client_flags": 0,
+      "client_flag_names": [],
+      "server_dispatch": "NdrServerCall2",
+      "client_call": "NdrClientCall2",
+      "server_imports": {
+        "kernel32.dll": ["GetProcessHeap", "HeapAlloc", "HeapFree"],
+        "rpcrt4.dll": ["NdrServerCall2", "RpcServerRegisterIf3", "RpcServerUseProtseqEpW"]
+      },
+      "client_imports": {
+        "kernel32.dll": ["GetProcessHeap", "HeapAlloc", "HeapFree"],
+        "rpcrt4.dll": ["NdrClientCall2", "RpcBindingFromStringBindingW", "RpcStringBindingComposeW", "RpcStringFreeW"]
+      }
+    },
+    {
+      "protocol": "all",
+      "syntaxes": ["ndr20", "ndr64"],
+      "server_flags": 100663296,
+      "server_flag_names": ["RPCFLG_HAS_MULTI_SYNTAXES", "RPCFLG_HAS_CALLBACK"],
+      "client_flags": 33554432,
+      "client_flag_names": ["RPCFLG_HAS_MULTI_SYNTAXES"],
+      "server_dispatch": "NdrServerCall2",
+      "ndr64_server_dispatch": "NdrServerCallAll",
+      "client_call": "NdrClientCall3",
+      "server_imports": {
+        "kernel32.dll": ["GetProcessHeap", "HeapAlloc", "HeapFree"],
+        "rpcrt4.dll": ["NdrServerCall2", "NdrServerCallAll", "RpcServerRegisterIf3", "RpcServerUseProtseqEpW"]
+      },
+      "client_imports": {
+        "kernel32.dll": ["GetProcessHeap", "HeapAlloc", "HeapFree"],
+        "rpcrt4.dll": ["NdrClientCall3", "RpcBindingFromStringBindingW", "RpcStringBindingComposeW", "RpcStringFreeW"]
+      }
+    }
+  ],
+  "server": {
+    "exports": ["fixture_rpc_register"],
+    "functions": [
+      "FIXTURE_CONTEXT_rundown",
+      "FixtureAdd",
+      "FixtureEcho",
+      "FixtureFill",
+      "FixtureOpen",
+      "FixtureStore",
+      "MIDL_user_allocate",
+      "MIDL_user_free",
+      "fixture_rpc_register",
+      "fixture_rpc_security"
+    ],
+    "rundown_routines": ["FIXTURE_CONTEXT_rundown"],
+    "protseq": {
+      "api": "rpcrt4!RpcServerUseProtseqEpW",
+      "site_function": "fixture_rpc_register",
+      "protseq": "ncalrpc",
+      "endpoint": "aletheia_rpc_fixture",
+      "max_calls": 4
+    },
+    "registration": {
+      "api": "rpcrt4!RpcServerRegisterIf3",
+      "site_function": "fixture_rpc_register",
+      "flags": 40,
+      "flag_names": ["RPC_IF_ALLOW_SECURE_ONLY", "RPC_IF_ALLOW_LOCAL_ONLY"],
+      "max_calls": 4,
+      "max_rpc_size": 65536,
+      "security_callback": "fixture_rpc_security",
+      "expected_label": "proved",
+      "expected_method": "structure"
+    }
+  },
+  "client": {
+    "exports": [
+      "fixture_call_add",
+      "fixture_call_echo",
+      "fixture_call_fill",
+      "fixture_call_open",
+      "fixture_call_store",
+      "fixture_rpc_bind"
+    ],
+    "functions": [
+      "FixtureAdd",
+      "FixtureEcho",
+      "FixtureFill",
+      "FixtureOpen",
+      "FixtureStore",
+      "MIDL_user_allocate",
+      "MIDL_user_free",
+      "fixture_call_add",
+      "fixture_call_echo",
+      "fixture_call_fill",
+      "fixture_call_open",
+      "fixture_call_store",
+      "fixture_rpc_bind"
+    ],
+    "binding": {
+      "api": "rpcrt4!RpcStringBindingComposeW",
+      "site_function": "fixture_rpc_bind",
+      "protseq": "ncalrpc",
+      "endpoint": "aletheia_rpc_fixture"
+    }
+  },
+  "procedures": [
+    {
+      "opnum": 0,
+      "name": "FixtureAdd",
+      "client_caller": "fixture_call_add",
+      "handle": {"kind": "primitive", "stack_offset": 0},
+      "stack_size": 48,
+      "parameter_count": 5,
+      "has_return": true,
+      "parameters": [
+        {"name": "left", "stack_offset": 8, "attributes": 72, "flags": ["in", "base_type"], "server_alloc_size": 0, "base_type": "long"},
+        {"name": "right", "stack_offset": 16, "attributes": 72, "flags": ["in", "base_type"], "server_alloc_size": 0, "base_type": "short"},
+        {"name": "scale", "stack_offset": 24, "attributes": 72, "flags": ["in", "base_type"], "server_alloc_size": 0, "base_type": "hyper"},
+        {"name": "sum", "stack_offset": 32, "attributes": 8528, "flags": ["out", "base_type", "simple_ref"], "server_alloc_size": 8, "base_type": "long"},
+        {"name": "return", "stack_offset": 40, "attributes": 112, "flags": ["out", "return", "base_type"], "server_alloc_size": 0, "base_type": "long"}
+      ]
+    },
+    {
+      "opnum": 1,
+      "name": "FixtureEcho",
+      "client_caller": "fixture_call_echo",
+      "handle": {"kind": "primitive", "stack_offset": 0},
+      "stack_size": 24,
+      "parameter_count": 2,
+      "has_return": true,
+      "parameters": [
+        {"name": "text", "stack_offset": 8, "attributes": 267, "flags": ["must_size", "must_free", "in", "simple_ref"], "server_alloc_size": 0, "type": {"kind": "conformant_string", "format": "FC_C_WSTRING"}},
+        {"name": "return", "stack_offset": 16, "attributes": 112, "flags": ["out", "return", "base_type"], "server_alloc_size": 0, "base_type": "long"}
+      ]
+    },
+    {
+      "opnum": 2,
+      "name": "FixtureFill",
+      "client_caller": "fixture_call_fill",
+      "handle": {"kind": "primitive", "stack_offset": 0},
+      "stack_size": 32,
+      "parameter_count": 3,
+      "has_return": true,
+      "parameters": [
+        {"name": "length", "stack_offset": 8, "attributes": 72, "flags": ["in", "base_type"], "server_alloc_size": 0, "base_type": "long"},
+        {"name": "buffer", "stack_offset": 16, "attributes": 267, "flags": ["must_size", "must_free", "in", "simple_ref"], "server_alloc_size": 0, "type": {"kind": "conformant_array", "format": "FC_CARRAY", "element_size": 1, "element": "byte", "size_is": {"parameter": "length", "stack_offset": 8, "correlation": "top_level", "correlation_type": "ulong"}}},
+        {"name": "return", "stack_offset": 24, "attributes": 112, "flags": ["out", "return", "base_type"], "server_alloc_size": 0, "base_type": "long"}
+      ]
+    },
+    {
+      "opnum": 3,
+      "name": "FixtureStore",
+      "client_caller": "fixture_call_store",
+      "handle": {"kind": "primitive", "stack_offset": 0},
+      "stack_size": 24,
+      "parameter_count": 2,
+      "has_return": true,
+      "parameters": [
+        {"name": "record", "stack_offset": 8, "attributes": 266, "flags": ["must_free", "in", "simple_ref"], "server_alloc_size": 0, "type": {"kind": "struct", "format": "FC_STRUCT", "memory_size": 16, "members": ["long", "short", "hyper"]}},
+        {"name": "return", "stack_offset": 16, "attributes": 112, "flags": ["out", "return", "base_type"], "server_alloc_size": 0, "base_type": "long"}
+      ]
+    },
+    {
+      "opnum": 4,
+      "name": "FixtureOpen",
+      "client_caller": "fixture_call_open",
+      "handle": {"kind": "primitive", "stack_offset": 0},
+      "stack_size": 24,
+      "parameter_count": 2,
+      "has_return": true,
+      "parameters": [
+        {"name": "context", "stack_offset": 8, "attributes": 272, "flags": ["out", "simple_ref"], "server_alloc_size": 0, "type": {"kind": "context_handle", "format": "FC_BIND_CONTEXT", "context_flags": 160, "context_flag_names": ["via_pointer", "out"]}},
+        {"name": "return", "stack_offset": 16, "attributes": 112, "flags": ["out", "return", "base_type"], "server_alloc_size": 0, "base_type": "long"}
+      ]
+    }
+  ]
+}

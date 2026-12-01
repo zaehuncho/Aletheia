@@ -1,18 +1,27 @@
 //! Dynamic unpack detection. Port of `aletheia/unpack.py`, extended.
 //!
 //! Spawns a target under the Win32 Debug API, single-steps from its entry
-//! point, and fires the moment `RIP` lands in a page that has the runtime
-//! shape of an unpacked payload. Three predicates, `OR`-combined:
+//! point, and stops at the first transfer of control that the pure stage
+//! predicate in [`predicate`] (T01-P1) classifies as a candidate. Each
+//! candidate needs one hard signal:
 //!
-//! 1. `MEM_PRIVATE + PAGE_EXECUTE_*` outside every loaded module — the
-//!    Themida-style dynamic buffer (canary's `VirtualAlloc(RWX)` jump).
-//! 2. Inside a "packer target" section of the main image — either an
-//!    on-disk-empty reserved hole (`SizeOfRawData==0`, classic UPX0) or a
-//!    `MEM_WRITE | MEM_EXECUTE` self-modifying section.
+//! 1. Committed executable `MEM_PRIVATE` or `MEM_MAPPED` memory outside
+//!    every loaded module — the Themida-style dynamic buffer (canary's
+//!    `VirtualAlloc(RWX)` jump) or an executable view.
+//! 2. A main-image page that is either in a reserved-empty section
+//!    (`SizeOfRawData == 0`) or changed since the entry breakpoint, where a
+//!    SHA-256 per page of the entry section and the other writable executable
+//!    sections (at most 16 MiB) is the baseline. Only the page `RIP` enters
+//!    from another page is re-checked, so the unchanged UPX stub never fires
+//!    one byte past its entry.
 //! 3. (Lever 2, opt-in) A page that has been *written since load* per our
-//!    guard-page write tracker — the general "OEP is wherever the loader
-//!    dumped bytes" predicate that covers packers whose destination has
-//!    none of the two static tells above.
+//!    guard-page write tracker, classified as a changed page — the general
+//!    "OEP is wherever the loader dumped bytes" predicate.
+//!
+//! A transfer out of the entry section, `rsp` equal to its value at the
+//! entry breakpoint, and an MZ/PE header at a private or mapped region's
+//! allocation base raise the candidate's score. The run records the candidate
+//! in `UnpackResult::candidates`; `oep` is its address.
 //!
 //! Stealth (Lever 1): before releasing the target, we patch its PEB so
 //! the two cheapest anti-debug checks (`IsDebuggerPresent`, the
@@ -28,11 +37,41 @@
 //! Windows-only (uses `windows-sys`). On other platforms this module still
 //! compiles as a `#[cfg]` stub that returns `NotSupported`.
 //!
-//! Correctness contract: the detection predicate matches `aletheia/unpack.py`
-//! (`UnpackMonitor.is_image_address` + `is_dynamic_executable` + the fire
-//! condition in `_handle_step`).
+//! The private executable predicate follows `aletheia/unpack.py`. The native
+//! debugger adds the mapped-view and in-image predicates described above.
+//!
+//! Every run reports `UnpackResult::steps` and a [`StepProfile`]: steps by
+//! region class, `rep` iterations, debug events by code, wait timeouts, and
+//! the time spent reading `RIP`, querying regions, matching packer targets,
+//! setting the trap flag, and waiting on the target (T01-P6). The timeout and
+//! step-budget reasons name the step count.
 
 use serde::{Deserialize, Serialize};
+
+#[cfg(any(windows, test))]
+mod capture;
+pub mod predicate;
+pub mod profile;
+// The byte-baseline predicate the stage predicate replaced; its tests stay.
+#[cfg(test)]
+mod targets;
+
+pub use predicate::StageCandidate;
+pub use profile::StepProfile;
+
+#[derive(Debug)]
+pub struct EntryCapture {
+    pub artifact: Vec<u8>,
+    pub entry_va: u64,
+    pub payload_bytes: usize,
+    pub partial: bool,
+}
+
+#[derive(Debug)]
+pub struct CapturedUnpackRun {
+    pub result: UnpackResult,
+    pub capture: Result<Option<EntryCapture>, String>,
+}
 
 /// Result of a dynamic-unpack run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +92,18 @@ pub struct UnpackResult {
     /// Observations from API hooks and guard-page tracking. See
     /// `UnpackEvent`. Empty when the corresponding lever is disabled.
     pub events: Vec<UnpackEvent>,
+    /// Single steps counted on the stepping thread before the run ended.
+    #[serde(default)]
+    pub steps: u32,
+    /// Where the run spent its steps and time. `None` in results written
+    /// before the profile existed.
+    #[serde(default)]
+    pub profile: Option<StepProfile>,
+    /// Stage candidates the predicate scored, in order, at most
+    /// [`predicate::MAX_CANDIDATES`]. The loop stops at the first, so `oep`
+    /// is its address. Empty in results written before T01-P1.
+    #[serde(default)]
+    pub candidates: Vec<StageCandidate>,
 }
 
 /// Options tuning a run. Defaults match `aletheia/unpack.py` plus the
@@ -128,6 +179,8 @@ pub enum UnpackError {
     Win32(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("capture requires a preflight sample SHA-256")]
+    InvalidCaptureIdentity,
 }
 
 /// Run `command` under the debugger. `command` is a full command line
@@ -135,9 +188,30 @@ pub enum UnpackError {
 pub fn run_unpack(command: &str, opts: &UnpackOptions) -> Result<UnpackResult, UnpackError> {
     #[cfg(target_os = "windows")]
     {
-        win::run_unpack_impl(command, opts)
+        win::run_unpack_impl(command, opts, None).map(|run| run.result)
     }
     #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (command, opts);
+        Err(UnpackError::NotSupported)
+    }
+}
+
+/// Capture the observed executable entry region of the already-debugged process.
+/// The parent digest describes the caller's preflight bytes.
+pub fn run_unpack_with_capture(
+    command: &str,
+    opts: &UnpackOptions,
+    parent_sha256: &str,
+) -> Result<CapturedUnpackRun, UnpackError> {
+    if parent_sha256.len() != 64 || !parent_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(UnpackError::InvalidCaptureIdentity);
+    }
+    #[cfg(windows)]
+    {
+        win::run_unpack_impl(command, opts, Some(parent_sha256))
+    }
+    #[cfg(not(windows))]
     {
         let _ = (command, opts);
         Err(UnpackError::NotSupported)
@@ -149,9 +223,15 @@ pub fn run_unpack(command: &str, opts: &UnpackOptions) -> Result<UnpackResult, U
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 mod win {
+    use super::predicate::{
+        Layout, MAX_CANDIDATES, ModuleRange, RegionInfo, StageTracker, Step, TargetMemory,
+        in_any_module,
+    };
+    use super::profile::{self, Phase, StepClass, StepRecorder};
     use super::*;
     use std::collections::HashMap;
     use std::mem::MaybeUninit;
+    use std::ops::Range;
     use std::time::Instant;
 
     use windows_sys::Win32::Foundation::{
@@ -166,8 +246,9 @@ mod win {
         WriteProcessMemory,
     };
     use windows_sys::Win32::System::Memory::{
-        MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
-        PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, VirtualProtectEx, VirtualQueryEx,
+        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_READONLY, PAGE_READWRITE,
+        PAGE_WRITECOPY, VirtualProtectEx, VirtualQueryEx,
     };
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DEBUG_ONLY_THIS_PROCESS, OpenThread, PROCESS_BASIC_INFORMATION,
@@ -199,6 +280,26 @@ mod win {
     const CONTEXT_ALL: u32 = CONTEXT_CONTROL | CONTEXT_INTEGER | (CONTEXT_AMD64 | 0x4);
     const TRAP_FLAG: u32 = 0x100;
 
+    // The step profile buckets debug events by these codes without windows-sys.
+    const _: () = assert!(
+        EXCEPTION_DEBUG_EVENT == profile::EXCEPTION_DEBUG_EVENT
+            && CREATE_THREAD_DEBUG_EVENT == profile::CREATE_THREAD_DEBUG_EVENT
+            && CREATE_PROCESS_DEBUG_EVENT == profile::CREATE_PROCESS_DEBUG_EVENT
+            && EXIT_THREAD_DEBUG_EVENT == profile::EXIT_THREAD_DEBUG_EVENT
+            && EXIT_PROCESS_DEBUG_EVENT == profile::EXIT_PROCESS_DEBUG_EVENT
+            && LOAD_DLL_DEBUG_EVENT == profile::LOAD_DLL_DEBUG_EVENT
+            && UNLOAD_DLL_DEBUG_EVENT == profile::UNLOAD_DLL_DEBUG_EVENT
+            && OUTPUT_DEBUG_STRING_EVENT == profile::OUTPUT_DEBUG_STRING_EVENT
+            && RIP_EVENT == profile::RIP_EVENT
+    );
+
+    /// Adds the time since `clock` to `phase` and restarts `clock`.
+    fn lap(recorder: &mut StepRecorder, phase: Phase, clock: &mut Instant) {
+        let now = Instant::now();
+        recorder.phase(phase, now.duration_since(*clock));
+        *clock = now;
+    }
+
     /// Aligned CONTEXT record: the x64 CONTEXT is 1232 bytes and must be
     /// 16-byte aligned. We allocate a padded buffer and slice out the CONTEXT.
     #[repr(align(16))]
@@ -222,27 +323,31 @@ mod win {
         size: u64,
     }
 
-    /// A section of the main image that is a plausible destination for a
-    /// packer/loader stub to unpack into. Two forms:
-    ///  - `"reserved-empty"`: `SizeOfRawData == 0 && VirtualSize > 0` (the
-    ///    classic UPX0/aspack shape — reserved room for the loader to fill).
-    ///  - `"self-modifying"`: writable + executable (RWX) — either a full
-    ///    unpack destination or a small self-decrypting stub.
-    ///
-    /// A jump into either kind is the same signal as jumping to a fresh
-    /// MEM_PRIVATE executable buffer: something wrote the code we're now
-    /// running, and the on-disk section table said so up front.
-    #[derive(Debug, Clone, Copy)]
-    struct PackerTarget {
-        base: u64,
-        end: u64,
-        kind: &'static str,
+    /// The debuggee as the stage predicate reads it.
+    struct TargetProcess {
+        hproc: HANDLE,
+        main_base: u64,
+    }
+
+    impl TargetMemory for TargetProcess {
+        fn region(&mut self, address: u64) -> RegionInfo {
+            query_region(self.hproc, address)
+        }
+
+        fn read_image(&mut self, address: u64, bytes: &mut [u8]) -> usize {
+            read_capture_image_page(self.hproc, self.main_base, address, bytes).count
+        }
+
+        fn read(&mut self, address: u64, bytes: &mut [u8]) -> usize {
+            read_capture_bytes(self.hproc, address, bytes)
+        }
     }
 
     pub fn run_unpack_impl(
         command: &str,
         opts: &UnpackOptions,
-    ) -> Result<UnpackResult, UnpackError> {
+        capture_parent: Option<&str>,
+    ) -> Result<CapturedUnpackRun, UnpackError> {
         // ---- 1. Spawn the target under the Debug API ----
         let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
         si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
@@ -298,9 +403,12 @@ mod win {
 
         // ---- 2. Bookkeeping ----
         let mut modules: HashMap<u64, ImageRange> = HashMap::new();
-        let mut packer_targets: Vec<PackerTarget> = Vec::new();
+        // The stage predicate's state; replaced at process create.
+        let mut tracker = StageTracker::default();
+        let mut candidates: Vec<StageCandidate> = Vec::new();
         let mut main_base: u64 = 0;
-        let mut _entry_point: u64 = 0;
+        let mut main_image: Range<u64> = 0..0;
+        let mut recorder = StepRecorder::new();
         let mut entry_bp_saved: Option<(u64, u8)> = None; // (addr, saved byte)
         // API-hook breakpoints keyed by address -> (function label, saved byte).
         let mut api_bps: HashMap<u64, (&'static str, u8)> = HashMap::new();
@@ -319,6 +427,8 @@ mod win {
         let mut exit_code: Option<u32> = None;
         let mut reason = String::new();
         let mut events: Vec<UnpackEvent> = Vec::new();
+        let mut capture = Ok(None);
+        let mut capture_event = None;
 
         let started = Instant::now();
         let mut result_ready = false;
@@ -327,15 +437,21 @@ mod win {
         // ---- 3. Debug event loop ----
         while running {
             if started.elapsed().as_millis() as u32 > opts.timeout_ms {
-                reason = format!("timeout after {} ms", opts.timeout_ms);
+                reason = profile::timeout_reason(opts.timeout_ms, step_count);
                 unsafe { TerminateProcess(hproc, 1) };
                 break;
             }
 
             let mut ev: DEBUG_EVENT = unsafe { std::mem::zeroed() };
-            if unsafe { WaitForDebugEvent(&mut ev, 100) } == 0 {
+            let mut phase_clock = Instant::now();
+            let waited = unsafe { WaitForDebugEvent(&mut ev, 100) };
+            if waited == 0 {
+                lap(&mut recorder, Phase::WaitIdle, &mut phase_clock);
+                recorder.wait_timeout();
                 continue;
             }
+            lap(&mut recorder, Phase::WaitContinue, &mut phase_clock);
+            recorder.debug_event(ev.dwDebugEventCode);
 
             let mut continue_status = DBG_CONTINUE;
 
@@ -344,6 +460,7 @@ mod win {
                     let info = unsafe { &ev.u.CreateProcessInfo };
                     main_base = info.lpBaseOfImage as u64;
                     let img_size = read_image_size(hproc, main_base);
+                    main_image = main_base..main_base.saturating_add(img_size);
                     modules.insert(
                         main_base,
                         ImageRange {
@@ -352,11 +469,17 @@ mod win {
                         },
                     );
 
-                    // Snapshot the main image's section table for the
-                    // packer-target predicate (UPX0-style reserved holes and
-                    // any RWX sections). Cheap: one ReadProcessMemory of the
-                    // headers, done once at process create.
-                    packer_targets = read_packer_target_sections(hproc, main_base);
+                    // Read the main image's section table for the stage
+                    // predicate (UPX0-style reserved holes, RWX sections, the
+                    // entry section). Cheap: one ReadProcessMemory of the
+                    // headers, done once at process create. Unreadable
+                    // headers leave only the outside-module signals.
+                    let layout =
+                        read_layout(hproc, main_base, img_size).unwrap_or_else(|| Layout {
+                            image: main_image.clone(),
+                            ..Layout::default()
+                        });
+                    tracker = StageTracker::new(layout);
 
                     // Lever 1: patch PEB.BeingDebugged + PEB.NtGlobalFlag so
                     // IsDebuggerPresent-class checks return "no debugger".
@@ -367,16 +490,16 @@ mod win {
                     // Lever 2: arm PAGE_GUARD on every executable page in
                     // the main image so we can note writes into them.
                     if opts.guard_pages {
-                        arm_guard_pages(hproc, main_base, img_size, &packer_targets);
+                        arm_guard_pages(hproc, main_base, img_size, tracker.layout());
                     }
 
                     // Set a one-shot 0xCC breakpoint at the entry point so we
                     // start stepping from a clean in-image moment.
-                    _entry_point = read_entry_point(hproc, main_base);
-                    if _entry_point != 0
-                        && let Some(orig) = write_int3(hproc, _entry_point)
+                    let entry = read_entry_point(hproc, main_base);
+                    if entry != 0
+                        && let Some(orig) = write_int3(hproc, entry)
                     {
-                        entry_bp_saved = Some((_entry_point, orig));
+                        entry_bp_saved = Some((entry, orig));
                     }
                     if !info.hFile.is_null() && info.hFile != INVALID_HANDLE_VALUE {
                         unsafe { CloseHandle(info.hFile) };
@@ -463,17 +586,28 @@ mod win {
                             }
                         } else if access == 8 && written_pages.contains(&page_addr) {
                             // Execution reached a page that was written since
-                            // load. That's the general OEP predicate; fire.
-                            detected = true;
-                            oep = Some(er.ExceptionInformation[1] as u64);
-                            reason = format!(
-                                "written-then-executed page detected at {:#x} (page {:#x}; main_base {:#x})",
-                                oep.unwrap(),
-                                page_addr,
-                                main_base
-                            );
-                            unsafe { TerminateProcess(hproc, 0) };
-                            result_ready = true;
+                            // load. That's the general OEP predicate; the
+                            // stage predicate scores it as a changed page.
+                            let address = er.ExceptionInformation[1] as u64;
+                            let executed = Step {
+                                thread: ev.dwThreadId,
+                                rip: address,
+                                rsp: read_rip_rsp(ev.dwThreadId).map_or(0, |(_, rsp)| rsp),
+                                in_module: is_image_address(&modules, address),
+                            };
+                            let mut memory = TargetProcess { hproc, main_base };
+                            if let Some(candidate) =
+                                tracker.written_page_executed(executed, &mut memory)
+                            {
+                                detected = true;
+                                oep = Some(candidate.va);
+                                reason = candidate.reason(main_base);
+                                capture_event = Some(candidate.trigger.event());
+                                if candidates.len() < MAX_CANDIDATES {
+                                    candidates.push(candidate);
+                                }
+                                result_ready = true;
+                            }
                         }
                         // In all cases the guard clears once, so re-arm it
                         // after we single-step past this instruction.
@@ -485,53 +619,60 @@ mod win {
                     } else if code == EXCEPTION_BREAKPOINT as u32
                         && entry_bp_saved.is_some_and(|(a, _)| a == fault_addr)
                     {
-                        // Entry breakpoint hit. Restore the byte, rewind RIP,
-                        // set the trap flag, start stepping.
+                        // Entry breakpoint hit. Restore the byte, arm the
+                        // stage predicate's page baseline and entry rsp,
+                        // rewind RIP, set the trap flag, start stepping.
                         let (addr, orig) = entry_bp_saved.take().unwrap();
-                        write_byte(hproc, addr, orig);
+                        if write_byte(hproc, addr, orig) {
+                            let entry_rsp = read_rip_rsp(ev.dwThreadId).map(|(_, rsp)| rsp);
+                            let mut memory = TargetProcess { hproc, main_base };
+                            tracker.arm(ev.dwThreadId, addr, entry_rsp, &mut memory);
+                        }
                         rewind_and_set_trap(ev.dwThreadId, addr);
                         stepping_tid = Some(ev.dwThreadId);
                     } else if code == EXCEPTION_SINGLE_STEP as u32
                         && stepping_tid == Some(ev.dwThreadId)
                     {
                         step_count += 1;
-                        let rip = read_rip(ev.dwThreadId);
-                        // Fire on either shape of unpacked-payload jump:
-                        //   (a) RIP outside every loaded module AND in a
-                        //       MEM_PRIVATE PAGE_EXECUTE_* region
-                        //       (Themida-style dynamic buffer)
-                        //   (b) RIP inside a "packer target" section of the
-                        //       main image (UPX0-style reserved hole or any
-                        //       RWX section) — same signal, just aimed at
-                        //       an on-disk reserved destination
-                        let hit_dynamic =
-                            !is_image_address(&modules, rip) && is_dynamic_executable(hproc, rip);
-                        let hit_in_image = packer_targets
-                            .iter()
-                            .find(|t| rip >= t.base && rip < t.end)
-                            .copied();
-                        if hit_dynamic || hit_in_image.is_some() {
+                        let mut phase_clock = Instant::now();
+                        let (rip, rsp) = read_rip_rsp(ev.dwThreadId).unwrap_or((0, 0));
+                        lap(&mut recorder, Phase::ReadRip, &mut phase_clock);
+                        // Outside every module the region is queried once,
+                        // for the profile class and the stage predicate.
+                        let mut memory = TargetProcess { hproc, main_base };
+                        let in_module = is_image_address(&modules, rip);
+                        let region = (!in_module).then(|| memory.region(rip));
+                        let class = StepClass::of(
+                            rip,
+                            &main_image,
+                            |rip| tracker.layout().in_target(rip),
+                            in_module,
+                            region.is_some_and(|region| region.is_private_executable()),
+                        );
+                        lap(&mut recorder, Phase::RegionQuery, &mut phase_clock);
+                        recorder.step(ev.dwThreadId, rip, class, |address, bytes| {
+                            read_capture_bytes(hproc, address, bytes)
+                        });
+                        lap(&mut recorder, Phase::RepCheck, &mut phase_clock);
+                        let stepped = Step {
+                            thread: ev.dwThreadId,
+                            rip,
+                            rsp,
+                            in_module,
+                        };
+                        let candidate = tracker.step(stepped, region, &mut memory);
+                        lap(&mut recorder, Phase::TargetMatch, &mut phase_clock);
+                        if let Some(candidate) = candidate {
                             detected = true;
-                            oep = Some(rip);
-                            reason = if hit_dynamic {
-                                format!(
-                                    "write-then-execute detected at {:#x} (fresh MEM_PRIVATE executable; main_base {:#x})",
-                                    rip, main_base
-                                )
-                            } else {
-                                let t = hit_in_image.unwrap();
-                                format!(
-                                    "in-image unpacked payload detected at {:#x} (jumped into {} section [{:#x}, {:#x}); main_base {:#x})",
-                                    rip, t.kind, t.base, t.end, main_base
-                                )
-                            };
-                            unsafe { TerminateProcess(hproc, 0) };
+                            oep = Some(candidate.va);
+                            reason = candidate.reason(main_base);
+                            capture_event = Some(candidate.trigger.event());
+                            if candidates.len() < MAX_CANDIDATES {
+                                candidates.push(candidate);
+                            }
                             result_ready = true;
                         } else if step_count >= opts.max_steps {
-                            reason = format!(
-                                "step budget ({}) exhausted; no unpacked payload observed",
-                                opts.max_steps
-                            );
+                            reason = profile::step_budget_reason(opts.max_steps, step_count);
                             unsafe { TerminateProcess(hproc, 0) };
                             result_ready = true;
                         } else {
@@ -547,33 +688,38 @@ mod win {
                             if let Some(page) = guard_rearm.take() {
                                 arm_page_guard(hproc, page);
                             }
-                            // Only single-step continuously once we're PAST
-                            // the entry breakpoint. Before entry, an API BP
+                            // While the entry breakpoint is pending, an API BP
                             // step-over should not induce continuous stepping
                             // through the loader (that burns the whole step
                             // budget in ntdll before main() even runs). The
                             // entry BP itself will re-engage stepping.
-                            let post_entry = entry_bp_saved.is_none();
-                            if just_stepped_api && !post_entry {
+                            if just_stepped_api && entry_bp_saved.is_some() {
                                 // clear stepping_tid so unrelated SINGLE_STEPs
                                 // aren't misread as ours
                                 stepping_tid = None;
                             } else {
+                                let mut phase_clock = Instant::now();
                                 set_trap_flag(ev.dwThreadId);
+                                lap(&mut recorder, Phase::SetTrap, &mut phase_clock);
                             }
                         }
                     } else if code == EXCEPTION_ACCESS_VIOLATION as u32 {
                         continue_status = DBG_EXCEPTION_NOT_HANDLED;
+                        recorder.exception_passed(code);
                     } else if code != EXCEPTION_BREAKPOINT as u32 {
                         // pass everything else back to the debuggee
+                        if code == EXCEPTION_SINGLE_STEP as u32 {
+                            recorder.foreign_single_step();
+                        }
                         continue_status = DBG_EXCEPTION_NOT_HANDLED;
+                        recorder.exception_passed(code);
                     }
                 }
                 EXIT_PROCESS_DEBUG_EVENT => {
                     exit_code = Some(unsafe { ev.u.ExitProcess.dwExitCode });
                     running = false;
                     if reason.is_empty() {
-                        reason = "process exited cleanly without triggering detection".to_string();
+                        reason = "process exited without triggering detection".to_string();
                     }
                 }
                 CREATE_THREAD_DEBUG_EVENT
@@ -583,17 +729,33 @@ mod win {
                 _ => {}
             }
 
+            if result_ready && let (Some(entry), Some(event)) = (oep, capture_event) {
+                // The detection event keeps the debuggee stopped until we continue it.
+                if let Some(parent) = capture_parent {
+                    let mut images: Vec<_> = modules
+                        .values()
+                        .map(|image| (image.base, image.size))
+                        .collect();
+                    images.sort_unstable();
+                    capture =
+                        capture_entry(hproc, entry, event, parent, main_base, &images).map(Some);
+                }
+                unsafe { TerminateProcess(hproc, 0) };
+            }
+            let mut phase_clock = Instant::now();
             unsafe { ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, continue_status) };
+            lap(&mut recorder, Phase::WaitContinue, &mut phase_clock);
             if result_ready {
                 running = false;
             }
         }
 
+        let elapsed = started.elapsed();
         unsafe {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
-        Ok(UnpackResult {
+        let result = UnpackResult {
             detected,
             oep,
             main_base,
@@ -601,7 +763,363 @@ mod win {
             gave_up: !detected && step_count >= opts.max_steps,
             reason,
             events,
-        })
+            steps: step_count,
+            profile: Some(recorder.finish(elapsed)),
+            candidates,
+        };
+        Ok(CapturedUnpackRun { result, capture })
+    }
+
+    fn capture_entry(
+        hproc: HANDLE,
+        entry: u64,
+        event: &str,
+        parent_sha256: &str,
+        main_base: u64,
+        images: &[(u64, u64)],
+    ) -> Result<EntryCapture, String> {
+        let mut info = MaybeUninit::<MEMORY_BASIC_INFORMATION>::uninit();
+        let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+        let address =
+            usize::try_from(entry).map_err(|_| "The observed entry address is unsupported.")?;
+        let result = unsafe { VirtualQueryEx(hproc, address as _, info.as_mut_ptr(), size) };
+        if result < size {
+            return Err("The observed entry's memory region could not be queried.".into());
+        }
+        let info = unsafe { info.assume_init() };
+        let protection = info.Protect & 0xff;
+        if info.State != MEM_COMMIT
+            || info.Protect & PAGE_GUARD != 0
+            || !matches!(
+                protection,
+                PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+            )
+        {
+            return Err("The observed entry has no readable, unguarded executable mapping.".into());
+        }
+        let base = info.BaseAddress as u64;
+        let end = base
+            .checked_add(info.RegionSize as u64)
+            .ok_or("The observed memory region exceeds the address range.")?;
+        capture::encode_entry_region(
+            base..end,
+            entry,
+            matches!(protection, PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY),
+            event,
+            parent_sha256,
+            |address, bytes| read_capture_bytes(hproc, address, bytes),
+            |mappings, payload| {
+                capture::imports::collect(
+                    mappings,
+                    payload,
+                    main_base,
+                    images,
+                    |base, address, bytes| read_capture_image_page(hproc, base, address, bytes),
+                )
+            },
+        )
+    }
+
+    fn read_capture_bytes(hproc: HANDLE, address: u64, bytes: &mut [u8]) -> usize {
+        let mut count = 0;
+        let ok = unsafe {
+            ReadProcessMemory(
+                hproc,
+                address as _,
+                bytes.as_mut_ptr().cast(),
+                bytes.len(),
+                &mut count,
+            )
+        };
+        if ok != 0 { count } else { 0 }
+    }
+
+    fn read_capture_image_page(
+        hproc: HANDLE,
+        base: u64,
+        address: u64,
+        bytes: &mut [u8],
+    ) -> capture::imports::ReadPage {
+        use capture::imports::ReadPage;
+
+        let mut info = MaybeUninit::<MEMORY_BASIC_INFORMATION>::uninit();
+        let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+        if unsafe { VirtualQueryEx(hproc, address as _, info.as_mut_ptr(), size) } < size {
+            return ReadPage::default();
+        }
+        let info = unsafe { info.assume_init() };
+        if info.State != MEM_COMMIT
+            || info.Type != MEM_IMAGE
+            || info.AllocationBase as u64 != base
+            || info.Protect & PAGE_GUARD != 0
+            || address
+                .checked_add(bytes.len() as u64)
+                .zip((info.BaseAddress as u64).checked_add(info.RegionSize as u64))
+                .is_none_or(|(end, stop)| end > stop)
+        {
+            return ReadPage::default();
+        }
+        let protection = info.Protect & 0xff;
+        let readable = matches!(
+            protection,
+            PAGE_READONLY
+                | PAGE_READWRITE
+                | PAGE_WRITECOPY
+                | PAGE_EXECUTE_READ
+                | PAGE_EXECUTE_READWRITE
+                | PAGE_EXECUTE_WRITECOPY
+        );
+        let writable = matches!(
+            protection,
+            PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+        );
+        let executable = matches!(
+            protection,
+            PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+        );
+        ReadPage {
+            count: if readable {
+                read_capture_bytes(hproc, address, bytes)
+            } else {
+                0
+            },
+            readable,
+            writable,
+            executable,
+        }
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    fn windows_capture_reads_an_executable_region_in_the_test_process() {
+        use crate::cancellation::Cancellation;
+        use crate::recovered::Snapshot;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        let entry = capture_entry as *const () as usize as u64;
+        let capture = capture_entry(
+            unsafe { GetCurrentProcess() },
+            entry,
+            "test process",
+            &"a".repeat(64),
+            0,
+            &[],
+        )
+        .unwrap();
+        assert!(capture.payload_bytes > 0);
+        let snapshot = Snapshot::from_bytes(capture.artifact, Cancellation::NEVER).unwrap();
+        let disassembly = snapshot
+            .disassemble(entry, 1, false, Cancellation::NEVER)
+            .unwrap();
+        assert_eq!(disassembly.instructions[0].address, entry);
+        let provenance = snapshot.metadata().manifest.capture.as_ref().unwrap();
+        assert_eq!(provenance.observed_entry_va, Some(entry));
+        assert_eq!(
+            provenance.parent_sha256.as_deref(),
+            Some("a".repeat(64).as_str())
+        );
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    fn windows_capture_reconstructs_imports_from_its_own_loaded_images() {
+        use crate::cancellation::Cancellation;
+        use crate::recovered::{Coverage, Snapshot, imports::Status};
+        use windows_sys::Win32::System::ProcessStatus::K32EnumProcessModules;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        let hproc = unsafe { GetCurrentProcess() };
+        let mut handles = [std::ptr::null_mut(); 128];
+        let buffer_bytes = std::mem::size_of_val(&handles) as u32;
+        let mut required_bytes = 0;
+        assert_ne!(
+            unsafe {
+                K32EnumProcessModules(
+                    hproc,
+                    handles.as_mut_ptr(),
+                    buffer_bytes,
+                    &mut required_bytes,
+                )
+            },
+            0
+        );
+        assert!(required_bytes <= buffer_bytes);
+        let mut images: Vec<_> = handles
+            .into_iter()
+            .filter(|handle| !handle.is_null())
+            .map(|handle| {
+                let base = handle as u64;
+                (base, read_image_size(hproc, base))
+            })
+            .filter(|&(_, size)| size != 0)
+            .collect();
+        images.sort_unstable();
+        let entry = capture_entry as *const () as usize as u64;
+        let main_base = images
+            .iter()
+            .find_map(|&(base, size)| (base..base + size).contains(&entry).then_some(base))
+            .unwrap();
+        let capture = capture_entry(
+            hproc,
+            entry,
+            "test process imports",
+            &"a".repeat(64),
+            main_base,
+            &images,
+        )
+        .unwrap();
+        let snapshot = Snapshot::from_bytes(capture.artifact, Cancellation::NEVER).unwrap();
+        let metadata = snapshot.metadata();
+        let imports = &metadata.manifest.imports;
+        assert_eq!(imports.coverage, Coverage::Partial);
+        assert!(!imports.reconstruction.as_ref().unwrap().modules.is_empty());
+        let resolved = metadata
+            .reconstructed_imports
+            .iter()
+            .filter(|entry| entry.status == Status::ExactExport)
+            .count();
+        assert!(resolved > 0);
+        assert!(metadata.payload_bytes > capture.payload_bytes);
+        println!(
+            "{} original IAT slots, {resolved} exact exports",
+            metadata.reconstructed_imports.len()
+        );
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    fn assert_step_profile(result: &UnpackResult) {
+        let profile = result
+            .profile
+            .as_ref()
+            .expect("every run reports a step profile");
+        assert!(result.steps > 0, "{}", result.reason);
+        assert_eq!(profile.steps, u64::from(result.steps));
+        assert_eq!(profile.steps_by_class.total(), profile.steps);
+        assert!(profile.rep_steps < profile.steps);
+        assert!(profile.debug_events_by_code.exception >= profile.steps);
+        assert_eq!(profile.debug_events_by_code.create_process, 1);
+        assert_eq!(profile.last_thread.is_some(), profile.steps > 0);
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    fn windows_step_profile_accounts_for_a_step_budget_stop_on_cmd() {
+        // A system image stepped from its entry; its startup outlasts the budget.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let cmd = std::path::Path::new(&root).join("System32").join("cmd.exe");
+        let options = UnpackOptions {
+            max_steps: 2_000,
+            timeout_ms: 30_000,
+            anti_anti_debug: false,
+            guard_pages: false,
+            api_hooks: false,
+        };
+        let command = format!("\"{}\" /c exit 7", cmd.display());
+        let result = run_unpack_impl(&command, &options, None).unwrap().result;
+        assert_step_profile(&result);
+        let profile = result.profile.as_ref().unwrap();
+        assert!(profile.micros_by_phase.wait_continue > 0);
+        assert!(result.gave_up && !result.detected, "{}", result.reason);
+        assert_eq!(result.steps, options.max_steps);
+        assert_eq!(
+            result.reason,
+            "step budget (2000) exhausted after 2000 steps; no unpacked payload observed"
+        );
+        println!("{}", serde_json::to_string(&result).unwrap());
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    fn windows_timeout_stop_reports_the_limit_and_the_step_count_on_cmd() {
+        // A 1 ms limit stops the loop at its first check after 2 ms. A system
+        // image stepped from its entry, with no step budget, cannot reach its
+        // exit event by then. The limit differs from the usual step count
+        // (0, still in the loader), so swapped arguments fail too.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let cmd = std::path::Path::new(&root).join("System32").join("cmd.exe");
+        let options = UnpackOptions {
+            max_steps: u32::MAX,
+            timeout_ms: 1,
+            anti_anti_debug: false,
+            guard_pages: false,
+            api_hooks: false,
+        };
+        let command = format!("\"{}\" /c exit 7", cmd.display());
+        let result = run_unpack_impl(&command, &options, None).unwrap().result;
+        assert!(!result.detected && !result.gave_up, "{}", result.reason);
+        assert_eq!(result.exit_code, None, "{}", result.reason);
+        assert_eq!(
+            result.reason,
+            format!("timeout after 1 ms ({} steps)", result.steps)
+        );
+        let profile = result
+            .profile
+            .as_ref()
+            .expect("a timeout reports a profile");
+        assert_eq!(profile.steps, u64::from(result.steps));
+        assert_eq!(profile.steps_by_class.total(), profile.steps);
+        assert_eq!(profile.debug_events_by_code.exit_process, 0);
+        println!("{}", serde_json::to_string(&result).unwrap());
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "executes the local canary builds named by ALETHEIA_TEST_RAW_CANARY and \
+                ALETHEIA_TEST_UPX_CANARY; run only in a disposable guest"]
+    fn windows_step_profile_accounts_for_every_step_on_the_local_canaries() {
+        for variable in ["ALETHEIA_TEST_RAW_CANARY", "ALETHEIA_TEST_UPX_CANARY"] {
+            let path = std::env::var_os(variable)
+                .unwrap_or_else(|| panic!("set {variable} to a local canary build"));
+            // The configuration of the 2026-11-26 Sandbox handoff run.
+            let options = UnpackOptions {
+                max_steps: 800_000,
+                timeout_ms: 90_000,
+                anti_anti_debug: false,
+                guard_pages: false,
+                api_hooks: false,
+            };
+            let command = format!("\"{}\"", std::path::Path::new(&path).display());
+            let result = run_unpack_impl(&command, &options, None).unwrap().result;
+            println!("{variable}: {}", serde_json::to_string(&result).unwrap());
+            assert_step_profile(&result);
+        }
+    }
+
+    #[cfg(all(test, target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "executes the local UPX canary build named by ALETHEIA_TEST_UPX_CANARY; \
+                run only in a disposable guest"]
+    fn windows_upx_canary_never_stops_inside_its_entry_section() {
+        let path = std::env::var_os("ALETHEIA_TEST_UPX_CANARY")
+            .unwrap_or_else(|| panic!("set ALETHEIA_TEST_UPX_CANARY to a local canary build"));
+        // UPX1 is the section holding the packed entry; read from the file.
+        let bytes = std::fs::read(&path).unwrap();
+        let headers = &bytes[..bytes.len().min(0x1000)];
+        let file_layout = Layout::from_headers(0, u64::from(u32::MAX), headers).unwrap();
+        let upx1 = file_layout.entry_section().unwrap().range.clone();
+        // The desktop caps (T01-M14).
+        let options = UnpackOptions {
+            max_steps: 2_000_000,
+            timeout_ms: 120_000,
+            anti_anti_debug: false,
+            guard_pages: false,
+            api_hooks: false,
+        };
+        let command = format!("\"{}\"", std::path::Path::new(&path).display());
+        let result = run_unpack_impl(&command, &options, None).unwrap().result;
+        println!("{}", serde_json::to_string(&result).unwrap());
+        for candidate in &result.candidates {
+            let rva = candidate.va.wrapping_sub(result.main_base);
+            assert!(!upx1.contains(&rva), "{}", result.reason);
+        }
+        if result.detected {
+            let rva = result.oep.unwrap().wrapping_sub(result.main_base);
+            assert_eq!(rva, 0x125cc, "{}", result.reason);
+            assert_eq!(result.candidates.len(), 1);
+        } else {
+            assert!(result.steps > 0, "{}", result.reason);
+            assert!(result.reason.contains(" steps"), "{}", result.reason);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -680,22 +1198,17 @@ mod win {
 
     /// Install `PAGE_GUARD` on every executable page in the main image so we
     /// notice writes into them and executions of pages the loader wrote to.
-    fn arm_guard_pages(hproc: HANDLE, base: u64, size: u64, packer_targets: &[PackerTarget]) {
+    fn arm_guard_pages(hproc: HANDLE, base: u64, size: u64, layout: &Layout) {
         if size == 0 {
             return;
         }
-        // Walk pages in the image range; only arm executable ones. Skip
-        // packer-target sections' pages — those already get caught by the
-        // in-image predicate on the very first execute, and arming the guard
-        // fights their loader's own memory writes for no extra signal.
+        // Walk pages in the image range; only arm executable ones. Skip the
+        // reserved-empty and writable executable sections' pages: the stage
+        // predicate checks those without installing or clearing page guards.
         let mut addr = base & !(PAGE_SIZE - 1);
         let end = base + size;
         while addr < end {
-            if !packer_targets
-                .iter()
-                .any(|t| addr >= t.base && addr < t.end)
-                && page_is_executable(hproc, addr)
-            {
+            if !layout.in_target(addr) && page_is_executable(hproc, addr) {
                 arm_page_guard(hproc, addr);
             }
             addr += PAGE_SIZE;
@@ -1049,72 +1562,13 @@ mod win {
         u32::from_le_bytes(hdr[opt + 56..opt + 60].try_into().unwrap()) as u64
     }
 
-    /// Walk the main image's section table in-process and return every
-    /// section that is a plausible packer unpack target. Cheap: one
-    /// ReadProcessMemory of the first 4 KiB of headers.
-    ///
-    /// Classification:
-    ///   * `SizeOfRawData == 0 && VirtualSize > 0` -> `"reserved-empty"`
-    ///     (classic UPX0-style hole the loader fills at runtime)
-    ///   * `Characteristics & (MEM_WRITE|MEM_EXECUTE) == both` -> `"self-modifying"`
-    ///     (RWX section; either the full unpack destination or a decrypt stub)
-    ///
-    /// Sections matching neither are skipped. If both apply we call it
-    /// `"reserved-empty"` (the more diagnostic label).
-    fn read_packer_target_sections(hproc: HANDLE, base: u64) -> Vec<PackerTarget> {
-        const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
-        const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
-        let mut out = Vec::new();
-        let mut hdr = [0u8; 0x1000];
-        let mut got = 0usize;
-        if unsafe {
-            ReadProcessMemory(hproc, base as _, hdr.as_mut_ptr() as _, hdr.len(), &mut got)
-        } == 0
-        {
-            return out;
-        }
-        if got < 0x40 || &hdr[..2] != b"MZ" {
-            return out;
-        }
-        let e_lfanew = u32::from_le_bytes(hdr[0x3C..0x40].try_into().unwrap()) as usize;
-        if e_lfanew + 24 > got || &hdr[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
-            return out;
-        }
-        let coff = e_lfanew + 4;
-        let n_sections = u16::from_le_bytes(hdr[coff + 2..coff + 4].try_into().unwrap()) as usize;
-        let size_opt = u16::from_le_bytes(hdr[coff + 16..coff + 18].try_into().unwrap()) as usize;
-        let sect_tbl = coff + 20 + size_opt;
-        let sect_sz = 40usize;
-        for i in 0..n_sections {
-            let off = sect_tbl + i * sect_sz;
-            if off + sect_sz > got {
-                break;
-            }
-            let vsize = u32::from_le_bytes(hdr[off + 8..off + 12].try_into().unwrap()) as u64;
-            let vaddr = u32::from_le_bytes(hdr[off + 12..off + 16].try_into().unwrap()) as u64;
-            let raw_size = u32::from_le_bytes(hdr[off + 16..off + 20].try_into().unwrap()) as u64;
-            let chars = u32::from_le_bytes(hdr[off + 36..off + 40].try_into().unwrap());
-            if vsize == 0 {
-                continue;
-            }
-            let start = base + vaddr;
-            let end = start + vsize.max(1);
-            let kind = if raw_size == 0 {
-                Some("reserved-empty")
-            } else if chars & IMAGE_SCN_MEM_EXECUTE != 0 && chars & IMAGE_SCN_MEM_WRITE != 0 {
-                Some("self-modifying")
-            } else {
-                None
-            };
-            if let Some(k) = kind {
-                out.push(PackerTarget {
-                    base: start,
-                    end,
-                    kind: k,
-                });
-            }
-        }
-        out
+    /// Read the main image's section table in-process for the stage
+    /// predicate. Cheap: one ReadProcessMemory of the first 4 KiB of headers.
+    /// `None` when the headers do not parse (see `Layout::from_headers`).
+    fn read_layout(hproc: HANDLE, base: u64, image_size: u64) -> Option<Layout> {
+        let mut headers = [0; 0x1000];
+        let count = read_capture_bytes(hproc, base, &mut headers);
+        Layout::from_headers(base, image_size, &headers[..count])
     }
 
     fn read_entry_point(hproc: HANDLE, base: u64) -> u64 {
@@ -1161,9 +1615,11 @@ mod win {
         Some(orig)
     }
 
-    fn write_byte(hproc: HANDLE, addr: u64, b: u8) {
+    fn write_byte(hproc: HANDLE, addr: u64, b: u8) -> bool {
         let mut wrote = 0usize;
-        unsafe { WriteProcessMemory(hproc, addr as _, &b as *const u8 as _, 1, &mut wrote) };
+        let ok =
+            unsafe { WriteProcessMemory(hproc, addr as _, &b as *const u8 as _, 1, &mut wrote) };
+        ok != 0 && wrote == 1
     }
 
     fn open_thread_for_ctx(tid: u32) -> HANDLE {
@@ -1176,21 +1632,23 @@ mod win {
         }
     }
 
-    fn read_rip(tid: u32) -> u64 {
+    /// `(Rip, Rsp)` of `tid`, or `None` when its context cannot be read.
+    fn read_rip_rsp(tid: u32) -> Option<(u64, u64)> {
         let ht = open_thread_for_ctx(tid);
         if ht.is_null() {
-            return 0;
+            return None;
         }
         let mut buf = AlignedContext::new();
         unsafe {
             (*buf.as_ctx_mut()).ContextFlags = CONTEXT_ALL;
             if GetThreadContext(ht, buf.as_ctx_mut()) == 0 {
                 CloseHandle(ht);
-                return 0;
+                return None;
             }
-            let rip = (*buf.as_ctx()).Rip;
+            let context = &*buf.as_ctx();
+            let registers = (context.Rip, context.Rsp);
             CloseHandle(ht);
-            rip
+            Some(registers)
         }
     }
 
@@ -1232,28 +1690,25 @@ mod win {
     }
 
     fn is_image_address(modules: &HashMap<u64, ImageRange>, addr: u64) -> bool {
-        modules
-            .values()
-            .any(|r| addr >= r.base && addr < r.base + r.size.max(1))
+        in_any_module(
+            modules.values().map(|r| ModuleRange {
+                base: r.base,
+                size: r.size,
+            }),
+            addr,
+        )
     }
 
-    fn is_dynamic_executable(hproc: HANDLE, addr: u64) -> bool {
+    /// The region holding `addr`; `RegionInfo::default()` (state unknown)
+    /// when `VirtualQueryEx` fails.
+    fn query_region(hproc: HANDLE, addr: u64) -> RegionInfo {
         let mut mbi: MaybeUninit<MEMORY_BASIC_INFORMATION> = MaybeUninit::uninit();
         let sz = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
         let got = unsafe { VirtualQueryEx(hproc, addr as _, mbi.as_mut_ptr(), sz) };
         if got < sz {
-            return false;
+            return RegionInfo::default();
         }
         let mbi = unsafe { mbi.assume_init() };
-        // MEM_COMMIT = 0x1000, MEM_PRIVATE = 0x20000
-        if mbi.State != 0x1000 || mbi.Type != 0x20000 {
-            return false;
-        }
-        // strip PAGE_GUARD (0x100) / PAGE_NOCACHE (0x200) / PAGE_WRITECOMBINE (0x400)
-        let base_protect = mbi.Protect & !(0x100 | 0x200 | 0x400);
-        matches!(
-            base_protect,
-            PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
-        )
+        RegionInfo::from_query(mbi.State, mbi.Type, mbi.Protect, mbi.AllocationBase as u64)
     }
 }

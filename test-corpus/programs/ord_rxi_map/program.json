@@ -1,0 +1,155 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_rxi_map",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_rxi_map/src/map.c",
+    "test-corpus/programs/ord_rxi_map/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "map_deinit_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 111
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "map_get_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 127
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "map_set_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 133
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "map_remove_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 159
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "map_iter_",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "record",
+          "bytes": 16
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 171
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "map_next_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_rxi_map/upstream/map.c",
+        "line": 179
+      },
+      "family": "data_structure"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "rxi/map src/map.c (vendored byte for byte, MIT) through the wrapper src/map.c. Chained hash map over heap nodes (malloc, realloc, free), strcmp and memcpy imports; map_iter_ returns map_iter_t (16 bytes) through a hidden pointer: record. Family data_structure. Exports are listed in exports.c."
+}

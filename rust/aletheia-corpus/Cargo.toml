@@ -1,0 +1,32 @@
+[package]
+name = "aletheia-corpus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Aletheia ground-truth corpus: program and recipe manifests, truth v1 types, and (later) build, scoring, and gating (suite plan T17)."
+publish = false
+# Embeds the source identity the scorer is built from (corpus WP8).
+build = "identity_build.rs"
+
+[lib]
+name = "aletheia_corpus"
+path = "src/lib.rs"
+
+# Only crates already in rust/Cargo.lock (suite plan T17-P2): serde and
+# serde_json (MIT OR Apache-2.0), sha2 0.10.9 (MIT OR Apache-2.0), thiserror 2
+# (MIT OR Apache-2.0), and aletheia-core by path. aletheia-core is not used by
+# the P2 skeleton; it is declared now because the T17-M2 build and M4 scoring
+# modules read binaries through it, and declaring it here keeps those
+# packages from changing Cargo.lock again.
+[dependencies]
+aletheia-core = { path = "../aletheia-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10.9"
+thiserror = { workspace = true }
+
+# The same sha2, for the build script's source identity (no new crate).
+[build-dependencies]
+sha2 = "0.10.9"

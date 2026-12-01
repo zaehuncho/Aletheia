@@ -1,0 +1,715 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_musl_string",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [],
+    "shim": "musl shim and prelude (design section 1.4)"
+  },
+  "files": [
+    {
+      "file": "upstream/bcmp.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (bcmp: forwarder), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/bcopy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/bcopy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/bzero.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/bzero.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/explicit_bzero.c",
+      "compile": {
+        "status": "error",
+        "evidence": "CORPUS-WP1 intake pass (cl flags in compiler.flags) with the probe shim",
+        "diagnostics": [
+          "upstream/explicit_bzero.c(7): error C2065: '__asm__': undeclared identifier",
+          "upstream/explicit_bzero.c(7): error C2146: syntax error: missing ';' before identifier '__volatile__'",
+          "upstream/explicit_bzero.c(7): warning C4013: '__volatile__' undefined; assuming extern returning int",
+          "upstream/explicit_bzero.c(7): error C2143: syntax error: missing ')' before ':'"
+        ]
+      }
+    },
+    {
+      "file": "upstream/index.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (index: forwarder), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/memccpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memccpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memchr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memchr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memcmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memcmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memcpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memcpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memmem.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memmem.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memmove.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memmove.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/mempcpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/mempcpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memrchr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memrchr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/memset.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/memset.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/rindex.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (rindex: forwarder), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/stpcpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/stpcpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/stpncpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/stpncpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcasecmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcasecmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcasestr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcasestr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcat.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcat.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strchr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strchr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strchrnul.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strchrnul.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strcspn.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strcspn.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strdup.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strdup.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strerror_r.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (strerror_r: os_or_locale), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/strlcat.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strlcat.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strlcpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strlcpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strlen.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strlen.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strncasecmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strncasecmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strncat.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strncat.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strncmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strncmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strncpy.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strncpy.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strndup.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strndup.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strnlen.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strnlen.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strpbrk.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strpbrk.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strrchr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strrchr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strsep.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strsep.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strsignal.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (strsignal: os_or_locale), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/strspn.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strspn.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strstr.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strstr.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strtok.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strtok.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strtok_r.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strtok_r.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/strverscmp.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the ordinary-corpus design probe (design section 0) under the probe shim; WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/strverscmp.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/swab.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/swab.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "bcopy",
+      "file": "upstream/bcopy.c",
+      "line": 5,
+      "family": "string"
+    },
+    {
+      "name": "bzero",
+      "file": "upstream/bzero.c",
+      "line": 5,
+      "family": "string"
+    },
+    {
+      "name": "memccpy",
+      "file": "upstream/memccpy.c",
+      "line": 10,
+      "family": "string"
+    },
+    {
+      "name": "memchr",
+      "file": "upstream/memchr.c",
+      "line": 11,
+      "family": "string"
+    },
+    {
+      "name": "memcmp",
+      "file": "upstream/memcmp.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "memcpy",
+      "file": "upstream/memcpy.c",
+      "line": 5,
+      "family": "string"
+    },
+    {
+      "name": "memmem",
+      "file": "upstream/memmem.c",
+      "line": 129,
+      "family": "string"
+    },
+    {
+      "name": "memmove",
+      "file": "upstream/memmove.c",
+      "line": 9,
+      "family": "string"
+    },
+    {
+      "name": "mempcpy",
+      "file": "upstream/mempcpy.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "__memrchr",
+      "file": "upstream/memrchr.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "memset",
+      "file": "upstream/memset.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "__stpcpy",
+      "file": "upstream/stpcpy.c",
+      "line": 10,
+      "family": "string"
+    },
+    {
+      "name": "__stpncpy",
+      "file": "upstream/stpncpy.c",
+      "line": 10,
+      "family": "string"
+    },
+    {
+      "name": "strcasecmp",
+      "file": "upstream/strcasecmp.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strcasestr",
+      "file": "upstream/strcasestr.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strcat",
+      "file": "upstream/strcat.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strchr",
+      "file": "upstream/strchr.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "__strchrnul",
+      "file": "upstream/strchrnul.c",
+      "line": 10,
+      "family": "string"
+    },
+    {
+      "name": "strcmp",
+      "file": "upstream/strcmp.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strcpy",
+      "file": "upstream/strcpy.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strcspn",
+      "file": "upstream/strcspn.c",
+      "line": 6,
+      "family": "string"
+    },
+    {
+      "name": "strdup",
+      "file": "upstream/strdup.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strlcat",
+      "file": "upstream/strlcat.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strlcpy",
+      "file": "upstream/strlcpy.c",
+      "line": 11,
+      "family": "string"
+    },
+    {
+      "name": "strlen",
+      "file": "upstream/strlen.c",
+      "line": 10,
+      "family": "string"
+    },
+    {
+      "name": "strncasecmp",
+      "file": "upstream/strncasecmp.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strncat",
+      "file": "upstream/strncat.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strncmp",
+      "file": "upstream/strncmp.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strncpy",
+      "file": "upstream/strncpy.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strndup",
+      "file": "upstream/strndup.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strnlen",
+      "file": "upstream/strnlen.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strpbrk",
+      "file": "upstream/strpbrk.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strrchr",
+      "file": "upstream/strrchr.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strsep",
+      "file": "upstream/strsep.c",
+      "line": 4,
+      "family": "string"
+    },
+    {
+      "name": "strspn",
+      "file": "upstream/strspn.c",
+      "line": 6,
+      "family": "string"
+    },
+    {
+      "name": "strstr",
+      "file": "upstream/strstr.c",
+      "line": 138,
+      "family": "string"
+    },
+    {
+      "name": "strtok",
+      "file": "upstream/strtok.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strtok_r",
+      "file": "upstream/strtok_r.c",
+      "line": 3,
+      "family": "string"
+    },
+    {
+      "name": "strverscmp",
+      "file": "upstream/strverscmp.c",
+      "line": 5,
+      "family": "string"
+    },
+    {
+      "name": "swab",
+      "file": "upstream/swab.c",
+      "line": 3,
+      "family": "string"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "bcmp",
+      "file": "upstream/bcmp.c",
+      "line": 5,
+      "reason": "forwarder",
+      "detail": "body is `return memcmp(s1, s2, n);`"
+    },
+    {
+      "name": "explicit_bzero",
+      "file": "upstream/explicit_bzero.c",
+      "line": 4,
+      "reason": "compile",
+      "detail": "GNU extended asm statement `__asm__ __volatile__` at line 7 is not MSVC C"
+    },
+    {
+      "name": "index",
+      "file": "upstream/index.c",
+      "line": 5,
+      "reason": "forwarder",
+      "detail": "body is `return strchr(s, c);`"
+    },
+    {
+      "name": "rindex",
+      "file": "upstream/rindex.c",
+      "line": 5,
+      "reason": "forwarder",
+      "detail": "body is `return strrchr(s, c);`"
+    },
+    {
+      "name": "__strcasecmp_l",
+      "file": "upstream/strcasecmp.c",
+      "line": 11,
+      "reason": "forwarder",
+      "detail": "body is `return strcasecmp(l, r);`"
+    },
+    {
+      "name": "strerror_r",
+      "file": "upstream/strerror_r.c",
+      "line": 4,
+      "reason": "os_or_locale",
+      "detail": "copies the message from strerror, a locale message table outside the selected files (design section 1.3)"
+    },
+    {
+      "name": "__strncasecmp_l",
+      "file": "upstream/strncasecmp.c",
+      "line": 12,
+      "reason": "forwarder",
+      "detail": "body is `return strncasecmp(l, r, n);`"
+    },
+    {
+      "name": "strsignal",
+      "file": "upstream/strsignal.c",
+      "line": 116,
+      "reason": "os_or_locale",
+      "detail": "signal message table through locale_impl.h and LCTRANS_CUR (design section 1.3)"
+    }
+  ],
+  "aliases": [
+    {
+      "name": "memrchr",
+      "target": "__memrchr",
+      "file": "upstream/memrchr.c",
+      "line": 11
+    },
+    {
+      "name": "stpcpy",
+      "target": "__stpcpy",
+      "file": "upstream/stpcpy.c",
+      "line": 29
+    },
+    {
+      "name": "stpncpy",
+      "target": "__stpncpy",
+      "file": "upstream/stpncpy.c",
+      "line": 31
+    },
+    {
+      "name": "strcasecmp_l",
+      "target": "__strcasecmp_l",
+      "file": "upstream/strcasecmp.c",
+      "line": 16
+    },
+    {
+      "name": "strchrnul",
+      "target": "__strchrnul",
+      "file": "upstream/strchrnul.c",
+      "line": 28
+    },
+    {
+      "name": "__xpg_strerror_r",
+      "target": "strerror_r",
+      "file": "upstream/strerror_r.c",
+      "line": 19
+    },
+    {
+      "name": "strncasecmp_l",
+      "target": "__strncasecmp_l",
+      "file": "upstream/strncasecmp.c",
+      "line": 17
+    }
+  ],
+  "counts": {
+    "selected": 40,
+    "excluded": 8,
+    "aliases": 7,
+    "families": {
+      "string": 40
+    },
+    "exclusion_reasons": {
+      "compile": 1,
+      "forwarder": 5,
+      "os_or_locale": 2
+    },
+    "files": {
+      "error": 1,
+      "not_built": 5,
+      "ok": 40
+    }
+  }
+}

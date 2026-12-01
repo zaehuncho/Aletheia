@@ -1,0 +1,78 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "fuzz_target.c",
+  "accepted_by": ["T20-M22"],
+  "notes": "A record parser with one planted off-by-one, for T20-M22's fuzzing integration. Each seed's result and whether it writes past 'out' follow from the format documented at the top of the source; the always-run test checks every seed against its own model of that format, not against compiled code. The bug is reachable from 'near_bug' by changing one byte (the name length at offset 4). The parser writes past its buffer only by one byte, so a harness sees a fault only when the byte after 'out' is unmapped, for example a buffer that ends at a guard page. Nothing here is loaded or run except by M22's live check, inside a guest behind ALETHEIA_DYNAMIC_GUEST=1.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false},
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "user_dll"},
+  "imports": {},
+  "exports": ["fuzz_parse_record"],
+  "functions": ["fuzz_parse_record", "fuzz_printable", "fuzz_read_u16"],
+  "globals": ["fuzz_last_flags"],
+  "target": {
+    "export": "fuzz_parse_record",
+    "function": "fuzz_parse_record",
+    "prototype": "int fuzz_parse_record(const uint8_t *data, size_t size, uint8_t *out, size_t out_capacity)",
+    "calling_convention": "win64",
+    "return_type": "int",
+    "parameters": [
+      {"index": 0, "name": "data", "type": "const uint8_t *", "role": "input_buffer", "length_parameter": 1},
+      {"index": 1, "name": "size", "type": "size_t", "role": "input_length"},
+      {"index": 2, "name": "out", "type": "uint8_t *", "role": "output_buffer", "length_parameter": 3},
+      {"index": 3, "name": "out_capacity", "type": "size_t", "role": "output_length"}
+    ],
+    "shapes": ["libfuzzer", "persistent_loop", "replay", "replay_minidump"]
+  },
+  "format": {
+    "magic": 23110,
+    "magic_hex": "0x5A46",
+    "version": 1,
+    "flags_mask": 15,
+    "header_size": 5,
+    "name_length_offset": 4,
+    "printable": {"low": 32, "high": 126, "replacement": 63},
+    "trailing_bytes": "ignored"
+  },
+  "results": {"null": -1, "short": -2, "magic": -3, "version": -4, "flags": -5, "capacity": -6, "name": -7},
+  "harness": {"out_capacity": 16, "out_placement": "the last 16 bytes before a guard page"},
+  "planted_bug": {
+    "function": "fuzz_parse_record",
+    "kind": "off_by_one_write",
+    "marker": "PLANTED OFF-BY-ONE",
+    "check_as_written": "length > out_capacity",
+    "check_needed": "length >= out_capacity",
+    "write": "out[length] = 0",
+    "condition": "length == out_capacity",
+    "bytes_past_end": 1,
+    "access": "write",
+    "size": 1,
+    "trigger_seed": "bug",
+    "near_seed": "near_bug",
+    "differing_offset": 4
+  },
+  "seeds": [
+    {"name": "three_letters", "hex": "465a010003616263", "result": 3, "out": "616263", "writes_past_end": false},
+    {"name": "nonprintable", "hex": "465a0100020141", "result": 2, "out": "3f41", "writes_past_end": false},
+    {"name": "flags_set", "hex": "465a01050178", "result": 1, "out": "78", "writes_past_end": false},
+    {"name": "empty_name", "hex": "465a010000", "result": 0, "out": "", "writes_past_end": false},
+    {"name": "trailing_ignored", "hex": "465a01000161ff", "result": 1, "out": "61", "writes_past_end": false},
+    {"name": "near_bug", "hex": "465a01000f41414141414141414141414141414141", "result": 15, "out": "414141414141414141414141414141", "writes_past_end": false},
+    {"name": "bug", "hex": "465a01001041414141414141414141414141414141", "result": 16, "out": "41414141414141414141414141414141", "writes_past_end": true, "result_with_fixed_check": -6},
+    {"name": "short", "hex": "465a0100", "result": -2, "writes_past_end": false},
+    {"name": "bad_magic", "hex": "475a010000", "result": -3, "writes_past_end": false},
+    {"name": "bad_version", "hex": "465a020000", "result": -4, "writes_past_end": false},
+    {"name": "bad_flags", "hex": "465a011000", "result": -5, "writes_past_end": false},
+    {"name": "over_capacity", "hex": "465a0100114141414141414141414141414141414141", "result": -6, "writes_past_end": false},
+    {"name": "name_overrun", "hex": "465a0100056162", "result": -7, "writes_past_end": false}
+  ],
+  "live": {
+    "gate": "ALETHEIA_DYNAMIC_GUEST=1",
+    "where": "guest only, never the host",
+    "start_seed": "near_bug",
+    "expected_bucket_function": "fuzz_parse_record",
+    "expected_access": "write",
+    "expected_exception_code": "0xC0000005"
+  }
+}

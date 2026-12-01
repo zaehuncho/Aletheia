@@ -1,0 +1,75 @@
+# Coverage-guided fuzz targets for the parsers that read sample bytes (suite
+# plan T17-P5, section 4.9). This is its own workspace with its own lockfile
+# and toolchain file; it is deliberately not a member of `rust/Cargo.toml`.
+# Each target calls `rust/test-support/fuzz_entries.rs` through `#[path]`,
+# and `aletheia-core/tests/regressions.rs` replays the saved findings through
+# the same functions on stable.
+
+[package]
+name = "aletheia-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+aletheia-core = { path = "../aletheia-core" }
+# libfuzzer-sys 0.4.13: (MIT OR Apache-2.0) AND NCSA; the NCSA part covers
+# the bundled libFuzzer sources. arbitrary 1.5.0: MIT OR Apache-2.0. Both are
+# pinned exactly and resolved from crates.io into this workspace's
+# Cargo.lock. `arbitrary` is the input-shaping crate libfuzzer-sys exposes;
+# it is named here so structured targets use this one pinned version.
+libfuzzer-sys = "=0.4.13"
+arbitrary = "=1.5.0"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+# As in `rust/Cargo.toml`: MSVC link.exe rejects the exarmo-aarch64 rlib with
+# LNK1103 when it carries full debug info, so it is built without it.
+[profile.dev.package.exarmo-aarch64]
+debug = false
+
+[profile.release.package.exarmo-aarch64]
+debug = false
+
+[[bin]]
+name = "pe_parse"
+path = "fuzz_targets/pe_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "disasm_recursive"
+path = "fuzz_targets/disasm_recursive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_read"
+path = "fuzz_targets/project_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "alvm"
+path = "fuzz_targets/alvm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "alrec"
+path = "fuzz_targets/alrec.rs"
+test = false
+doc = false
+bench = false

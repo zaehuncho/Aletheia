@@ -1,0 +1,678 @@
+{
+  "cpython": "3.12.10",
+  "code_objects": [
+    {
+      "name": "<module>",
+      "instructions": [
+        {
+          "offset": 0,
+          "opcode": 151,
+          "name": "RESUME",
+          "arg": 0
+        },
+        {
+          "offset": 2,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 0
+        },
+        {
+          "offset": 4,
+          "opcode": 90,
+          "name": "STORE_NAME",
+          "arg": 0
+        },
+        {
+          "offset": 6,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 5
+        },
+        {
+          "offset": 8,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 2
+        },
+        {
+          "offset": 10,
+          "opcode": 132,
+          "name": "MAKE_FUNCTION",
+          "arg": 1
+        },
+        {
+          "offset": 12,
+          "opcode": 90,
+          "name": "STORE_NAME",
+          "arg": 1
+        },
+        {
+          "offset": 14,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 3
+        },
+        {
+          "offset": 16,
+          "opcode": 132,
+          "name": "MAKE_FUNCTION",
+          "arg": 0
+        },
+        {
+          "offset": 18,
+          "opcode": 90,
+          "name": "STORE_NAME",
+          "arg": 2
+        },
+        {
+          "offset": 20,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 4
+        },
+        {
+          "offset": 22,
+          "opcode": 132,
+          "name": "MAKE_FUNCTION",
+          "arg": 0
+        },
+        {
+          "offset": 24,
+          "opcode": 90,
+          "name": "STORE_NAME",
+          "arg": 3
+        },
+        {
+          "offset": 26,
+          "opcode": 121,
+          "name": "RETURN_CONST",
+          "arg": 1
+        }
+      ]
+    },
+    {
+      "name": "compute",
+      "instructions": [
+        {
+          "offset": 0,
+          "opcode": 151,
+          "name": "RESUME",
+          "arg": 0
+        },
+        {
+          "offset": 2,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 1
+        },
+        {
+          "offset": 4,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 6,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 0
+        },
+        {
+          "offset": 8,
+          "opcode": 68,
+          "name": "GET_ITER",
+          "arg": null
+        },
+        {
+          "offset": 10,
+          "opcode": 93,
+          "name": "FOR_ITER",
+          "arg": 31
+        },
+        {
+          "offset": 14,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 3
+        },
+        {
+          "offset": 16,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 3
+        },
+        {
+          "offset": 18,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 1
+        },
+        {
+          "offset": 20,
+          "opcode": 107,
+          "name": "COMPARE_OP",
+          "arg": 2
+        },
+        {
+          "offset": 24,
+          "opcode": 114,
+          "name": "POP_JUMP_IF_FALSE",
+          "arg": 1
+        },
+        {
+          "offset": 26,
+          "opcode": 140,
+          "name": "JUMP_BACKWARD",
+          "arg": 9
+        },
+        {
+          "offset": 28,
+          "opcode": 9,
+          "name": "NOP",
+          "arg": null
+        },
+        {
+          "offset": 30,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 32,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 34,
+          "opcode": 114,
+          "name": "POP_JUMP_IF_FALSE",
+          "arg": 8
+        },
+        {
+          "offset": 36,
+          "opcode": 2,
+          "name": "PUSH_NULL",
+          "arg": null
+        },
+        {
+          "offset": 38,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 40,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 3
+        },
+        {
+          "offset": 42,
+          "opcode": 171,
+          "name": "CALL",
+          "arg": 1
+        },
+        {
+          "offset": 50,
+          "opcode": 110,
+          "name": "JUMP_FORWARD",
+          "arg": 8
+        },
+        {
+          "offset": 52,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 3
+        },
+        {
+          "offset": 54,
+          "opcode": 116,
+          "name": "LOAD_GLOBAL",
+          "arg": 0
+        },
+        {
+          "offset": 64,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 0
+        },
+        {
+          "offset": 68,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 13
+        },
+        {
+          "offset": 72,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 74,
+          "opcode": 140,
+          "name": "JUMP_BACKWARD",
+          "arg": 33
+        },
+        {
+          "offset": 76,
+          "opcode": 4,
+          "name": "END_FOR",
+          "arg": null
+        },
+        {
+          "offset": 78,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 80,
+          "opcode": 83,
+          "name": "RETURN_VALUE",
+          "arg": null
+        },
+        {
+          "offset": 82,
+          "opcode": 35,
+          "name": "PUSH_EXC_INFO",
+          "arg": null
+        },
+        {
+          "offset": 84,
+          "opcode": 116,
+          "name": "LOAD_GLOBAL",
+          "arg": 2
+        },
+        {
+          "offset": 94,
+          "opcode": 36,
+          "name": "CHECK_EXC_MATCH",
+          "arg": null
+        },
+        {
+          "offset": 96,
+          "opcode": 114,
+          "name": "POP_JUMP_IF_FALSE",
+          "arg": 8
+        },
+        {
+          "offset": 98,
+          "opcode": 1,
+          "name": "POP_TOP",
+          "arg": null
+        },
+        {
+          "offset": 100,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 102,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 2
+        },
+        {
+          "offset": 104,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 23
+        },
+        {
+          "offset": 108,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 2
+        },
+        {
+          "offset": 110,
+          "opcode": 89,
+          "name": "POP_EXCEPT",
+          "arg": null
+        },
+        {
+          "offset": 112,
+          "opcode": 140,
+          "name": "JUMP_BACKWARD",
+          "arg": 52
+        },
+        {
+          "offset": 114,
+          "opcode": 119,
+          "name": "RERAISE",
+          "arg": 0
+        },
+        {
+          "offset": 116,
+          "opcode": 120,
+          "name": "COPY",
+          "arg": 3
+        },
+        {
+          "offset": 118,
+          "opcode": 89,
+          "name": "POP_EXCEPT",
+          "arg": null
+        },
+        {
+          "offset": 120,
+          "opcode": 119,
+          "name": "RERAISE",
+          "arg": 1
+        }
+      ]
+    },
+    {
+      "name": "scaler",
+      "instructions": [
+        {
+          "offset": 0,
+          "opcode": 135,
+          "name": "MAKE_CELL",
+          "arg": 0
+        },
+        {
+          "offset": 2,
+          "opcode": 151,
+          "name": "RESUME",
+          "arg": 0
+        },
+        {
+          "offset": 4,
+          "opcode": 136,
+          "name": "LOAD_CLOSURE",
+          "arg": 0
+        },
+        {
+          "offset": 6,
+          "opcode": 102,
+          "name": "BUILD_TUPLE",
+          "arg": 1
+        },
+        {
+          "offset": 8,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 1
+        },
+        {
+          "offset": 10,
+          "opcode": 132,
+          "name": "MAKE_FUNCTION",
+          "arg": 8
+        },
+        {
+          "offset": 12,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 14,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 16,
+          "opcode": 83,
+          "name": "RETURN_VALUE",
+          "arg": null
+        }
+      ]
+    },
+    {
+      "name": "scaler.<locals>.scale",
+      "instructions": [
+        {
+          "offset": 0,
+          "opcode": 149,
+          "name": "COPY_FREE_VARS",
+          "arg": 1
+        },
+        {
+          "offset": 2,
+          "opcode": 151,
+          "name": "RESUME",
+          "arg": 0
+        },
+        {
+          "offset": 4,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 0
+        },
+        {
+          "offset": 6,
+          "opcode": 116,
+          "name": "LOAD_GLOBAL",
+          "arg": 0
+        },
+        {
+          "offset": 16,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 0
+        },
+        {
+          "offset": 20,
+          "opcode": 137,
+          "name": "LOAD_DEREF",
+          "arg": 1
+        },
+        {
+          "offset": 22,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 5
+        },
+        {
+          "offset": 26,
+          "opcode": 83,
+          "name": "RETURN_VALUE",
+          "arg": null
+        }
+      ]
+    },
+    {
+      "name": "records",
+      "instructions": [
+        {
+          "offset": 0,
+          "opcode": 151,
+          "name": "RESUME",
+          "arg": 0
+        },
+        {
+          "offset": 2,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 0
+        },
+        {
+          "offset": 4,
+          "opcode": 68,
+          "name": "GET_ITER",
+          "arg": null
+        },
+        {
+          "offset": 6,
+          "opcode": 143,
+          "name": "LOAD_FAST_AND_CLEAR",
+          "arg": 1
+        },
+        {
+          "offset": 8,
+          "opcode": 99,
+          "name": "SWAP",
+          "arg": 2
+        },
+        {
+          "offset": 10,
+          "opcode": 103,
+          "name": "BUILD_LIST",
+          "arg": 0
+        },
+        {
+          "offset": 12,
+          "opcode": 99,
+          "name": "SWAP",
+          "arg": 2
+        },
+        {
+          "offset": 14,
+          "opcode": 93,
+          "name": "FOR_ITER",
+          "arg": 29
+        },
+        {
+          "offset": 18,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 20,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 22,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 1
+        },
+        {
+          "offset": 24,
+          "opcode": 122,
+          "name": "BINARY_OP",
+          "arg": 6
+        },
+        {
+          "offset": 28,
+          "opcode": 100,
+          "name": "LOAD_CONST",
+          "arg": 2
+        },
+        {
+          "offset": 30,
+          "opcode": 107,
+          "name": "COMPARE_OP",
+          "arg": 40
+        },
+        {
+          "offset": 34,
+          "opcode": 115,
+          "name": "POP_JUMP_IF_TRUE",
+          "arg": 1
+        },
+        {
+          "offset": 36,
+          "opcode": 140,
+          "name": "JUMP_BACKWARD",
+          "arg": 12
+        },
+        {
+          "offset": 38,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 40,
+          "opcode": 106,
+          "name": "LOAD_ATTR",
+          "arg": 1
+        },
+        {
+          "offset": 60,
+          "opcode": 171,
+          "name": "CALL",
+          "arg": 0
+        },
+        {
+          "offset": 68,
+          "opcode": 124,
+          "name": "LOAD_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 70,
+          "opcode": 102,
+          "name": "BUILD_TUPLE",
+          "arg": 2
+        },
+        {
+          "offset": 72,
+          "opcode": 145,
+          "name": "LIST_APPEND",
+          "arg": 2
+        },
+        {
+          "offset": 74,
+          "opcode": 140,
+          "name": "JUMP_BACKWARD",
+          "arg": 31
+        },
+        {
+          "offset": 76,
+          "opcode": 4,
+          "name": "END_FOR",
+          "arg": null
+        },
+        {
+          "offset": 78,
+          "opcode": 99,
+          "name": "SWAP",
+          "arg": 2
+        },
+        {
+          "offset": 80,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 82,
+          "opcode": 83,
+          "name": "RETURN_VALUE",
+          "arg": null
+        },
+        {
+          "offset": 84,
+          "opcode": 99,
+          "name": "SWAP",
+          "arg": 2
+        },
+        {
+          "offset": 86,
+          "opcode": 1,
+          "name": "POP_TOP",
+          "arg": null
+        },
+        {
+          "offset": 88,
+          "opcode": 99,
+          "name": "SWAP",
+          "arg": 2
+        },
+        {
+          "offset": 90,
+          "opcode": 125,
+          "name": "STORE_FAST",
+          "arg": 1
+        },
+        {
+          "offset": 92,
+          "opcode": 119,
+          "name": "RERAISE",
+          "arg": 0
+        }
+      ]
+    }
+  ]
+}

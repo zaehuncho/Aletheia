@@ -1,0 +1,43 @@
+# Aletheia HV -- HV-P1a baseline record (stands in for the 'hv-baseline' tag of design/08-build-plan.md HV-P1 step 1).
+#
+# No git tag or commit was made: this package may not run a git command that changes the tree, index or refs.
+# The baseline is therefore HEAD plus the uncommitted compile bring-up fixes that were in the working tree.
+#
+# repository HEAD : 8a4784a1cb2499483b5485e4ced8392d78741794
+# branch          : codex/workbench-reliability
+# HEAD subject    : checkpoint: native core, workbench, CLI, and suite plan (work in progress)
+# recorded        : 2026-11-26, before any HV-P1a change
+# working tree    : 13 files under hv/ modified relative to HEAD and not committed (the compile bring-up fixes:
+#                   BRINGUP.md VALIDATION.md build.ps1 include/arch.h include/hv.h include/svm_defs.h
+#                   include/vmx_defs.h src/driver.c src/ept.c src/npt.c src/vmcb.c src/vmcs.c src/vmi.c);
+#                   hv/design/ untracked. The hashes below are of those working-tree files, not of HEAD.
+# byte copy       : D:/Aletheia-build/hv-build/baseline-tree/ (src/, include/, build.ps1, aletheia.inf, .gitignore)
+# baseline build  : D:/Aletheia-build/hv-build/before/ (log: D:/Aletheia-build/hv-build/logs/01-before-legacy-W4-WX.log)
+#
+# Format: sha256sum text ('<sha256> *<path>'), paths relative to hv/ as they were BEFORE the move.
+# To check the byte copy:  cd D:/Aletheia-build/hv-build/baseline-tree && sha256sum -c <this file>
+# After HV-P1a the files live at:
+#   include/arch.h -> include/x86/arch.h          include/vmx_defs.h, ept_defs.h -> include/intel/
+#   include/svm_defs.h, npt_defs.h -> include/amd/   include/hv.h unchanged
+#   src/vmx.c, vmcs.c, ept.c -> src/intel/        src/svm.c, vmcb.c, npt.c -> src/amd/
+#   src/vmi.c -> src/core/                         src/driver.c unchanged
+#   src/vmexit.c  -> split: src/intel/vmexit.c, src/amd/vmexit.c, src/core/vmexit_shared.c
+#   src/asm_x64.asm -> split: src/x86/asm_common.asm, src/x86/asm_offsets.inc, src/intel/asm_vmx.asm, src/amd/asm_svm.asm
+# The moved (not split) files are byte-identical to the entries below.
+#
+b985f7fe6893124fe3370a2e214eb768fac73d470d6f4c830a6c8f11b6ae6c6d *include/arch.h
+a73ddb4d9d7c310ee84f6530ff064ca2e89a677c30475609c010a6315f883965 *include/ept_defs.h
+6b8ebbf47ad2815be31f1ad523bd4ab960efda57ad88821859e6e8a23be320b8 *include/hv.h
+a83f815e51957dc733273fd187a20447aba3f7b229a19d81cf3e7bf2478e3192 *include/npt_defs.h
+4ff3c41c89bcd9d9c4d406790547b217719f10881ba629f74c27d089643506d6 *include/svm_defs.h
+feddcd09cd60ec24f17de7b52a713093df21c4a05305516b3503fc8e0dc846dd *include/vmx_defs.h
+9648cd32bf07e8a1f32979462af79b8ce53eb7e4522327f331f0e229e13c812c *src/asm_x64.asm
+184402422852ffada63f34bad8ba9a2caccc15fcdc00b8298630794603a2ef81 *src/driver.c
+4292b2e7b9eab25bc85d5c38a7cadf37d7723ba2f9c55722d44333b44645dc39 *src/ept.c
+85da9d8fbf8bdd0befae5e0f6896c4f6810d2ea0135a62790a4d4a8ddc4fba76 *src/npt.c
+cc6f2ddc6be040e36c90677bc4f8515a611567488b5558c4fd8c1b70d8cb6ff7 *src/svm.c
+7e9668bfe466c04e953196ad0b89285c22013bd6d9a347aae704d9db81c02161 *src/vmcb.c
+d5dce5a7f0e39830f11aa9e9b1fdfb1c144138bf2481d132d76922ddad600720 *src/vmcs.c
+f12097b5c66e0fa9ad929fc234b5a3d842da11ec6d6b16f5cb43942497ec1199 *src/vmexit.c
+90e251a2e6f9ef5fb7c4a38d1e56398d0af0b9143c62c7491f18ee1ee37521ed *src/vmi.c
+f6653a041ed134e08165f16d70c56fec9d439729f939d856d955ee9d9df55caa *src/vmx.c

@@ -1,0 +1,112 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_musl_stdlib",
+  "name": "musl",
+  "release": "1.2.5",
+  "url": "https://git.musl-libc.org/git/musl",
+  "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+  "tag": "v1.2.5",
+  "archive": {
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "root": "musl-1.2.5"
+  },
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "COPYRIGHT",
+      "path": "COPYRIGHT",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/abs.c",
+      "path": "src/stdlib/abs.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "ac564f78ab8f3d301e1e6b31ae8145a460e515e31026f81da55775c800a37929"
+    },
+    {
+      "file": "upstream/labs.c",
+      "path": "src/stdlib/labs.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "78a5995f16e631532914bb5bc967462b5b6a9780f4be68a00b2414503df8adb7"
+    },
+    {
+      "file": "upstream/llabs.c",
+      "path": "src/stdlib/llabs.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "4c9baf574b5d64e409b1a0a97e499bec3e6d1ed579cd13ddb39c9094174bb071"
+    },
+    {
+      "file": "upstream/imaxabs.c",
+      "path": "src/stdlib/imaxabs.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "ca8a3f78f746320434deb5ca237abb41f4b13f04cad88765fa5d10104eed78a1"
+    },
+    {
+      "file": "upstream/div.c",
+      "path": "src/stdlib/div.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "7ff1bca64c5a9a625819e138ad0de98d3888cf853d5a24d2ea5c2e9c7a0aa987"
+    },
+    {
+      "file": "upstream/ldiv.c",
+      "path": "src/stdlib/ldiv.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "9dfb239a258ea96be56a7f264898cb91d480b4290848c8f97477a162952b5df0"
+    },
+    {
+      "file": "upstream/lldiv.c",
+      "path": "src/stdlib/lldiv.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "ff228ea90ce6ce6f1c63d4bf51294b41b24363a716dc23b2f25a411758ca2ef9"
+    },
+    {
+      "file": "upstream/imaxdiv.c",
+      "path": "src/stdlib/imaxdiv.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "94fe4d29e24ffe9856e0e9e8755229e6ff59ac479699f435b1bfeb5730301cfd"
+    },
+    {
+      "file": "upstream/atoi.c",
+      "path": "src/stdlib/atoi.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "76cf48cf82b18f7f5350209e453e5ad003d7a75c60a64b9c5c5d6db0f4e9db27"
+    },
+    {
+      "file": "upstream/atol.c",
+      "path": "src/stdlib/atol.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8262cd55bd64fc505a660ac5736be610fed712e0615553ae561878f3f15ca5e7"
+    },
+    {
+      "file": "upstream/atoll.c",
+      "path": "src/stdlib/atoll.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "8d3646e048efde88cceddcc095baa34f9a3f3597539f1153a83aae103bf9b53c"
+    },
+    {
+      "file": "upstream/bsearch.c",
+      "path": "src/stdlib/bsearch.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "91d170a3505dff3d9605e241122ba60d0c4e98b0d0fd6b30ee6a726f70045189"
+    },
+    {
+      "file": "upstream/qsort.c",
+      "path": "src/stdlib/qsort.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3a838cc7f83f4746df6063f567be1ebb2f7d204243342122acd43f44d2434ec6"
+    },
+    {
+      "file": "upstream/qsort_nr.c",
+      "path": "src/stdlib/qsort_nr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "ba6ce7460e7b4b22d70c8d7acab2bdb5d3916f428d50b42bb29e4da5eec484d9"
+    }
+  ],
+  "notes": "Files copied unmodified from the musl 1.2.5 release tarball. Directory-local headers included by quotes are vendored beside the sources; musl's internal and public headers are replaced by in-repo shim headers (ordinary-corpus design section 1.4), not vendored. qsort.c carries Valentin Ochs' MIT notice in the file itself."
+}

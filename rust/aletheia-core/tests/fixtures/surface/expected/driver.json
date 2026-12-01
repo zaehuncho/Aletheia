@@ -1,0 +1,125 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "driver.c",
+  "headers": ["kernel_min.h"],
+  "accepted_by": ["T20-M5", "T20-M6"],
+  "notes": "WDM driver built without the WDK and never loaded. Functions are named, never given as RVAs; each resolves through the build's PDB publics. Offsets are x64 DRIVER_OBJECT offsets from aletheia_core::surface::kernel::layout. Each variant is the same source with one /D switch; variant fields add to or replace the base ones.",
+  "image": {
+    "machine": "x64",
+    "kind": "driver",
+    "extension": "sys",
+    "subsystem": 1,
+    "wdm_bit": false,
+    "entry_point": true
+  },
+  "build": {
+    "compiler_flags": ["/kernel", "/GS-", "/Zl", "/Z7"],
+    "linker_flags": ["/DRIVER", "/SUBSYSTEM:NATIVE", "/ENTRY:DriverEntry", "/NODEFAULTLIB", "/DEBUG"],
+    "import_library": {"definition": "ntoskrnl_subset.def", "librarian_flags": ["/MACHINE:X64"]}
+  },
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "kernel_driver", "model": "wdm"},
+  "imports": {
+    "ntoskrnl.exe": [
+      "IoCreateDevice",
+      "IoCreateSymbolicLink",
+      "IoDeleteDevice",
+      "IoDeleteSymbolicLink",
+      "IofCompleteRequest",
+      "RtlInitUnicodeString",
+      "memcpy"
+    ]
+  },
+  "functions": [
+    "DriverEntry",
+    "FixtureDispatchClose",
+    "FixtureDispatchCreate",
+    "FixtureDispatchDeviceControl",
+    "FixtureDispatchUnsupported",
+    "FixtureUnload",
+    "fixture_code_hash",
+    "fixture_ioctl_get_stats",
+    "fixture_ioctl_get_version",
+    "fixture_ioctl_legacy",
+    "fixture_ioctl_query_neither",
+    "fixture_ioctl_read_config",
+    "fixture_ioctl_reset",
+    "fixture_ioctl_write_block"
+  ],
+  "entry": {"function": "DriverEntry", "kind": "DriverEntry", "gs_driver_entry": false},
+  "dispatch": [
+    {"slot": "major_function", "major": 0, "name": "IRP_MJ_CREATE", "offset": 112, "function": "FixtureDispatchCreate", "store_function": "DriverEntry"},
+    {"slot": "major_function", "major": 2, "name": "IRP_MJ_CLOSE", "offset": 128, "function": "FixtureDispatchClose", "store_function": "DriverEntry"},
+    {"slot": "major_function", "major": 14, "name": "IRP_MJ_DEVICE_CONTROL", "offset": 224, "function": "FixtureDispatchDeviceControl", "store_function": "DriverEntry"},
+    {"slot": "driver_unload", "offset": 104, "function": "FixtureUnload", "store_function": "DriverEntry"}
+  ],
+  "devices": [
+    {
+      "api": "ntoskrnl!IoCreateDevice",
+      "site_function": "DriverEntry",
+      "name": "\\Device\\AletheiaFixture",
+      "name_builder": "ntoskrnl!RtlInitUnicodeString",
+      "device_type": 34,
+      "device_type_name": "FILE_DEVICE_UNKNOWN",
+      "characteristics": 0,
+      "secure_open": false,
+      "exclusive": false,
+      "review_flags": ["MissingSecureOpen"]
+    }
+  ],
+  "symbolic_links": [
+    {
+      "api": "ntoskrnl!IoCreateSymbolicLink",
+      "site_function": "DriverEntry",
+      "name": "\\DosDevices\\AletheiaFixture",
+      "target": "\\Device\\AletheiaFixture"
+    }
+  ],
+  "ioctl_dispatch": "FixtureDispatchDeviceControl",
+  "ioctls": [
+    {"macro": "IOCTL_FIXTURE_GET_VERSION", "code": 2236416, "code_hex": "0x222000", "device_type": 34, "function": 2048, "method": 0, "method_name": "METHOD_BUFFERED", "access": 0, "access_name": "FILE_ANY_ACCESS", "shape": "switch", "expected_label": "proved", "handler": "fixture_ioctl_get_version", "buffer_model": {"kind": "buffered", "input": "SystemBuffer", "output": "SystemBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_GET_STATS", "code": 2236420, "code_hex": "0x222004", "device_type": 34, "function": 2049, "method": 0, "method_name": "METHOD_BUFFERED", "access": 0, "access_name": "FILE_ANY_ACCESS", "shape": "switch", "expected_label": "proved", "handler": "fixture_ioctl_get_stats", "buffer_model": {"kind": "buffered", "input": "SystemBuffer", "output": "SystemBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_RESET", "code": 2236424, "code_hex": "0x222008", "device_type": 34, "function": 2050, "method": 0, "method_name": "METHOD_BUFFERED", "access": 0, "access_name": "FILE_ANY_ACCESS", "shape": "switch", "expected_label": "proved", "handler": "fixture_ioctl_reset", "buffer_model": {"kind": "buffered", "input": "SystemBuffer", "output": "SystemBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_READ_CONFIG", "code": 2252864, "code_hex": "0x226040", "device_type": 34, "function": 2064, "method": 0, "method_name": "METHOD_BUFFERED", "access": 1, "access_name": "FILE_READ_ACCESS", "shape": "compare", "expected_label": "proved", "handler": "fixture_ioctl_read_config", "buffer_model": {"kind": "buffered", "input": "SystemBuffer", "output": "SystemBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_WRITE_BLOCK", "code": 2269313, "code_hex": "0x22a081", "device_type": 34, "function": 2080, "method": 1, "method_name": "METHOD_IN_DIRECT", "access": 2, "access_name": "FILE_WRITE_ACCESS", "shape": "compare", "expected_label": "proved", "handler": "fixture_ioctl_write_block", "buffer_model": {"kind": "direct", "input": "SystemBuffer", "output": "MdlAddress", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_QUERY_NEITHER", "code": 2236611, "code_hex": "0x2220c3", "device_type": 34, "function": 2096, "method": 3, "method_name": "METHOD_NEITHER", "access": 0, "access_name": "FILE_ANY_ACCESS", "shape": "compare", "expected_label": "proved", "handler": "fixture_ioctl_query_neither", "buffer_model": {"kind": "neither", "input": "Type3InputBuffer", "output": "UserBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}},
+    {"macro": "IOCTL_FIXTURE_LEGACY", "code": 2236672, "code_hex": "0x222100", "device_type": 34, "function": 2112, "method": 0, "method_name": "METHOD_BUFFERED", "access": 0, "access_name": "FILE_ANY_ACCESS", "shape": "hashed", "expected_label": "undecided", "handler": "fixture_ioctl_legacy", "buffer_model": {"kind": "buffered", "input": "SystemBuffer", "output": "SystemBuffer", "lengths": ["InputBufferLength", "OutputBufferLength"]}}
+  ],
+  "hashed_dispatch": {
+    "function": "fixture_code_hash",
+    "formula": "(code * multiplier) mod 2^32 >> shift",
+    "multiplier": 2654435761,
+    "shift": 27,
+    "bucket": 10,
+    "bucket_macro": "FIXTURE_LEGACY_BUCKET",
+    "code": 2236672
+  },
+  "variants": [
+    {
+      "name": "base",
+      "defines": []
+    },
+    {
+      "name": "helper",
+      "defines": ["FIXTURE_VARIANT_HELPER"],
+      "extra_functions": ["fixture_install", "fixture_install_major"],
+      "store_functions": {"major_function": "fixture_install_major", "driver_unload": "fixture_install"},
+      "forwarding_depth": 2
+    },
+    {
+      "name": "loop_fill",
+      "defines": ["FIXTURE_VARIANT_LOOP_FILL"],
+      "default_dispatch": "FixtureDispatchUnsupported",
+      "fills_before_first_import": true,
+      "expected_diagnostic": "DispatchStoreUnresolved",
+      "expected_without_emulation": "partial"
+    },
+    {
+      "name": "device_type_mismatch",
+      "defines": ["FIXTURE_VARIANT_DEVICE_TYPE_MISMATCH"],
+      "device_type": 32769,
+      "expected_diagnostic": "DeviceTypeMismatch"
+    }
+  ]
+}

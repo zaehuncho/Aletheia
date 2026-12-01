@@ -1,0 +1,351 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_zlib_inflate",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [
+      "Z_SOLO"
+    ],
+    "shim": null
+  },
+  "files": [
+    {
+      "file": "upstream/adler32.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/adler32.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/crc32.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/crc32.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/inflate.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/inflate.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/infback.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/infback.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/inftrees.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/inftrees.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/inffast.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/inffast.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/zutil.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "compiled without errors at /Od and /O2 in the CORPUS-WP1 intake pass (cl flags in compiler.flags); WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/zutil.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "adler32_z",
+      "file": "upstream/adler32.c",
+      "line": 61,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "get_crc_table",
+      "file": "upstream/crc32.c",
+      "line": 549,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_z",
+      "file": "upstream/crc32.c",
+      "line": 694,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine64",
+      "file": "upstream/crc32.c",
+      "line": 1021,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine_gen64",
+      "file": "upstream/crc32.c",
+      "line": 1034,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine_op",
+      "file": "upstream/crc32.c",
+      "line": 1047,
+      "family": "checksum_hash"
+    },
+    {
+      "name": "inflateResetKeep",
+      "file": "upstream/inflate.c",
+      "line": 106,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateReset",
+      "file": "upstream/inflate.c",
+      "line": 130,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateReset2",
+      "file": "upstream/inflate.c",
+      "line": 141,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateInit2_",
+      "file": "upstream/inflate.c",
+      "line": 178,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateInit_",
+      "file": "upstream/inflate.c",
+      "line": 218,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflatePrime",
+      "file": "upstream/inflate.c",
+      "line": 223,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate",
+      "file": "upstream/inflate.c",
+      "line": 590,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateEnd",
+      "file": "upstream/inflate.c",
+      "line": 1266,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateGetDictionary",
+      "file": "upstream/inflate.c",
+      "line": 1278,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSetDictionary",
+      "file": "upstream/inflate.c",
+      "line": 1298,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateGetHeader",
+      "file": "upstream/inflate.c",
+      "line": 1330,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSync",
+      "file": "upstream/inflate.c",
+      "line": 1375,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSyncPoint",
+      "file": "upstream/inflate.c",
+      "line": 1431,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateCopy",
+      "file": "upstream/inflate.c",
+      "line": 1439,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateUndermine",
+      "file": "upstream/inflate.c",
+      "line": 1483,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateValidate",
+      "file": "upstream/inflate.c",
+      "line": 1498,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateMark",
+      "file": "upstream/inflate.c",
+      "line": 1510,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateCodesUsed",
+      "file": "upstream/inflate.c",
+      "line": 1521,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBackInit_",
+      "file": "upstream/infback.c",
+      "line": 25,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBack",
+      "file": "upstream/infback.c",
+      "line": 242,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBackEnd",
+      "file": "upstream/infback.c",
+      "line": 621,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate_table",
+      "file": "upstream/inftrees.c",
+      "line": 32,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate_fast",
+      "file": "upstream/inffast.c",
+      "line": 50,
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "zlibVersion",
+      "file": "upstream/zutil.c",
+      "line": 27,
+      "family": "string"
+    },
+    {
+      "name": "zlibCompileFlags",
+      "file": "upstream/zutil.c",
+      "line": 31,
+      "family": "integer_arith"
+    },
+    {
+      "name": "zError",
+      "file": "upstream/zutil.c",
+      "line": 131,
+      "family": "string"
+    },
+    {
+      "name": "zmemcpy",
+      "file": "upstream/zutil.c",
+      "line": 145,
+      "family": "string"
+    },
+    {
+      "name": "zmemcmp",
+      "file": "upstream/zutil.c",
+      "line": 152,
+      "family": "string"
+    },
+    {
+      "name": "zmemzero",
+      "file": "upstream/zutil.c",
+      "line": 161,
+      "family": "string"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "adler32",
+      "file": "upstream/adler32.c",
+      "line": 128,
+      "reason": "forwarder",
+      "detail": "body is `return adler32_z(adler, buf, len);`"
+    },
+    {
+      "name": "adler32_combine",
+      "file": "upstream/adler32.c",
+      "line": 158,
+      "reason": "forwarder",
+      "detail": "body is `return adler32_combine_(adler1, adler2, len2);`"
+    },
+    {
+      "name": "adler32_combine64",
+      "file": "upstream/adler32.c",
+      "line": 162,
+      "reason": "forwarder",
+      "detail": "body is `return adler32_combine_(adler1, adler2, len2);`"
+    },
+    {
+      "name": "crc32",
+      "file": "upstream/crc32.c",
+      "line": 1015,
+      "reason": "forwarder",
+      "detail": "body is `return crc32_z(crc, buf, len);`"
+    },
+    {
+      "name": "crc32_combine",
+      "file": "upstream/crc32.c",
+      "line": 1029,
+      "reason": "forwarder",
+      "detail": "body is `return crc32_combine64(crc1, crc2, (z_off64_t)len2);`"
+    },
+    {
+      "name": "crc32_combine_gen",
+      "file": "upstream/crc32.c",
+      "line": 1042,
+      "reason": "forwarder",
+      "detail": "body is `return crc32_combine_gen64((z_off64_t)len2);`"
+    }
+  ],
+  "aliases": [],
+  "counts": {
+    "selected": 35,
+    "excluded": 6,
+    "aliases": 0,
+    "families": {
+      "checksum_hash": 6,
+      "integer_arith": 1,
+      "parse_state_machine": 23,
+      "string": 5
+    },
+    "exclusion_reasons": {
+      "forwarder": 6
+    },
+    "files": {
+      "ok": 7
+    }
+  },
+  "notes": "crc32.c defines crc32_z twice under mutually exclusive #if branches (ARMCRC32 and the portable path); the portable definition at the line given is the one MSVC x64 compiles. main (MAKECRCH), makefixed (MAKEFIXED), z_error (ZLIB_DEBUG), and zcalloc/zcfree (not Z_SOLO) are preprocessor-inactive in this configuration and are not functions of the build. zmemcpy, zmemcmp, and zmemzero are compiled because zutil.h defines NO_MEMCPY under Z_SOLO."
+}

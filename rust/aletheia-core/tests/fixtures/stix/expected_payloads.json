@@ -1,0 +1,310 @@
+{
+  "generated_by": "buildStixBundle in rust/aletheia-app/src/evidenceExport.ts (Node v24.18.1) on evidence_input.json; content_sha256 is the SHA-256 of each note content string",
+  "file": {
+    "type": "file",
+    "spec_version": "2.1",
+    "id": "file--9ab75408-11fc-58b6-a7da-e069b9a32984",
+    "name": "fixture.dll",
+    "size": 4096,
+    "hashes": {
+      "SHA-256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "notes": {
+    "strings": {
+      "abstract": "Aletheia strings evidence",
+      "content_sha256": "072116152110f6ac067651442bd428dd069de69dcc0b52b6254da06e1d6507ac",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "strings",
+        "coverage": {
+          "reference_scan": {
+            "candidate_roots": 1,
+            "admitted_roots": 1,
+            "decoded_instructions": 6
+          },
+          "warnings": []
+        },
+        "reported": 1,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "span": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "reference_count": 0,
+            "encoding": "ascii",
+            "text": "fixture string"
+          }
+        ]
+      }
+    },
+    "regular_imports": {
+      "abstract": "Aletheia regular_imports evidence",
+      "content_sha256": "1293077e2facebf5b381bcd9123f41a52db40a916e82542729c4da3929d08605",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "regular_imports",
+        "coverage": {
+          "indexed_symbol_count": 1,
+          "evidence_symbol_count": 1,
+          "warnings": []
+        },
+        "reported": 2,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "kind": "library",
+            "library": "kernel32.dll",
+            "descriptor": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "source": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "entry_count": 1
+          },
+          {
+            "kind": "symbol",
+            "library": "kernel32.dll",
+            "lookup": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "slot_rva": 8216,
+            "symbol": {
+              "kind": "ordinal",
+              "ordinal": 9
+            }
+          }
+        ]
+      }
+    },
+    "delay_imports": {
+      "abstract": "Aletheia delay_imports evidence",
+      "content_sha256": "663f06d6b313e8192c18db5043d6175be245876486f23953dcc2779a0c3d8d30",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "delay_imports",
+        "coverage": {
+          "warnings": []
+        },
+        "reported": 2,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "kind": "library",
+            "library": "fixture.dll",
+            "descriptor": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "source": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "entry_count": 1
+          },
+          {
+            "kind": "symbol",
+            "library": "fixture.dll",
+            "lookup": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "symbol": {
+              "kind": "name",
+              "text": "Fixture",
+              "hint": 0,
+              "source": {
+                "file_offset": 1032,
+                "rva": 4104,
+                "size": 9
+              }
+            }
+          }
+        ]
+      }
+    },
+    "built_in_signatures": {
+      "abstract": "Aletheia built_in_signatures evidence",
+      "content_sha256": "c35b576408e90d63c8df92f7a5fb30ab9daf12207d49d037ec9140e0d314b19a",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "built_in_signatures",
+        "coverage": {
+          "reference_scan": {
+            "candidate_roots": 1,
+            "admitted_roots": 1,
+            "decoded_instructions": 6
+          },
+          "warnings": []
+        },
+        "reported": 1,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "span": {
+              "file_offset": 1032,
+              "rva": 4104,
+              "size": 9
+            },
+            "reference_count": 0,
+            "id": "fixture:sig",
+            "label": "Fixture",
+            "kind": "bytes",
+            "function_rva": 4104
+          }
+        ]
+      }
+    },
+    "yara_x": {
+      "abstract": "Aletheia yara_x evidence",
+      "content_sha256": "50e69ea920b36b7068f75e33152f3ff426918f597be37e91a7bf32c65e425ad8",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "yara_x",
+        "coverage": {
+          "available": true,
+          "rule_source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "matching_rule_count": 2,
+          "reference_scan": {
+            "candidate_roots": 1,
+            "admitted_roots": 1,
+            "decoded_instructions": 6
+          },
+          "warnings": []
+        },
+        "reported": 2,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "identifier": "fixture_pattern",
+            "tags": [],
+            "pattern_match_count": 1,
+            "matches": [
+              {
+                "pattern": "$x",
+                "span": {
+                  "file_offset": 1032,
+                  "rva": 4104,
+                  "size": 9
+                },
+                "function_rva": 4104
+              }
+            ]
+          },
+          {
+            "identifier": "fixture_condition",
+            "tags": [],
+            "pattern_match_count": 0,
+            "matches": []
+          }
+        ]
+      }
+    },
+    "capa": {
+      "abstract": "Aletheia capa evidence",
+      "content_sha256": "512ca822fbbf5b6c7445233a079c997fb89ce06cfe46f455f1d52be2b519a7cb",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "capa",
+        "coverage": {
+          "available": true,
+          "static_matches": 1,
+          "warnings": []
+        },
+        "reported": 1,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "rule": "fixture capability",
+            "attack": [
+              "T1204"
+            ],
+            "function": {
+              "kind": "absolute",
+              "rva": 4104,
+              "file_offset": 1032
+            },
+            "evidence": [
+              {
+                "feature": "mnemonic",
+                "value": "test",
+                "location": {
+                  "kind": "absolute",
+                  "rva": 4104,
+                  "file_offset": 1032
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "behavior": {
+      "abstract": "Aletheia behavior evidence",
+      "content_sha256": "11f8a3c3caff353b1b7b8309943fd5338b81f6957d5b1c90be503dc938768285",
+      "payload": {
+        "schema": "aletheia-evidence",
+        "schema_version": 1,
+        "kind": "behavior",
+        "coverage": {
+          "available": true,
+          "source": "desktop_unpack_result",
+          "address_space": "runtime_va",
+          "main_base": "0x180000000",
+          "oep": "0x180001008"
+        },
+        "reported": 1,
+        "omitted_by_export": 0,
+        "records": [
+          {
+            "index": 0,
+            "kind": "ProtectFlipToX",
+            "va": "0x120000",
+            "size": 4096,
+            "old_protect": 4,
+            "new_protect": 32
+          }
+        ]
+      }
+    }
+  },
+  "stale_behavior": {
+    "abstract": "Aletheia behavior evidence",
+    "content_sha256": "c45cc5415ab36c3c1f6f648d8c2604cf3d59dc8a2ece060621d36d111ce7fc62",
+    "payload": {
+      "schema": "aletheia-evidence",
+      "schema_version": 1,
+      "kind": "behavior",
+      "coverage": {
+        "available": false
+      },
+      "reported": 0,
+      "omitted_by_export": 0,
+      "records": []
+    }
+  },
+  "truncation": {
+    "reported": 553,
+    "omitted_by_export": 7447,
+    "content_sha256": "47e7db7055855bdf53f77f32a3e7d62f921dc22fec595e40e2dfe1f1046e1cae"
+  }
+}

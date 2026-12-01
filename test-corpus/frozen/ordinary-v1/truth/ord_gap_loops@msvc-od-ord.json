@@ -1,0 +1,137 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_loops@msvc-od-ord",
+  "functions": [
+    {
+      "name": "parse_decimal_u32",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 195
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "checksum_until_zero",
+      "rva": 4304,
+      "chunks": [
+        {
+          "start": 4304,
+          "size": 119
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "find_pair_with_sum",
+      "rva": 4432,
+      "chunks": [
+        {
+          "start": 4432,
+          "size": 242
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "matrix_find",
+      "rva": 4688,
+      "chunks": [
+        {
+          "start": 4688,
+          "size": 152
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "scan_frame",
+      "rva": 4848,
+      "chunks": [
+        {
+          "start": 4848,
+          "size": 312
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "decode_hex",
+      "rva": 5168,
+      "chunks": [
+        {
+          "start": 5168,
+          "size": 475
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "clear_words",
+      "rva": 5664,
+      "chunks": [
+        {
+          "start": 5664,
+          "size": 75
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "copy_block",
+      "rva": 5760,
+      "chunks": [
+        {
+          "start": 5760,
+          "size": 96
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

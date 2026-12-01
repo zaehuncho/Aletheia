@@ -1,0 +1,137 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_rxi_vec@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "vec_expand_",
+      "rva": 4224,
+      "chunks": [
+        {
+          "start": 4224,
+          "size": 111
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_reserve_",
+      "rva": 4512,
+      "chunks": [
+        {
+          "start": 4512,
+          "size": 94
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_reserve_po2_",
+      "rva": 4608,
+      "chunks": [
+        {
+          "start": 4608,
+          "size": 115
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_compact_",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 121
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_insert_",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 173
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_splice_",
+      "rva": 4736,
+      "chunks": [
+        {
+          "start": 4736,
+          "size": 54
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_swapsplice_",
+      "rva": 4880,
+      "chunks": [
+        {
+          "start": 4880,
+          "size": 47
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "vec_swap_",
+      "rva": 4800,
+      "chunks": [
+        {
+          "start": 4800,
+          "size": 76
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

@@ -1,0 +1,36 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_rxi_vec",
+  "name": "rxi/vec",
+  "release": null,
+  "url": "https://github.com/rxi/vec",
+  "revision": "20e84224ceb29a8f76d2b9d0ccfc547258a14ec5",
+  "tag": null,
+  "archive": null,
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "LICENSE",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/rxi/vec/20e84224ceb29a8f76d2b9d0ccfc547258a14ec5/LICENSE",
+      "sha256": "9c89bfbdfc147da4d65c695fe1d83dc6e14ca92e4f033e5096c78769a9e92dac"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/vec.c",
+      "path": "src/vec.c",
+      "url": "https://raw.githubusercontent.com/rxi/vec/20e84224ceb29a8f76d2b9d0ccfc547258a14ec5/src/vec.c",
+      "sha256": "959f016ae5ca60ac8fdce6301123ac7c49fb507f697b26d9688df3627ba061a7"
+    },
+    {
+      "file": "upstream/vec.h",
+      "path": "src/vec.h",
+      "url": "https://raw.githubusercontent.com/rxi/vec/20e84224ceb29a8f76d2b9d0ccfc547258a14ec5/src/vec.h",
+      "sha256": "a0cb4b54235a208385d916399e624dc38ceb6c9b963be2ee4c11527d9ded1e91"
+    }
+  ],
+  "notes": ""
+}

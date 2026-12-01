@@ -1,0 +1,29 @@
+{
+  "format": "aletheia.recipe",
+  "version": 1,
+  "id": "upx-5",
+  "tier": "B",
+  "target": {
+    "format": "pe",
+    "arch": "x86"
+  },
+  "toolchain": {
+    "kind": "clang-cl",
+    "min_version": "18.1",
+    "flags": [
+      "/O2"
+    ]
+  },
+  "transform": {
+    "tool": "upx",
+    "version": "5.0.0",
+    "args": [
+      "--best"
+    ],
+    "sha256_of_tool": "abababababababababababababababababababababababababababababababab"
+  },
+  "deterministic": false,
+  "produces_pdb": true,
+  "needs_network": true,
+  "notes": "Test data exercising every recipe field."
+}

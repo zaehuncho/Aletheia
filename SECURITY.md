@@ -1,92 +1,74 @@
-# Security Policy
+# Security policy
 
-Aletheia is defensive tooling — a reverse-engineering / triage suite
-for malware analysts and security researchers who have authorization
-to examine the binaries they run through it. Please read this file
-before opening an issue or submitting a PR touching the sandbox,
-debug, or hypervisor layers.
+Aletheia is a reverse-engineering and triage suite for authorized analysis.
+The [threat model](docs/threat-model.md) describes the boundaries of each
+analysis surface.
 
-## Reporting a vulnerability
+## Supported versions
 
-Please **do not** open a public GitHub issue for a security bug.
+| Version | Security fixes |
+| --- | --- |
+| 0.2.x | Supported |
+| Earlier releases | Out of support |
 
-Use GitHub's [private vulnerability reporting form](https://github.com/zaehuncho/Aletheia/security/advisories/new) with:
+For a development build, include its commit ID and the version on which
+it is based.
 
-- A clear description of the class of the problem.
-- A minimal repro against an artifact we can look at — a sample
-  binary hash we can pull from VirusTotal / Malware Bazaar, a
-  synthetic PE you can attach, or a stack trace.
-- Your suggested severity and why.
+## Report a vulnerability
 
-We aim to acknowledge within 3 business days and to ship a fix or
-publish a mitigation within 30 days of an acknowledged report. If
-we can't meet either, we'll say so and give you a revised date.
+Use GitHub's [private vulnerability reporting form](https://github.com/zaehuncho/Aletheia/security/advisories/new).
+Describe the affected component and entry point, the version, the impact,
+and the severity you propose. Include a sanitized stack trace, sample
+hashes, or a minimal, known-source synthetic input when available. Keep
+live samples, working exploits, credentials, and personal information out
+of both initial reports and public issues. Coordinate any needed sample
+transfer in the private advisory thread.
 
-**Do not include a working exploit** in the initial mail. Describe
-the class of problem and a repro shape; if we need more detail, we'll
-ask through the private advisory thread.
+We aim to acknowledge reports within three business days and provide a fix
+or mitigation within 30 days of acknowledgment. If we need more time, we
+will share an updated date in the advisory thread.
 
-## Threat model
+## Severity
 
-Aletheia executes potentially hostile code inside a Win32 debugger
-loop. The intended user is an analyst who has:
+| Severity | Examples |
+| --- | --- |
+| Critical | Memory corruption or code execution while parsing a file, escape from the static worker, or reaching the host through Aletheia's handling of a guest bundle, collection disk, kit, or channel. |
+| High | A crash or hang that containment fails to stop, host execution or network activity that Aletheia selects implicitly or starts without the required acknowledgment, or any write to the original sample file. |
 
-- Explicit authorization to run the target sample.
-- A sacrificial machine or a snapshotted VM.
-- Modern Windows 11 with Defender enabled.
+Other security issues are assessed by impact and by the trust boundary
+affected. A sample can compromise its own guest. Report any path through
+Aletheia that extends that compromise beyond the guest.
 
-Aletheia's dynamic layer is **not** an anti-cheat evader, **not** a
-malware runtime obfuscator, and **not** designed to run inside a
-production endpoint. Reports that assume any of those threat models
-will be closed as out-of-scope.
+## Where samples run
 
-### In scope
+1. **Built-in disposable sandbox.** Windows Sandbox and QEMU/KVM providers
+   are planned. The guest is the execution boundary, and the host treats
+   guest output as hostile input.
+2. **Analyst-managed VM.** Run Aletheia inside a guest you control and
+   restore a clean snapshot when finished.
+3. **This machine.** The current desktop Dynamic pane **executes on this
+   machine, not recommended**, and requires confirmation. Python dynamic
+   calls execute on the machine where the interpreter runs.
 
-- False negatives on real packed samples with citable references (a
-  VT hash for the sample; a paper for the family).
-- False positives on known-clean binaries.
-- Crashes / hangs in the analyzer that a hostile sample can trigger
-  from user-mode ring-3 execution.
-- Path-traversal / file-write bugs in the packer harness or dump
-  paths.
-- Any driver-mode issue in the `hv/` scaffold — even though it isn't
-  loaded by default, the source itself is a live target.
+See the [responsible-use policy](docs/responsible-use.md) for the execution
+choices and artifact rules.
 
-### Out of scope
+## Scope and provenance
 
-- **Detection-evasion tooling.** We don't accept issues asking us to
-  suppress a detection, hide a debugger from a sample, or bypass
-  HVCI / Secure Boot. Aletheia is defensive tooling; those requests
-  are refused.
-- **Signed-driver bypass.** If your report is "I can load an
-  unsigned `.sys` on Windows 11", that isn't a bug in Aletheia — it
-  is a Windows kernel policy that isn't ours to relax.
-- **Sandbox escape from inside the analyzed sample.** Aletheia's
-  Win32 Debug API loop is a *debugger*, not a sandbox: a sample that
-  escapes it is doing what any debugged program can do. If you find
-  a case where a sample can *escalate through* Aletheia — turn a
-  ring-3 execution into a ring-0 or Aletheia-privileged action — that
-  IS in scope, please report.
-- **Recovered malicious code.** If a sample Aletheia dumped is
-  malicious — that's the point of the tool. Don't file an issue.
+Reports may cover hostile-input handling, unsafe paths or writes,
+privilege-boundary failures, the kernel-mode scaffold, and defects in
+analysis-side observation. Feature requests to evade third-party
+anti-cheat, EDR, or platform protections are outside project scope.
 
-## Boundaries the maintainers hold
-
-Two clean-room boundaries are structural and non-negotiable:
-
-1. **No anti-cheat evasion.** The maintainers develop unrelated
-   anti-cheat-evasion tooling elsewhere; none of that source has
-   been consulted for Aletheia. PRs adding evasion primitives — even
-   when defensively framed — will be closed.
-2. **No proprietary hypervisor code.** The `hv/` tree is clean-room
-   against the public Intel SDM and AMD APM, cross-checked against
-   named open-source projects (hvpp, SimpleVisor, Bareflank,
-   DRAKVUF, LibVMI, KVM-svm). PRs referencing or transcribing from
-   proprietary or leaked HV sources will be closed.
+Aletheia requires clean-room provenance for security-sensitive code. The
+hypervisor scaffold uses public architecture specifications and reviewable
+sources. Contributions based on proprietary or leaked hypervisor source
+are outside project scope.
 
 ## Coordinated disclosure
 
-We'll credit reporters in the changelog unless they ask not to be.
-Names, no company affiliation unless you provide one. If you'd like
-your report kept private after fix, tell us — we'll fix silently and
-issue a "silent 2026-08-xx security fix" line in the changelog.
+We ask reporters to coordinate a 90-day embargo from acknowledgment,
+unless both sides agree to an earlier date. A fixed parser vulnerability
+gets a public advisory. We request CVEs for eligible vulnerabilities
+through GitHub's advisory workflow and credit reporters who consent.
+[GitHub repository security advisories](https://docs.github.com/en/code-security/concepts/vulnerability-reporting-and-management/repository-security-advisories).

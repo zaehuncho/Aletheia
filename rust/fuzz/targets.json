@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "notes": "Every parser that reads sample bytes, with its fuzz target or the reason it is deferred (suite plan T17 section 4.9). A target names fuzz_targets/<name>.rs, a [[bin]] in Cargo.toml, and the entry of the same name in rust/test-support/fuzz_entries.rs; tests/regressions.rs in aletheia-core checks all three.",
+  "parsers": [
+    {
+      "name": "pe_parse",
+      "parser": "aletheia_core::pe::parse_bytes",
+      "target": "fuzz_targets/pe_parse.rs"
+    },
+    {
+      "name": "disasm_recursive",
+      "parser": "aletheia_core::disasm::disassemble_recursive_bounded",
+      "target": "fuzz_targets/disasm_recursive.rs"
+    },
+    {
+      "name": "project_read",
+      "parser": "aletheia_core::project::Project::from_bytes",
+      "target": "fuzz_targets/project_read.rs"
+    },
+    {
+      "name": "alvm",
+      "parser": "aletheia_core::fixture_vm::Program::parse",
+      "target": "fuzz_targets/alvm.rs"
+    },
+    {
+      "name": "alrec",
+      "parser": "aletheia_core::recovered::Snapshot::from_bytes",
+      "target": "fuzz_targets/alrec.rs"
+    },
+    {
+      "name": "pe_metadata",
+      "parser": "AnalysisSnapshot::pe_metadata",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "pe_triage",
+      "parser": "AnalysisSnapshot::pe_triage",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "lift_ir",
+      "parser": "IR lift of disassembled sample code",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "decompile",
+      "parser": "native decompilation of sample code",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "portable_images",
+      "parser": "ELF and Mach-O image readers",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "debug_types_pdb",
+      "parser": "PDB type and symbol reader",
+      "deferred": "startable on a pub entry point; scheduled for T17-M6"
+    },
+    {
+      "name": "truth_manifest",
+      "parser": "corpus truth manifest reader",
+      "deferred": "the corpus crate that owns the reader does not exist yet (T17-M1)"
+    },
+    {
+      "name": "backend_report",
+      "parser": "backend report readers",
+      "deferred": "blocked on visibility: the readers are pub(crate) in the Tauri crate until T14 moves them into core"
+    },
+    {
+      "name": "cli_args",
+      "parser": "cli/args.rs parse_args",
+      "deferred": "blocked on visibility: parse_args is pub(crate)"
+    },
+    {
+      "name": "altrace",
+      "parser": "dynamic trace reader",
+      "deferred": "the format arrives with T08"
+    },
+    {
+      "name": "vm_description",
+      "parser": "devirtualization VM description reader",
+      "deferred": "the format arrives with T12"
+    },
+    {
+      "name": "binexport",
+      "parser": "BinExport reader",
+      "deferred": "the reader arrives with T14"
+    },
+    {
+      "name": "container_formats",
+      "parser": "payload container readers",
+      "deferred": "the readers arrive with T01"
+    },
+    {
+      "name": "truth_dwarf",
+      "parser": "DWARF ground-truth reader",
+      "deferred": "arrives with T17-M18, after M15 reads external datasets"
+    }
+  ]
+}

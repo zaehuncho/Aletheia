@@ -1,0 +1,47 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_jsmn@msvc-od-ord",
+  "functions": [
+    {
+      "name": "jsmn_parse",
+      "rva": 4144,
+      "chunks": [
+        {
+          "start": 4144,
+          "size": 1545
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "jsmn_init",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 41
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

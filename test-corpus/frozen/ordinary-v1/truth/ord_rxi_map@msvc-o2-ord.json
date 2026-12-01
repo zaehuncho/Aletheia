@@ -1,0 +1,107 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_rxi_map@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "map_deinit_",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 93
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "map_get_",
+      "rva": 4192,
+      "chunks": [
+        {
+          "start": 4192,
+          "size": 31
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "map_set_",
+      "rva": 4560,
+      "chunks": [
+        {
+          "start": 4560,
+          "size": 516
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "map_remove_",
+      "rva": 4512,
+      "chunks": [
+        {
+          "start": 4512,
+          "size": 43
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "map_iter_",
+      "rva": 4400,
+      "chunks": [
+        {
+          "start": 4400,
+          "size": 18
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "map_next_",
+      "rva": 4432,
+      "chunks": [
+        {
+          "start": 4432,
+          "size": 70
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

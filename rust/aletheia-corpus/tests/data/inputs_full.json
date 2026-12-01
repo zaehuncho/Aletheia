@@ -1,0 +1,161 @@
+{
+  "format": "aletheia.inputs",
+  "version": 1,
+  "program": "wp3_demo",
+  "exports": [
+    {
+      "name": "span_sum",
+      "seed": "f6c34e66798fb154",
+      "cases": [
+        {
+          "id": "c0",
+          "class": "boundary",
+          "args": [
+            {
+              "kind": "pointer",
+              "block": "list",
+              "offset": 0
+            },
+            {
+              "kind": "int",
+              "value": 18446744073709551615
+            },
+            {
+              "kind": "callback",
+              "id": "cmp"
+            },
+            {
+              "kind": "record",
+              "hex": "0100000002000000"
+            },
+            {
+              "kind": "pointer",
+              "block": "out",
+              "offset": 16
+            }
+          ],
+          "blocks": {
+            "node": {
+              "hex": "0102030405060708090a0b0c0d0e0f10"
+            },
+            "list": {
+              "hex": "00000000000000000000000000000000"
+            },
+            "out": {
+              "fill": {
+                "pattern": "a5",
+                "len": 32
+              }
+            },
+            "src": {
+              "hex": "68690a00"
+            }
+          },
+          "relocs": [
+            {
+              "block": "list",
+              "at": 0,
+              "target": "node",
+              "offset": 8
+            },
+            {
+              "block": "list",
+              "at": 8,
+              "target": "out",
+              "offset": 32
+            }
+          ],
+          "callbacks": {
+            "cmp": {
+              "kind": "compare_bytes",
+              "width": 4
+            },
+            "log": {
+              "kind": "record",
+              "returns": -1
+            },
+            "rd": {
+              "kind": "reader",
+              "block": "src"
+            },
+            "alloc": {
+              "kind": "arena_alloc"
+            },
+            "free": {
+              "kind": "arena_free"
+            },
+            "u32": {
+              "kind": "compare_u32"
+            }
+          }
+        },
+        {
+          "id": "d0",
+          "class": "deterministic",
+          "args": [
+            {
+              "kind": "null"
+            },
+            {
+              "kind": "int",
+              "value": 0
+            },
+            {
+              "kind": "null"
+            },
+            {
+              "kind": "record",
+              "hex": "ffffffffffffffff",
+              "relocs": [
+                {
+                  "at": 0,
+                  "target": "out",
+                  "offset": 8
+                }
+              ]
+            },
+            {
+              "kind": "pointer",
+              "block": "out",
+              "offset": 0
+            }
+          ],
+          "blocks": {
+            "out": {
+              "fill": {
+                "pattern": "00",
+                "len": 16
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find",
+      "cases": [
+        {
+          "id": "b0",
+          "class": "boundary",
+          "args": [
+            {
+              "kind": "pointer",
+              "block": "s",
+              "offset": 3
+            },
+            {
+              "kind": "int",
+              "value": -128
+            }
+          ],
+          "blocks": {
+            "s": {
+              "hex": "616263"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "notes": "Test data exercising every aletheia.inputs field; not a corpus plan."
+}

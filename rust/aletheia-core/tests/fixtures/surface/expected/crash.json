@@ -1,0 +1,167 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "crash_oob.c",
+  "accepted_by": ["T20-M21", "T20-M28"],
+  "notes": "Crash-triage truth. 'synthetic' is the hand-assembled function T20-M21's always-run test maps in a test PE, with the register cases its synthetic dumps use. 'fault_sites' are the MSVC-gated crash_oob.c builds: each names a function, never an RVA, and the test finds the one byte store in it through the PDB publics and disassembly. 'kernel' is T20-M28's planted-bug driver, driver_bug.c. Hints are heuristic and order review only; no output may say 'exploitable'. Bugcheck codes and FAST_FAIL values are from memory and unverified, as section 4.18 of the T20 spec says.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false},
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "user_dll"},
+  "imports": {},
+  "exports": ["crash_dispatch", "crash_store_indexed", "crash_store_through_field"],
+  "functions": ["crash_dispatch", "crash_store_indexed", "crash_store_through_field"],
+  "holder": {"type": "crash_holder", "size": 16, "members": [{"name": "tag", "offset": 0, "size": 8}, {"name": "target", "offset": 8, "size": 8}]},
+  "classification": {
+    "null_page_limit": "0x10000",
+    "canonical": "bits 47 to 63 all equal",
+    "classes": ["NullPage", "NonCanonical", "UnmappedInDump", "Plausible"],
+    "label": "proved (declared by the record)"
+  },
+  "exception_codes": [
+    {"name": "access_violation", "code": "0xC0000005", "hint_for_write": "WriteAv", "hint_for_read": "ReadAv", "hint_for_execute": "ExecAv"},
+    {"name": "fail_fast", "code": "0xC0000409", "hint": "StackCookieFailFast"},
+    {"name": "heap_corruption", "code": "0xC0000374", "hint": "HeapCorruptionCode"}
+  ],
+  "access_codes": {"read": 0, "write": 1, "execute": 8},
+  "hint_label": "heuristic",
+  "forbidden_words": ["exploitable"],
+  "synthetic": [
+    {
+      "name": "store_through_field",
+      "hex": "488b41088810c3",
+      "instructions": ["mov rax,[rcx+8]", "mov [rax],dl", "ret"],
+      "fault_offset": 4,
+      "fault_instruction": "mov [rax],dl",
+      "access": "write",
+      "exception_code": "0xC0000005",
+      "bad_operands": ["rax"],
+      "origin": {"kind": "load_through_argument", "argument": 0, "offset": 8, "instruction_offset": 0, "text": "load through argument 0 at offset 8"},
+      "allowed_hints": ["AddressFromEntryArgument", "NullDeref"],
+      "slice_barrier": false
+    },
+    {
+      "name": "store_indexed",
+      "hex": "488b410844880410c3",
+      "instructions": ["mov rax,[rcx+8]", "mov [rax+rdx],r8b", "ret"],
+      "fault_offset": 4,
+      "fault_instruction": "mov [rax+rdx],r8b",
+      "access": "write",
+      "exception_code": "0xC0000005",
+      "bad_operands": ["rax", "rdx"],
+      "origin": null,
+      "allowed_hints": ["AddressFromEntryArgument", "WriteAv"],
+      "slice_barrier": true,
+      "expected_diagnostic": "SliceBarrier"
+    }
+  ],
+  "dump_regions": [{"base": "0x10000000", "size": "0x1000"}],
+  "register_cases": [
+    {"name": "null", "function": "store_through_field", "register": "rax", "value": "0x0", "class": "NullPage", "bucket": "field"},
+    {"name": "small", "function": "store_through_field", "register": "rax", "value": "0x10", "class": "NullPage", "bucket": "field"},
+    {"name": "noncanonical", "function": "store_through_field", "register": "rax", "value": "0x800000000000", "class": "NonCanonical", "bucket": "field"},
+    {"name": "unmapped", "function": "store_through_field", "register": "rax", "value": "0x7ff600001000", "class": "UnmappedInDump", "bucket": "field"},
+    {"name": "plausible", "function": "store_through_field", "register": "rax", "value": "0x10000800", "class": "Plausible", "bucket": "field"},
+    {"name": "indexed_null", "function": "store_indexed", "register": "rax", "value": "0x0", "class": "NullPage", "bucket": "indexed"}
+  ],
+  "exec_case": {"name": "exec_outside_modules", "rip": "0x4141414141", "access": "execute", "class": "UnmappedInDump", "hint": "ExecAv", "slice": false},
+  "dump_cases": [
+    {"name": "module_mismatch", "change": "CodeView GUID or age differs from the sample", "expected_diagnostic": "ModuleMismatch", "line": false},
+    {"name": "no_exception_stream", "change": "no exception stream", "expected_diagnostic": "NoExceptionRecord", "line": false}
+  ],
+  "fault_sites": [
+    {
+      "function": "crash_store_through_field",
+      "access": "write",
+      "size": 1,
+      "indexed": false,
+      "address_load": {"argument": 0, "offset": 8},
+      "value_argument": 1,
+      "origin": "load through argument 0 at offset 8",
+      "allowed_hints": ["AddressFromEntryArgument", "NullDeref"],
+      "slice_barrier": false,
+      "od_shape": "At /Od MSVC 19.44 addresses target[0] as [rax+rcx] with rax = 1 * 0 (mov eax, 1; imul rax, rax, 0): a constant index, so the address is not indexed and the slice does not stop there."
+    },
+    {
+      "function": "crash_store_indexed",
+      "access": "write",
+      "size": 1,
+      "indexed": true,
+      "address_load": {"argument": 0, "offset": 8},
+      "index_argument": 1,
+      "value_argument": 2,
+      "origin": null,
+      "allowed_hints": ["AddressFromEntryArgument", "WriteAv"],
+      "slice_barrier": true,
+      "expected_diagnostic": "SliceBarrier"
+    }
+  ],
+  "callers": [{"function": "crash_dispatch", "calls": ["crash_store_indexed", "crash_store_through_field"], "tail_calls": false}],
+  "kernel": {
+    "source": "driver_bug.c",
+    "headers": ["kernel_min.h"],
+    "variant_of": "driver.c",
+    "image": {"machine": "x64", "kind": "driver", "extension": "sys", "subsystem": 1, "wdm_bit": false},
+    "build": {
+      "compiler_flags": ["/kernel", "/GS-", "/Zl", "/Z7"],
+      "linker_flags": ["/DRIVER", "/SUBSYSTEM:NATIVE", "/ENTRY:DriverEntry", "/NODEFAULTLIB", "/DEBUG"],
+      "import_library": {"definition": "ntoskrnl_subset.def", "librarian_flags": ["/MACHINE:X64"]}
+    },
+    "builds": ["/Od", "/O2"],
+    "target_kind": {"type": "kernel_driver", "model": "wdm"},
+    "imports": {
+      "ntoskrnl.exe": [
+        "IoCreateDevice",
+        "IoCreateSymbolicLink",
+        "IoDeleteDevice",
+        "IoDeleteSymbolicLink",
+        "IofCompleteRequest",
+        "ProbeForRead",
+        "RtlInitUnicodeString",
+        "__C_specific_handler"
+      ]
+    },
+    "functions": [
+      "BugDispatchClose",
+      "BugDispatchCreate",
+      "BugDispatchDeviceControl",
+      "BugUnload",
+      "DriverEntry",
+      "bug_ioctl_get_version",
+      "bug_ioctl_query_probed",
+      "bug_ioctl_query_unprobed"
+    ],
+    "entry": "DriverEntry",
+    "device": {"name": "\\Device\\AletheiaFixtureBug", "device_type": 34, "characteristics": 256, "secure_open": true},
+    "symbolic_link": {"name": "\\DosDevices\\AletheiaFixtureBug", "target": "\\Device\\AletheiaFixtureBug"},
+    "dispatch_od_shape": "At /Od MSVC 19.44 stores MajorFunction[k] as [rcx+rax+70h] with rax = 8 * k (imul rax, rax, k); the offsets below are the effective ones.",
+    "dispatch": [
+      {"name": "IRP_MJ_CREATE", "offset": 112, "function": "BugDispatchCreate"},
+      {"name": "IRP_MJ_CLOSE", "offset": 128, "function": "BugDispatchClose"},
+      {"name": "IRP_MJ_DEVICE_CONTROL", "offset": 224, "function": "BugDispatchDeviceControl"},
+      {"name": "DriverUnload", "offset": 104, "function": "BugUnload"}
+    ],
+    "ioctl_dispatch": "BugDispatchDeviceControl",
+    "ioctls": [
+      {"macro": "IOCTL_BUG_GET_VERSION", "code": 2237440, "code_hex": "0x222400", "device_type": 34, "function": 2304, "method": 0, "method_name": "METHOD_BUFFERED", "access": 0, "handler": "bug_ioctl_get_version", "probe": null, "planted_bug": false},
+      {"macro": "IOCTL_BUG_QUERY_PROBED", "code": 2237447, "code_hex": "0x222407", "device_type": 34, "function": 2305, "method": 3, "method_name": "METHOD_NEITHER", "access": 0, "handler": "bug_ioctl_query_probed", "probe": "ProbeForRead", "planted_bug": false},
+      {"macro": "IOCTL_BUG_QUERY_UNPROBED", "code": 2237451, "code_hex": "0x22240b", "device_type": 34, "function": 2306, "method": 3, "method_name": "METHOD_NEITHER", "access": 0, "handler": "bug_ioctl_query_unprobed", "probe": null, "planted_bug": true}
+    ],
+    "planted_bug": {
+      "handler": "bug_ioctl_query_unprobed",
+      "ioctl": "IOCTL_BUG_QUERY_UNPROBED",
+      "kind": "unprobed_method_neither_read",
+      "field": "Type3InputBuffer",
+      "stack_location_offset": 32,
+      "access": "read",
+      "size": 4,
+      "probe_calls": 0,
+      "guarded_by_try": false,
+      "minimum_input_length": 4,
+      "origin": "Type3InputBuffer",
+      "faults_for_pointer_class": {"valid": false, "null": true, "unmapped_user_range": true, "unmapped_kernel_range": true, "mapped_kernel_range": false},
+      "mapped_kernel_range_note": "A mapped kernel-range Type3InputBuffer is read without a fault, and its 4 bytes go back to the caller in IoStatus.Information (lpBytesReturned for METHOD_NEITHER). That disclosure is the same planted defect, not a second one.",
+      "expected_bugcheck": {"code": "0x50", "name": "PAGE_FAULT_IN_NONPAGED_AREA", "for_pointer_class": "unmapped_kernel_range", "label": "from memory, unverified"},
+      "allowed_hints": ["AddressFromEntryArgument", "ReadAv"]
+    }
+  }
+}

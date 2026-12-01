@@ -1,0 +1,62 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_inih@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "ini_parse_stream",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 1097
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ini_parse_string",
+      "rva": 5200,
+      "chunks": [
+        {
+          "start": 5200,
+          "size": 65
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ini_parse_string_length",
+      "rva": 5280,
+      "chunks": [
+        {
+          "start": 5280,
+          "size": 36
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

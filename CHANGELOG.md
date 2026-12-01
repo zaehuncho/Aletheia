@@ -4,6 +4,47 @@ All notable changes to this project.
 Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 version scheme is [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Reusable native static-analysis snapshots, bounded multi-section decoding,
+  per-function pseudocode, explicit diagnostics, and a static JSON CLI example.
+- Immutable desktop sessions with bounded background workers/cache, reliable
+  selected-function navigation, and serialized/coalesced frontend static requests.
+- Actual Python/Rust PE and detector comparisons on shared generated fixtures;
+  parser/CFG/budget/identity/persistence regressions and frontend state tests.
+- Repeatable local quality gates with exact command/output/exit evidence.
+- Supported native `aletheia` CLI binary sharing one implementation with the
+  `analyze_static` example, plus bounded `--batch` analysis of a directory with
+  a versioned envelope, per-item outcomes, explicit truncation, and documented
+  exit codes. See [native analysis](docs/native-analysis.md#native-cli).
+
+### Fixed
+
+- Truncated Rust PE header panics, file-backed RVA bounds, excessive import walks,
+  architecture dispatch, entropy tie witnesses, and detector arithmetic overflow.
+- Decoder invalid-byte resynchronization, indirect-jump termination, CFG gaps,
+  malformed instruction hex, and post-allocation-only instruction limits.
+- Stale analysis/dynamic results, inconsistent function-address bases, and
+  JavaScript rounding of unsupported image/external target addresses.
+- Python project atomic saves, schema validation, retained sample identity,
+  unpack-reference lengths, duplicate records, and bounded identity checks.
+
+### Compatibility
+
+- Win64 integer IR schema 2: `shift.count` is a bare integer for an immediate
+  (as in schema 1) or `"cl"`; `shift.operator` adds `rotate_left` and
+  `rotate_right`; `bit_not` gains an optional `operator` (`"byte_swap"` for
+  BSWAP). CDQE and CWDE lift as sign-extending moves. Schema-1 IR still reads
+  and evaluates unchanged, and immediate-shift fingerprints are unchanged.
+- Native desktop/CLI input limit is now 128 MiB; instruction analysis explicitly
+  supports x86/x64. See [native analysis](docs/native-analysis.md) for full limits.
+- Python architecture names and whole-file entropy now match Rust. Schema-1
+  project documents accept an optional `errors` map and reject malformed records.
+- The Rust decompiler remains lightweight; full SSA/type recovery and persistent
+  native GUI projects remain roadmap milestones, not completed capabilities.
+
 ## [0.2.0] – 2026-08-31
 
 The Rust + Tauri workbench release. The Python engine is still the reference

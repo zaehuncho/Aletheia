@@ -1,0 +1,272 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_xxhash@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "XXH_versionNumber",
+      "rva": 6784,
+      "chunks": [
+        {
+          "start": 6784,
+          "size": 6
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 216
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_createState",
+      "rva": 4368,
+      "chunks": [
+        {
+          "start": 4368,
+          "size": 10
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_freeState",
+      "rva": 4624,
+      "chunks": [
+        {
+          "start": 4624,
+          "size": 16
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_copyState",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 23
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_reset",
+      "rva": 4640,
+      "chunks": [
+        {
+          "start": 4640,
+          "size": 50
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_update",
+      "rva": 4704,
+      "chunks": [
+        {
+          "start": 4704,
+          "size": 466
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_digest",
+      "rva": 4384,
+      "chunks": [
+        {
+          "start": 4384,
+          "size": 74
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH32_canonicalFromHash",
+      "rva": 4320,
+      "chunks": [
+        {
+          "start": 4320,
+          "size": 5
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64",
+      "rva": 5184,
+      "chunks": [
+        {
+          "start": 5184,
+          "size": 384
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_createState",
+      "rva": 5648,
+      "chunks": [
+        {
+          "start": 5648,
+          "size": 10
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_freeState",
+      "rva": 6192,
+      "chunks": [
+        {
+          "start": 6192,
+          "size": 16
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_copyState",
+      "rva": 5584,
+      "chunks": [
+        {
+          "start": 5584,
+          "size": 49
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_reset",
+      "rva": 6208,
+      "chunks": [
+        {
+          "start": 6208,
+          "size": 86
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_update",
+      "rva": 6304,
+      "chunks": [
+        {
+          "start": 6304,
+          "size": 478
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_digest",
+      "rva": 5664,
+      "chunks": [
+        {
+          "start": 5664,
+          "size": 271
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "XXH64_canonicalFromHash",
+      "rva": 5568,
+      "chunks": [
+        {
+          "start": 5568,
+          "size": 7
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

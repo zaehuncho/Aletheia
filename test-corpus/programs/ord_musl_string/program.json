@@ -1,0 +1,1084 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_musl_string",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_musl_string/src/bcopy.c",
+    "test-corpus/programs/ord_musl_string/src/bzero.c",
+    "test-corpus/programs/ord_musl_string/src/memccpy.c",
+    "test-corpus/programs/ord_musl_string/src/memchr.c",
+    "test-corpus/programs/ord_musl_string/src/memcmp.c",
+    "test-corpus/programs/ord_musl_string/src/memcpy.c",
+    "test-corpus/programs/ord_musl_string/src/memmem.c",
+    "test-corpus/programs/ord_musl_string/src/memmove.c",
+    "test-corpus/programs/ord_musl_string/src/mempcpy.c",
+    "test-corpus/programs/ord_musl_string/src/memrchr.c",
+    "test-corpus/programs/ord_musl_string/src/memset.c",
+    "test-corpus/programs/ord_musl_string/src/stpcpy.c",
+    "test-corpus/programs/ord_musl_string/src/stpncpy.c",
+    "test-corpus/programs/ord_musl_string/src/strcasecmp.c",
+    "test-corpus/programs/ord_musl_string/src/strcasestr.c",
+    "test-corpus/programs/ord_musl_string/src/strcat.c",
+    "test-corpus/programs/ord_musl_string/src/strchr.c",
+    "test-corpus/programs/ord_musl_string/src/strchrnul.c",
+    "test-corpus/programs/ord_musl_string/src/strcmp.c",
+    "test-corpus/programs/ord_musl_string/src/strcpy.c",
+    "test-corpus/programs/ord_musl_string/src/strcspn.c",
+    "test-corpus/programs/ord_musl_string/src/strdup.c",
+    "test-corpus/programs/ord_musl_string/src/strlcat.c",
+    "test-corpus/programs/ord_musl_string/src/strlcpy.c",
+    "test-corpus/programs/ord_musl_string/src/strlen.c",
+    "test-corpus/programs/ord_musl_string/src/strncasecmp.c",
+    "test-corpus/programs/ord_musl_string/src/strncat.c",
+    "test-corpus/programs/ord_musl_string/src/strncmp.c",
+    "test-corpus/programs/ord_musl_string/src/strncpy.c",
+    "test-corpus/programs/ord_musl_string/src/strndup.c",
+    "test-corpus/programs/ord_musl_string/src/strnlen.c",
+    "test-corpus/programs/ord_musl_string/src/strpbrk.c",
+    "test-corpus/programs/ord_musl_string/src/strrchr.c",
+    "test-corpus/programs/ord_musl_string/src/strsep.c",
+    "test-corpus/programs/ord_musl_string/src/strspn.c",
+    "test-corpus/programs/ord_musl_string/src/strstr.c",
+    "test-corpus/programs/ord_musl_string/src/strtok.c",
+    "test-corpus/programs/ord_musl_string/src/strtok_r.c",
+    "test-corpus/programs/ord_musl_string/src/strverscmp.c",
+    "test-corpus/programs/ord_musl_string/src/swab.c",
+    "test-corpus/programs/ord_musl_string/exports.c",
+    "test-corpus/programs/ord_musl_string/shim/endian.h",
+    "test-corpus/programs/ord_musl_string/shim/prelude.h",
+    "test-corpus/programs/ord_musl_string/shim/strings.h",
+    "test-corpus/programs/ord_musl_string/shim/unistd.h"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "musl_bcopy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/bcopy.c",
+        "line": 5
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_bzero",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/bzero.c",
+        "line": 5
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memccpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memccpy.c",
+        "line": 10
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memchr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memchr.c",
+        "line": 11
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memcmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memcmp.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memcpy.c",
+        "line": 5
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memmem",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memmem.c",
+        "line": 129
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memmove",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memmove.c",
+        "line": 9
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_mempcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/mempcpy.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl___memrchr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memrchr.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_memset",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/memset.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl___stpcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/stpcpy.c",
+        "line": 10
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl___stpncpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/stpncpy.c",
+        "line": 10
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcasecmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcasecmp.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcasestr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcasestr.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcat",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcat.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strchr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strchr.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl___strchrnul",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strchrnul.c",
+        "line": 10
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcmp.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcpy.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strcspn",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strcspn.c",
+        "line": 6
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strdup",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strdup.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strlcat",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strlcat.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strlcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strlcpy.c",
+        "line": 11
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strlen",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strlen.c",
+        "line": 10
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strncasecmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strncasecmp.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strncat",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strncat.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strncmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strncmp.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strncpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strncpy.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strndup",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strndup.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strnlen",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strnlen.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strpbrk",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strpbrk.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strrchr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strrchr.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strsep",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strsep.c",
+        "line": 4
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strspn",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strspn.c",
+        "line": 6
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strstr",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strstr.c",
+        "line": 138
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strtok",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strtok.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strtok_r",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strtok_r.c",
+        "line": 3
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_strverscmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/strverscmp.c",
+        "line": 5
+      },
+      "family": "string"
+    },
+    {
+      "name": "musl_swab",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_string/upstream/swab.c",
+        "line": 3
+      },
+      "family": "string"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "musl 1.2.5 src/string, the non-wide files (vendored byte for byte, MIT), one wrapper per selected file under shim/prelude.h, which renames every selected function to musl_<name> (so no definition collides with an MSVC intrinsic or C runtime declaration, and MSVC's loop-to-memset rewrite calls the C runtime's memset, never musl's) and declares each with musl's prototype; shim/strings.h, unistd.h, and endian.h stand in for headers MSVC lacks. bcmp.c, index.c, rindex.c (forwarders), explicit_bzero.c (GNU asm), strerror_r.c, and strsignal.c (locale message tables) have no wrapper. strdup and strndup call malloc; strcasecmp, strncasecmp, strcasestr, and strverscmp call the C runtime's tolower or isdigit. Exports are listed in exports.c."
+}

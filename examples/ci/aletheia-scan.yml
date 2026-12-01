@@ -1,0 +1,73 @@
+name: Aletheia static analysis
+
+# Template until the Windows CLI archive and static hardening command ship.
+on:
+  workflow_dispatch:
+    inputs:
+      cli_tag:
+        description: Aletheia release tag
+        required: true
+        type: string
+      cli_archive:
+        description: Windows CLI ZIP filename from that release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify release CLI
+        id: verify
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLI_TAG: ${{ inputs.cli_tag }}
+          CLI_ARCHIVE: ${{ inputs.cli_archive }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:CLI_TAG -cnotmatch '^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') {
+            throw 'Use an Aletheia release tag such as v1.0.0'
+          }
+          if ($env:CLI_ARCHIVE -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$') {
+            throw 'Use the exact CLI ZIP filename from the release'
+          }
+          $download = Join-Path $env:RUNNER_TEMP 'aletheia-download'
+          $repo = 'zaehuncho/Aletheia'
+          gh release download $env:CLI_TAG --repo $repo --dir $download `
+            --pattern $env:CLI_ARCHIVE --pattern SHA256SUMS.txt --pattern build-provenance.sigstore.json
+          if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
+          $archive = Join-Path $download $env:CLI_ARCHIVE
+          $pattern = '^([0-9a-fA-F]{64})  ' + [regex]::Escape($env:CLI_ARCHIVE) + '$'
+          $rows = @(Select-String -LiteralPath (Join-Path $download 'SHA256SUMS.txt') -Pattern $pattern)
+          if ($rows.Count -ne 1) { throw 'Expected one checksum for the CLI archive' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $rows[0].Matches[0].Groups[1].Value) {
+            throw 'CLI archive SHA-256 mismatch'
+          }
+          gh attestation verify $archive --repo $repo `
+            --bundle (Join-Path $download 'build-provenance.sigstore.json') `
+            --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$env:CLI_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'CLI attestation failed' }
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+      - name: Check verified CLI
+        shell: pwsh
+        env:
+          VERIFIED_ARCHIVE: ${{ steps.verify.outputs.archive }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tools = Join-Path $env:RUNNER_TEMP 'aletheia-cli'
+          Expand-Archive -LiteralPath $env:VERIFIED_ARCHIVE -DestinationPath $tools
+          $cli = Join-Path $tools 'aletheia.exe'
+          if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'CLI archive is missing aletheia.exe' }
+          & $cli --help
+          if ($LASTEXITCODE -ne 0) { throw 'Verified CLI failed its smoke test' }
+          # T16-M15 adds the static report command once T20 publishes it.

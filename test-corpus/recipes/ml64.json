@@ -1,0 +1,22 @@
+{
+  "format": "aletheia.recipe",
+  "version": 1,
+  "id": "ml64",
+  "tier": "A",
+  "target": {
+    "format": "pe",
+    "arch": "x64"
+  },
+  "toolchain": {
+    "kind": "ml64",
+    "min_version": "14.44",
+    "flags": [
+      "/nologo",
+      "/c"
+    ]
+  },
+  "deterministic": true,
+  "produces_pdb": false,
+  "needs_network": false,
+  "notes": "MASM x64 (ml64) into an import-free /NOENTRY DLL, as build_masm_fixture in rust/test-support/msvc.rs. Link: /DLL /NOENTRY /NODEFAULTLIB /MACHINE:X64 /INCREMENTAL:NO /NOIMPLIB /Brepro /MAP. min_version is the MSVC toolset recorded on the development machine (14.44.35207), not a verified minimum. Whether /Brepro with a fixed build directory gives byte-identical output is not verified yet; T17-M2 demotes the recipe with a recorded reason if two clean builds differ."
+}

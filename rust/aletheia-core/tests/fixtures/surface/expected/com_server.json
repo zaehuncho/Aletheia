@@ -1,0 +1,138 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "com_server.cpp",
+  "accepted_by": ["T20-M4"],
+  "notes": "In-process COM server in plain C++ with RTTI. Functions are named by their MSVC-decorated public names, which resolve through the build's PDB publics; each vtable's slots are listed in slot order, slot 0 first. The IFixtureConfig vtable of FixtureWidget reaches IUnknown through this-adjusting thunks (W7 in the decorated name). CLSID and IID compares in DllGetClassObject and QueryInterface are inlined two 8-byte compares, which M4 labels heuristic.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": false, "compiler_flags": ["/GR"]},
+  "builds": ["/Od", "/O2"],
+  "target_kind": "UserDll",
+  "imports": {},
+  "exports": ["DllCanUnloadNow", "DllGetClassObject"],
+  "server": {"class_object_export": "DllGetClassObject", "unload_export": "DllCanUnloadNow", "guid_compare": "inline_two_u64", "label": "Heuristic"},
+  "interfaces": [
+    {"name": "IUnknown", "iid": "00000000-0000-0000-c000-000000000046", "system": true, "methods": ["QueryInterface", "AddRef", "Release"]},
+    {"name": "IClassFactory", "iid": "00000001-0000-0000-c000-000000000046", "system": true, "methods": ["QueryInterface", "AddRef", "Release", "CreateInstance", "LockServer"]},
+    {"name": "IFixtureWidget", "iid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10201", "system": false, "methods": ["QueryInterface", "AddRef", "Release", "SetSize", "GetArea"]},
+    {"name": "IFixtureConfig", "iid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10202", "system": false, "methods": ["QueryInterface", "AddRef", "Release", "SetOption", "GetOption", "Reset"]},
+    {"name": "IFixtureGauge", "iid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10203", "system": false, "methods": ["QueryInterface", "AddRef", "Release", "Sample"]}
+  ],
+  "classes": [
+    {
+      "name": "FixtureWidget",
+      "clsid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10101",
+      "factory": {
+        "rtti_type": ".?AVWidgetFactory@@",
+        "create_instance": "?CreateInstance@WidgetFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+        "vtables": [
+          {
+            "interface": "IClassFactory",
+            "object_offset": 0,
+            "slots": [
+              "?QueryInterface@WidgetFactory@@UEAAJAEBUGuid@@PEAPEAX@Z",
+              "?AddRef@WidgetFactory@@UEAAIXZ",
+              "?Release@WidgetFactory@@UEAAIXZ",
+              "?CreateInstance@WidgetFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+              "?LockServer@WidgetFactory@@UEAAJH@Z"
+            ]
+          }
+        ]
+      },
+      "object": {
+        "rtti_type": ".?AVFixtureWidget@@",
+        "interfaces": ["IUnknown", "IFixtureWidget", "IFixtureConfig"],
+        "vtables": [
+          {
+            "interface": "IFixtureWidget",
+            "object_offset": 0,
+            "slots": [
+              "?QueryInterface@FixtureWidget@@UEAAJAEBUGuid@@PEAPEAX@Z",
+              "?AddRef@FixtureWidget@@UEAAIXZ",
+              "?Release@FixtureWidget@@UEAAIXZ",
+              "?SetSize@FixtureWidget@@UEAAJII@Z",
+              "?GetArea@FixtureWidget@@UEAAJPEA_K@Z"
+            ]
+          },
+          {
+            "interface": "IFixtureConfig",
+            "object_offset": 8,
+            "slots": [
+              "?QueryInterface@FixtureWidget@@W7EAAJAEBUGuid@@PEAPEAX@Z",
+              "?AddRef@FixtureWidget@@W7EAAIXZ",
+              "?Release@FixtureWidget@@W7EAAIXZ",
+              "?SetOption@FixtureWidget@@UEAAJII@Z",
+              "?GetOption@FixtureWidget@@UEAAJIPEAI@Z",
+              "?Reset@FixtureWidget@@UEAAJXZ"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "FixtureGauge",
+      "clsid": "6c1e0d3a-7b42-4f0e-9a51-3e2d00a10102",
+      "factory": {
+        "rtti_type": ".?AVGaugeFactory@@",
+        "create_instance": "?CreateInstance@GaugeFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+        "vtables": [
+          {
+            "interface": "IClassFactory",
+            "object_offset": 0,
+            "slots": [
+              "?QueryInterface@GaugeFactory@@UEAAJAEBUGuid@@PEAPEAX@Z",
+              "?AddRef@GaugeFactory@@UEAAIXZ",
+              "?Release@GaugeFactory@@UEAAIXZ",
+              "?CreateInstance@GaugeFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+              "?LockServer@GaugeFactory@@UEAAJH@Z"
+            ]
+          }
+        ]
+      },
+      "object": {
+        "rtti_type": ".?AVFixtureGauge@@",
+        "interfaces": ["IUnknown", "IFixtureGauge"],
+        "vtables": [
+          {
+            "interface": "IFixtureGauge",
+            "object_offset": 0,
+            "slots": [
+              "?QueryInterface@FixtureGauge@@UEAAJAEBUGuid@@PEAPEAX@Z",
+              "?AddRef@FixtureGauge@@UEAAIXZ",
+              "?Release@FixtureGauge@@UEAAIXZ",
+              "?Sample@FixtureGauge@@UEAAJPEAI@Z"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "functions": [
+    "?AddRef@FixtureGauge@@UEAAIXZ",
+    "?AddRef@FixtureWidget@@UEAAIXZ",
+    "?AddRef@FixtureWidget@@W7EAAIXZ",
+    "?AddRef@GaugeFactory@@UEAAIXZ",
+    "?AddRef@WidgetFactory@@UEAAIXZ",
+    "?CreateInstance@GaugeFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+    "?CreateInstance@WidgetFactory@@UEAAJPEAUIUnknown@@AEBUGuid@@PEAPEAX@Z",
+    "?GetArea@FixtureWidget@@UEAAJPEA_K@Z",
+    "?GetOption@FixtureWidget@@UEAAJIPEAI@Z",
+    "?LockServer@GaugeFactory@@UEAAJH@Z",
+    "?LockServer@WidgetFactory@@UEAAJH@Z",
+    "?QueryInterface@FixtureGauge@@UEAAJAEBUGuid@@PEAPEAX@Z",
+    "?QueryInterface@FixtureWidget@@UEAAJAEBUGuid@@PEAPEAX@Z",
+    "?QueryInterface@FixtureWidget@@W7EAAJAEBUGuid@@PEAPEAX@Z",
+    "?QueryInterface@GaugeFactory@@UEAAJAEBUGuid@@PEAPEAX@Z",
+    "?QueryInterface@WidgetFactory@@UEAAJAEBUGuid@@PEAPEAX@Z",
+    "?Release@FixtureGauge@@UEAAIXZ",
+    "?Release@FixtureWidget@@UEAAIXZ",
+    "?Release@FixtureWidget@@W7EAAIXZ",
+    "?Release@GaugeFactory@@UEAAIXZ",
+    "?Release@WidgetFactory@@UEAAIXZ",
+    "?Reset@FixtureWidget@@UEAAJXZ",
+    "?Sample@FixtureGauge@@UEAAJPEAI@Z",
+    "?SetOption@FixtureWidget@@UEAAJII@Z",
+    "?SetSize@FixtureWidget@@UEAAJII@Z",
+    "DllCanUnloadNow",
+    "DllGetClassObject"
+  ]
+}

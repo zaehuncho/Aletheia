@@ -17,47 +17,79 @@ Four crude, tool-invariant scalars per variant:
                               (typically only ``LoadLibrary``/``GetProcAddress``);
                               on-disk IAT rebuild from a live-process dump is
                               out of scope for this harness.
-* ``n_decompiled_bytes``   -- sum of ``len(DecompiledFunction.source)`` across
+* ``n_decompiled_chars``   -- sum of ``len(DecompiledFunction.source)`` across
                               every recovered function that decompiles inside
-                              the per-function timeout. CHARACTER count, not a
-                              semantic-fidelity score -- a bigger number is
-                              not by itself "better decompilation".
+                              the per-function timeout. A CHARACTER count (a
+                              size, not a semantic-fidelity score) -- a bigger
+                              number is not by itself "better decompilation".
+                              The JSON report also carries the same value as
+                              the deprecated ``n_decompiled_bytes`` key for one
+                              release.
 * ``unpack_ok``            -- did ``aletheia.unpack.run_unpack`` reach a
-                              candidate OEP on this variant? None for the raw
-                              baseline (never run), True/False for packed
-                              variants.
+                              candidate OEP on this variant? None when the
+                              unpack never ran: always for the raw baseline,
+                              and for packed variants unless host execution
+                              was opted into (see below). True/False only for
+                              a packed variant that was actually executed.
 
-The per-packer ``summary`` ratio is ``(fns + imports + decomp_bytes)`` on the
+The per-packer ``summary`` ratio is ``(fns + imports + decomp_chars)`` on the
 packed variant divided by the same sum on raw. A packer whose ratio is 1.0 is
 transparent (Aletheia sees just as much as it does on the original); a ratio
 near 0 means the packer hid most of the file from static analysis; a big
 ``unpack_ok=True`` alongside a low ratio is the harness's honest picture of
 "static coverage is gone, dynamic recovery finds the entry".
 
+Host execution of packed variants (tier B)
+------------------------------------------
+A packed variant carries a third-party runtime stub (UPX, MPRESS, Lethe, ...),
+so ``run_unpack`` would launch that stub on the machine running the benchmark.
+That is off by default and never forbidden outright:
+
+* Default: packed variants are analyzed statically only. Each packed row
+  records ``unpack_ok=None`` and ``unpack_skipped`` set to
+  :data:`UNPACK_SKIP_NOT_ENABLED`.
+* ``tier_b_on_host=True`` (``--tier-b-on-host`` on the command line) on a
+  non-CI host: one warning (:data:`TIER_B_HOST_WARNING`) is printed to stderr
+  before the first unpack and appended to the report's ``warnings``, each
+  packed variant is unpacked once on this machine, and its row records
+  ``unpack_host_executed=True``.
+* On CI (``ci=True``, or ``ci=None`` with a truthy ``CI`` variable in the
+  environment) the opt-in is ignored and the skip reads
+  :data:`UNPACK_SKIP_HOSTED_CI`. Hosted CI for this repository never executes a
+  third-party runtime stub.
+
+The decision is the pure :func:`tier_b_policy`. ``ci=None`` reads ``CI`` from
+the ``environ`` mapping a caller passes to :func:`benchmark` or ``_main``, and
+from the process environment (``os.environ``) when none is passed, so tests
+never set environment variables. The raw baseline is never executed in any
+mode.
+
 Bounds
 ------
 * Decompile per function is timeout-guarded (a threaded worker with a join
   deadline) so a runaway decompile doesn't hang the whole benchmark.
-* Unpack is single-stepped and gets a ``max_steps`` budget -- documented in
-  ``aletheia.unpack``; on an ordinary program it would step forever otherwise.
+* Unpack (opt-in only) is single-stepped and gets a ``max_steps`` budget --
+  documented in ``aletheia.unpack``; on an ordinary program it would step
+  forever otherwise.
 * Everything is stdlib -- ``subprocess`` / ``pathlib`` / ``hashlib`` / ``shutil``.
 
-Only the RAW path is tested off-Windows-toolchain: the packers themselves are
-graceful about being absent (see ``packers.py``); the runner just records a
-warning and skips their rows.
+The packers themselves are graceful about being absent (see ``packers.py``);
+the runner just records a warning and skips their rows.
 """
 from __future__ import annotations
 
+import collections.abc as _abc
 import copy
 import datetime as _dt
 import hashlib
 import json
+import os
 import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Mapping, Optional
 
 # Re-use tools.benchmark.packers no matter how the harness is imported. Prefer
 # the package-qualified path (tools.benchmark.packers) so the runner works when
@@ -71,6 +103,68 @@ except ImportError:  # pragma: no cover - script-mode fallback
 Packer = _packers_mod.Packer
 ALL_PACKERS = _packers_mod.ALL_PACKERS
 get_packer = _packers_mod.get_packer
+
+
+# ===========================================================================
+# tier B host-execution policy
+# ===========================================================================
+TIER_B_HOST_FLAG = "--tier-b-on-host"
+# Printed once to stderr before the first packed variant runs on this machine,
+# and recorded verbatim in ``BenchmarkReport.warnings``.
+TIER_B_HOST_WARNING = (
+    f"{TIER_B_HOST_FLAG}: runs each packed variant on this machine; "
+    "not recommended")
+# ``PackerRun.unpack_skipped`` values.
+UNPACK_SKIP_NOT_ENABLED = "tier B host execution not enabled"
+UNPACK_SKIP_HOSTED_CI = "hosted CI does not execute tier B"
+
+# ``CI`` values that mean "not CI". Anything else that is set (``true``, ``1``,
+# ``yes``, a provider name, ...) counts as CI, so an unusual spelling errs
+# towards skipping rather than executing.
+_CI_FALSE_VALUES = frozenset({"", "0", "false", "no", "off"})
+
+
+@dataclass(frozen=True)
+class TierBDecision:
+    """Outcome of :func:`tier_b_policy` for one benchmark run.
+
+    ``execute`` is True only when packed variants may run on this host; then
+    ``warning`` carries the text to print before the first run. Otherwise
+    ``skip_reason`` is the value recorded in ``PackerRun.unpack_skipped``."""
+
+    execute: bool
+    skip_reason: Optional[str] = None
+    warning: Optional[str] = None
+
+
+def tier_b_policy(opt_in: bool, ci: bool) -> TierBDecision:
+    """Decide whether packed (tier B) variants run on this host.
+
+    Only ``(opt_in=True, ci=False)`` executes, and it carries the warning.
+    Without the opt-in the skip reads :data:`UNPACK_SKIP_NOT_ENABLED`; with the
+    opt-in on CI it is ignored and the skip reads :data:`UNPACK_SKIP_HOSTED_CI`.
+    Pure: reads no environment."""
+    if not opt_in:
+        return TierBDecision(execute=False, skip_reason=UNPACK_SKIP_NOT_ENABLED)
+    if ci:
+        return TierBDecision(execute=False, skip_reason=UNPACK_SKIP_HOSTED_CI)
+    return TierBDecision(execute=True, warning=TIER_B_HOST_WARNING)
+
+
+def ci_from_environ(environ: Mapping[str, str]) -> bool:
+    """True when ``environ`` says this is a CI run (``CI`` set to anything
+    other than an empty or explicit false value)."""
+    value = environ.get("CI")
+    if value is None:
+        return False
+    return value.strip().lower() not in _CI_FALSE_VALUES
+
+
+def _default_ci(environ: Optional[Mapping[str, str]] = None) -> bool:
+    """CI detection used when ``benchmark(ci=None)``: :func:`ci_from_environ`
+    over ``environ``, or over the process environment (``os.environ``) when
+    ``environ`` is None. Tests pass a mapping instead of setting a variable."""
+    return ci_from_environ(os.environ if environ is None else environ)
 
 
 # ===========================================================================
@@ -89,10 +183,21 @@ class PackerRun:
     aletheia_verdict: str
     n_functions: int
     n_imports_resolved: int
-    n_decompiled_bytes: int
-    unpack_ok: Optional[bool]           # None for raw (never attempted)
+    n_decompiled_chars: int             # characters of pseudo-C (a size count)
+    unpack_ok: Optional[bool]           # None when no unpack ran
     unpack_oep: Optional[int]
     aletheia_seconds: float             # wall clock of the full pipeline
+    # Why a packed variant was not executed (None for raw, pack failures, and
+    # variants that did run).
+    unpack_skipped: Optional[str] = None
+    # True when the harness ran ``run_unpack`` on this variant on this host.
+    unpack_host_executed: bool = False
+
+    @property
+    def n_decompiled_bytes(self) -> int:
+        """Deprecated alias of ``n_decompiled_chars`` (it was always a
+        character count). Kept for one release."""
+        return self.n_decompiled_chars
 
 
 @dataclass
@@ -244,10 +349,18 @@ def _try_unpack(packed_path: Path) -> tuple[Optional[bool], Optional[int]]:
 # one row: pack -> analyze -> measure
 # ===========================================================================
 def _analyze_one(packer: Packer, input_path: Path, work_dir: Path,
-                 decompile: bool, do_unpack: bool) -> PackerRun:
+                 decompile: bool, do_unpack: bool,
+                 unpack_skipped: Optional[str] = None,
+                 before_unpack: Optional[Callable[[], None]] = None) -> PackerRun:
     """Pack the input with ``packer`` into ``work_dir`` and run the full
     pipeline. Returns the ``PackerRun`` row (never raises: every stage is
-    guarded and records its failure on the row instead)."""
+    guarded and records its failure on the row instead).
+
+    ``do_unpack`` runs ``_try_unpack`` on the packed file -- that EXECUTES it
+    on this host, so the caller sets it only when :func:`tier_b_policy` allows.
+    ``before_unpack`` is called right before that run (the warning hook).
+    When ``do_unpack`` is False, ``unpack_skipped`` is recorded on a packed
+    row (None for the raw baseline, which is never attempted)."""
     packed_path = work_dir / f"{input_path.stem}.{packer.name}{input_path.suffix or '.bin'}"
 
     # -- 1. pack (or copy for raw) -----------------------------------------
@@ -256,12 +369,13 @@ def _analyze_one(packer: Packer, input_path: Path, work_dir: Path,
     pack_seconds = time.perf_counter() - t0
 
     if not ok:
+        # No variant exists, so nothing could be executed or skipped.
         return PackerRun(
             packer_name=packer.name, input_path=input_path,
             packed_path=packed_path, packed_size=0,
             pack_seconds=pack_seconds, pack_error=err or "pack failed",
             aletheia_verdict="", n_functions=0, n_imports_resolved=0,
-            n_decompiled_bytes=0, unpack_ok=None, unpack_oep=None,
+            n_decompiled_chars=0, unpack_ok=None, unpack_oep=None,
             aletheia_seconds=0.0)
 
     try:
@@ -276,7 +390,7 @@ def _analyze_one(packer: Packer, input_path: Path, work_dir: Path,
     verdict_str = ""
     n_fns = 0
     n_imports = 0
-    n_bytes = 0
+    n_chars = 0
     try:
         proj = Project.from_pe(str(packed_path))
         if proj.verdict is not None:
@@ -285,25 +399,33 @@ def _analyze_one(packer: Packer, input_path: Path, work_dir: Path,
         if proj.pe is not None:
             n_imports = int(getattr(proj.pe, "import_func_count", 0))
         if decompile:
-            n_bytes = _sum_decompiled_bytes(proj)
+            n_chars = _sum_decompiled_bytes(proj)
     except Exception as exc:  # noqa: BLE001 - benchmark must not crash on one bad file
         verdict_str = f"(pipeline error: {exc!r})"
     aletheia_seconds = time.perf_counter() - t0
 
-    # -- 3. optional dynamic unpack (skipped for raw) ----------------------
+    # -- 3. dynamic unpack: host execution, opt-in only, never for raw -----
     unpack_ok: Optional[bool] = None
     unpack_oep: Optional[int] = None
+    host_executed = False
+    skipped: Optional[str] = None
     if do_unpack:
+        if before_unpack is not None:
+            before_unpack()
+        host_executed = True
         unpack_ok, unpack_oep = _try_unpack(packed_path)
+    else:
+        skipped = unpack_skipped
 
     return PackerRun(
         packer_name=packer.name, input_path=input_path,
         packed_path=packed_path, packed_size=packed_size,
         pack_seconds=pack_seconds, pack_error=None,
         aletheia_verdict=verdict_str, n_functions=n_fns,
-        n_imports_resolved=n_imports, n_decompiled_bytes=n_bytes,
+        n_imports_resolved=n_imports, n_decompiled_chars=n_chars,
         unpack_ok=unpack_ok, unpack_oep=unpack_oep,
-        aletheia_seconds=aletheia_seconds)
+        aletheia_seconds=aletheia_seconds,
+        unpack_skipped=skipped, unpack_host_executed=host_executed)
 
 
 # ===========================================================================
@@ -326,20 +448,53 @@ def _select_packers(requested: Optional[List[str]]) -> List[str]:
 
 def benchmark(input_path: str, packers: Optional[List[str]] = None,
               out_dir: Optional[str] = None,
-              decompile: bool = True) -> BenchmarkReport:
+              decompile: bool = True,
+              tier_b_on_host: bool = False,
+              ci: Optional[bool] = None,
+              environ: Optional[Mapping[str, str]] = None) -> BenchmarkReport:
     """Run the benchmark and return the report.
 
     ``input_path`` is packed once per requested packer and then re-analyzed.
     The ``raw`` baseline is always the first row. If ``out_dir`` is given the
     report is written to ``benchmark_report.json`` and ``benchmark_report.md``
     inside it. ``decompile=False`` skips the (relatively expensive)
-    per-function decompile step and reports ``n_decompiled_bytes=0``."""
+    per-function decompile step and reports ``n_decompiled_chars=0``.
+
+    Packed variants are analyzed statically only unless ``tier_b_on_host`` is
+    True, which runs each one on this host after a warning (not recommended).
+    ``ci`` says whether this is a CI run, where the opt-in is ignored; None
+    reads the ``CI`` variable of ``environ``, which defaults to the process
+    environment (``os.environ``) and is not consulted when ``ci`` is given.
+    ``tier_b_on_host`` and ``ci`` must be real bools so a stray truthy value
+    cannot enable host execution."""
+    if not isinstance(tier_b_on_host, bool):
+        raise TypeError(f"tier_b_on_host must be a bool, not {type(tier_b_on_host).__name__}")
+    if ci is not None and not isinstance(ci, bool):
+        raise TypeError(f"ci must be a bool or None, not {type(ci).__name__}")
+    if environ is not None and not isinstance(environ, _abc.Mapping):
+        raise TypeError(f"environ must be a mapping or None, not {type(environ).__name__}")
     in_path = Path(input_path).resolve()
     if not in_path.is_file():
         raise FileNotFoundError(f"input PE not found: {in_path}")
 
     warnings: List[str] = []
     packer_names = _select_packers(packers)
+
+    is_ci = _default_ci(environ) if ci is None else ci
+    decision = tier_b_policy(tier_b_on_host, is_ci)
+    if tier_b_on_host and not decision.execute:
+        warnings.append(f"{TIER_B_HOST_FLAG} ignored: {decision.skip_reason}")
+
+    warned: List[bool] = [False]
+
+    def _warn_before_host_run() -> None:
+        # Once per benchmark, immediately before the first packed variant runs.
+        if warned[0] or decision.warning is None:
+            return
+        warned[0] = True
+        sys.stderr.write(f"warning: {decision.warning}\n")
+        sys.stderr.flush()
+        warnings.append(decision.warning)
 
     # Work dir: either <out_dir>/packed/ if the caller wants results kept, or a
     # sibling of the input for the transient run. We DO write next to the input
@@ -367,13 +522,16 @@ def benchmark(input_path: str, packers: Optional[List[str]] = None,
             warnings.append(f"{name}: skipped (tool not available)")
             continue
         runs.append(_analyze_one(packer, in_path, work_dir,
-                                 decompile=decompile, do_unpack=True))
+                                 decompile=decompile,
+                                 do_unpack=decision.execute,
+                                 unpack_skipped=decision.skip_reason,
+                                 before_unpack=_warn_before_host_run))
         if runs[-1].pack_error:
             warnings.append(f"{name}: pack failed: {runs[-1].pack_error}")
 
     # -- summary: per-packer recovery ratio vs raw ------------------------
     def _score(r: PackerRun) -> float:
-        return float(r.n_functions + r.n_imports_resolved + r.n_decompiled_bytes)
+        return float(r.n_functions + r.n_imports_resolved + r.n_decompiled_chars)
 
     raw_row = runs[0]
     raw_score = _score(raw_row) or 1.0                # avoid div-by-zero
@@ -402,10 +560,12 @@ def _fmt_secs(s: float) -> str:
     return f"{s:.1f}s"
 
 
-def _fmt_unpack(ok: Optional[bool]) -> str:
-    if ok is None:
+def _fmt_unpack(r: PackerRun) -> str:
+    if r.unpack_skipped is not None:
+        return "skip"
+    if r.unpack_ok is None:
         return "-"
-    return "OK" if ok else "FAIL"
+    return "OK" if r.unpack_ok else "FAIL"
 
 
 def render_markdown(report: BenchmarkReport) -> str:
@@ -428,22 +588,36 @@ def render_markdown(report: BenchmarkReport) -> str:
         lines.append(
             f"| {r.packer_name:<10} | {verdict:<29.29} "
             f"| {r.n_functions:>6d} | {r.n_imports_resolved:>7d} "
-            f"| {r.n_decompiled_bytes:>12d} "
-            f"| {_fmt_unpack(r.unpack_ok):^6} | {_fmt_secs(r.aletheia_seconds):>5} |")
+            f"| {r.n_decompiled_chars:>12d} "
+            f"| {_fmt_unpack(r):^6} | {_fmt_secs(r.aletheia_seconds):>5} |")
     lines.append("")
     lines.append("**Recovery ratio vs raw** (higher = Aletheia sees more of the packed file):")
     lines.append("")
     for name, ratio in report.summary.items():
         lines.append(f"- `{name}`: {ratio:.2%}")
+    skipped = [r for r in report.runs if r.unpack_skipped is not None]
+    if skipped:
+        lines.append("")
+        lines.append("**Unpack not run on this host:**")
+        for r in skipped:
+            lines.append(f"- `{r.packer_name}`: {r.unpack_skipped}")
+    executed = [r.packer_name for r in report.runs if r.unpack_host_executed]
+    if executed:
+        lines.append("")
+        lines.append(
+            "**Host execution:** "
+            + ", ".join(f"`{n}`" for n in executed)
+            + f" ran on this machine ({TIER_B_HOST_FLAG}); this report is local-only.")
     if report.warnings:
         lines.append("")
         lines.append("**Warnings:**")
         for w in report.warnings:
             lines.append(f"- {w}")
     lines.append("")
-    lines.append("_Recovery ratio = (functions + imports + decompiled bytes) / raw."
-                 " Decompiled bytes are characters of pseudo-C, not a semantic score."
-                 " Unpack = did `aletheia.unpack.run_unpack` reach a candidate OEP._")
+    lines.append("_Recovery ratio = (functions + imports + decompiled chars) / raw."
+                 " Decomp bytes counts characters of pseudo-C, not a semantic score."
+                 " Unpack = did `aletheia.unpack.run_unpack` reach a candidate OEP;"
+                 f" `skip` = packed variant not executed (opt in with {TIER_B_HOST_FLAG})._")
     return "\n".join(lines) + "\n"
 
 
@@ -462,7 +636,9 @@ def _report_to_json(report: BenchmarkReport) -> str:
         "runs": [
             {**asdict(r),
              "input_path": str(r.input_path),
-             "packed_path": str(r.packed_path)}
+             "packed_path": str(r.packed_path),
+             # Deprecated alias of n_decompiled_chars, kept for one release.
+             "n_decompiled_bytes": r.n_decompiled_chars}
             for r in report.runs
         ],
         "summary": report.summary,
@@ -482,36 +658,63 @@ def _write_report_files(report: BenchmarkReport, out_dir: Path) -> None:
 # ===========================================================================
 # CLI (invoked directly: python -m tools.benchmark.runner <input.exe> ...)
 # ===========================================================================
-def _main(argv: Optional[List[str]] = None) -> int:
+_USAGE = (
+    "usage: python -m tools.benchmark.runner <input.exe> "
+    "[--out DIR] [--packers upx,mpress,lethe] [--no-decompile] "
+    f"[{TIER_B_HOST_FLAG}]\n"
+    f"  {TIER_B_HOST_FLAG}  run each packed variant on this machine to unpack it\n"
+    "                    (not recommended; ignored when CI is set)\n")
+
+
+def _main(argv: Optional[List[str]] = None,
+          environ: Optional[Mapping[str, str]] = None) -> int:
+    """Command-line entry. ``environ`` is the environment CI detection reads
+    (the process environment when None), passed through to :func:`benchmark`."""
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
-        sys.stderr.write(
-            "usage: python -m tools.benchmark.runner <input.exe> "
-            "[--out DIR] [--packers upx,mpress,lethe] [--no-decompile]\n")
+        sys.stderr.write(_USAGE)
         return 2
 
     input_path = args[0]
     out_dir: Optional[str] = None
     packer_list: Optional[List[str]] = None
     decompile = True
+    tier_b_on_host = False
     i = 1
     while i < len(args):
         tok = args[i]
-        if tok == "--out":
-            out_dir = args[i + 1]
-            i += 2
-        elif tok == "--packers":
-            packer_list = [p.strip() for p in args[i + 1].split(",") if p.strip()]
-            i += 2
+        # ``--out DIR`` and ``--out=DIR`` (likewise ``--packers``).
+        name, eq, inline = tok.partition("=")
+        if name in ("--out", "--packers"):
+            if eq:
+                value = inline
+                i += 1
+            elif i + 1 < len(args):
+                value = args[i + 1]
+                i += 2
+            else:
+                sys.stderr.write(f"{name} needs a value\n")
+                return 2
+            if name == "--out":
+                if not value:
+                    sys.stderr.write("--out needs a non-empty directory\n")
+                    return 2
+                out_dir = value
+            else:
+                packer_list = [p.strip() for p in value.split(",") if p.strip()]
         elif tok == "--no-decompile":
             decompile = False
+            i += 1
+        elif tok == TIER_B_HOST_FLAG:
+            tier_b_on_host = True
             i += 1
         else:
             sys.stderr.write(f"unknown flag: {tok}\n")
             return 2
 
     report = benchmark(input_path, packers=packer_list,
-                       out_dir=out_dir, decompile=decompile)
+                       out_dir=out_dir, decompile=decompile,
+                       tier_b_on_host=tier_b_on_host, environ=environ)
     sys.stdout.write(render_markdown(report))
     return 0
 

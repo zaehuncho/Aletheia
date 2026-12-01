@@ -1,0 +1,9 @@
+{"format":"aletheia-native-project","schema_version":2,"sample_path":"C:/fixtures/synthetic.exe","sample_sha256":"28297e87c1341ae357e480af2fa0f83121c8a8fa1f12c9e80412c0cd655a055b","journal":[
+{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1","lamport":1,"parents":[],"key":{"kind":"actor","id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"value":{"display_name":"analyst-a"},"origin":{"kind":"manual"}},
+{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1","lamport":1,"parents":[],"key":{"kind":"actor","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"value":{"display_name":"analyst-b"},"origin":{"kind":"manual"}},
+{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2","lamport":2,"parents":[],"key":{"kind":"function_name","rva":4104},"value":{"name":"sub_1008"},"origin":{"kind":"manual"}},
+{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:3","lamport":3,"parents":[],"key":{"kind":"function_name","rva":8192},"value":{"name":"sub_2000"},"origin":{"kind":"manual"}},
+{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:2","lamport":4,"parents":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2"],"key":{"kind":"function_name","rva":4104},"value":{"name":"check_count"},"origin":{"kind":"manual"}},
+{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:3","lamport":5,"parents":[],"key":{"kind":"function_comment","rva":12288},"value":{"text":"Loop over entries."},"origin":{"kind":"manual"}},
+{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:4","lamport":6,"parents":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:3"],"key":{"kind":"function_name","rva":8192},"value":{"name":"parse_header"},"origin":{"kind":"manual"}}
+],"local":{"call_references":[],"function_visits":[],"recovered_artifacts":[]}}

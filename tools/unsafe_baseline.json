@@ -1,0 +1,72 @@
+{
+  "format": "aletheia-unsafe-inventory",
+  "schema_version": 1,
+  "files": {
+    "rust/aletheia-app/src-tauri/src/file_access.rs": {
+      "blocks": 2,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-app/src-tauri/src/static_worker/windows.rs": {
+      "blocks": 21,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/dynamic/win/process.rs": {
+      "blocks": 43,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/file_output.rs": {
+      "blocks": 1,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/ir/evaluate/estimate.rs": {
+      "blocks": 1,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/pe/metadata/authenticode/windows.rs": {
+      "blocks": 21,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/sym/solver/process.rs": {
+      "blocks": 14,
+      "functions": 0,
+      "impls": 0,
+      "externs": 0
+    },
+    "rust/aletheia-core/src/unpack.rs": {
+      "blocks": 59,
+      "functions": 2,
+      "impls": 0,
+      "externs": 1
+    },
+    "rust/aletheia-corpus/src/oracle/job.rs": {
+      "blocks": 5,
+      "functions": 0,
+      "impls": 0,
+      "externs": 1
+    },
+    "rust/aletheia-corpus/tests/memory.rs": {
+      "blocks": 2,
+      "functions": 2,
+      "impls": 1,
+      "externs": 0
+    },
+    "test-corpus/canary/src/main.rs": {
+      "blocks": 5,
+      "functions": 1,
+      "impls": 0,
+      "externs": 0
+    }
+  }
+}

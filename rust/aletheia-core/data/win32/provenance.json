@@ -1,0 +1,9 @@
+{
+  "package": "Microsoft.Windows.SDK.Win32Metadata",
+  "version": "71.0.45-preview",
+  "winmd_sha256": "b9e476a81e14060040804e4cf09b2973fc53a174befc7b3b670d4db72eef55af",
+  "module_mvid": "44b60c18-696a-41bf-8cd7-e8f68e1d166b",
+  "import_keys": 18319,
+  "method_variants": 18357,
+  "associated_enums": 1072
+}

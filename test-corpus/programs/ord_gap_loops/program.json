@@ -1,0 +1,281 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_loops",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_loops/src/loops.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "parse_decimal_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 32
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 29
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "checksum_until_zero",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 53
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "find_pair_with_sum",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "buffer",
+            "bytes": 8
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 70
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "matrix_find",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 94
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "scan_frame",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 116
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "decode_hex",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 128
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 148
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "clear_words",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 191
+      },
+      "family": "gap_loops"
+    },
+    {
+      "name": "copy_block",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 4096
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4096
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_loops/src/loops.c",
+        "line": 199
+      },
+      "family": "gap_loops"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_loops): loops left by break, return, and goto (found and cleanup labels), a do/while with an early exit, nested loops with a flag exit, a while (1) scanner with several returns, and countdown loops MSVC rewrites into memset and memcpy calls at /O2 (VCRUNTIME140 imports in the /O2 build only). Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}

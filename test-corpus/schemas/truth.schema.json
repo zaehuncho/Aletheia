@@ -1,0 +1,1799 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aletheia.truth v1",
+  "description": "Ground truth for one corpus variant (program@recipe). Addresses are PE RVAs or ELF/Mach-O virtual addresses. Every item carries confidence and source.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "aletheia.truth"
+    },
+    "version": {
+      "const": 1
+    },
+    "variant": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}@[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      },
+      "maxItems": 1000000
+    },
+    "types": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/type"
+      },
+      "maxItems": 1000000
+    },
+    "globals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/global"
+      },
+      "maxItems": 1000000
+    },
+    "pointer_slots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pointer_slot"
+      },
+      "maxItems": 1000000
+    },
+    "cfi": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cfi"
+      },
+      "maxItems": 1000000
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/string"
+      },
+      "maxItems": 1000000
+    },
+    "api_calls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/api_call"
+      },
+      "maxItems": 1000000
+    },
+    "structure": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/structure"
+      },
+      "maxItems": 1000000
+    },
+    "sites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/site"
+      },
+      "maxItems": 1000000
+    },
+    "vm": {
+      "$ref": "#/$defs/vm"
+    },
+    "packing": {
+      "$ref": "#/$defs/packing"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      },
+      "maxItems": 1000000
+    },
+    "managed": {
+      "$ref": "#/$defs/managed"
+    },
+    "pyc": {
+      "$ref": "#/$defs/pyc"
+    },
+    "driver": {
+      "$ref": "#/$defs/driver"
+    },
+    "rpc": {
+      "$ref": "#/$defs/rpc"
+    },
+    "crash": {
+      "$ref": "#/$defs/crash"
+    },
+    "memory": {
+      "$ref": "#/$defs/memory"
+    },
+    "net": {
+      "$ref": "#/$defs/net"
+    },
+    "reach": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reach"
+      },
+      "maxItems": 1000000
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "variant"
+  ],
+  "$defs": {
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      },
+      "required": [
+        "start",
+        "size"
+      ]
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "chunks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/range"
+          }
+        },
+        "library": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "module": {
+              "type": "string"
+            },
+            "lib": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "module",
+            "lib"
+          ]
+        },
+        "convention": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          }
+        },
+        "return": {
+          "type": "string"
+        },
+        "noreturn": {
+          "type": "boolean"
+        },
+        "frame_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "locals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "stack_offset": {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "register_ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "register": {
+                      "type": "string"
+                    },
+                    "range": {
+                      "$ref": "#/$defs/range"
+                    }
+                  },
+                  "required": [
+                    "register",
+                    "range"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          }
+        },
+        "inlinees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "ranges": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/range"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "ranges"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "rva",
+        "chunks",
+        "confidence",
+        "source"
+      ]
+    },
+    "type": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "struct",
+            "union",
+            "class",
+            "enum",
+            "typedef",
+            "pointer",
+            "array",
+            "scalar",
+            "function"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "bit_offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "bit_size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "offset"
+            ]
+          }
+        },
+        "enumerators": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 18446744073709551615
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "confidence",
+        "source"
+      ]
+    },
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "type": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "corpus",
+            "literal",
+            "compiler",
+            "crt",
+            "linker"
+          ]
+        },
+        "object": {
+          "type": "string"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000000
+        },
+        "pointer_fields": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615
+          },
+          "maxItems": 1000000
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "rva",
+        "confidence",
+        "source"
+      ]
+    },
+    "pointer_slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "target_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "section": {
+          "type": "string"
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "target_section": {
+          "type": "string"
+        },
+        "object": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "corpus",
+            "literal",
+            "compiler",
+            "crt",
+            "linker"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "rva",
+        "size",
+        "target_rva",
+        "section",
+        "writable",
+        "confidence",
+        "source"
+      ]
+    },
+    "cfi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "function_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "register": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              }
+            },
+            "required": [
+              "address",
+              "register",
+              "offset"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "function_rva",
+        "rows",
+        "confidence",
+        "source"
+      ]
+    },
+    "string": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plaintext": {
+          "type": "string"
+        },
+        "storage": {
+          "enum": [
+            "literal",
+            "stack",
+            "vector",
+            "resource",
+            "message_table",
+            "decoded"
+          ]
+        },
+        "encoding": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "layers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "scheme": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "scheme"
+                ]
+              }
+            }
+          },
+          "required": [
+            "layers"
+          ]
+        },
+        "site_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "decoder_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "call_site_rvas": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "plaintext",
+        "storage",
+        "site_rva",
+        "confidence",
+        "source"
+      ]
+    },
+    "api_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "call_site_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "api": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "call_site_rva",
+        "api",
+        "confidence",
+        "source"
+      ]
+    },
+    "structure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "ifs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "loops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "switches": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "gotos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "breaks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "continues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "max_nesting": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "function",
+        "ifs",
+        "loops",
+        "switches",
+        "gotos",
+        "breaks",
+        "continues",
+        "max_nesting",
+        "confidence",
+        "source"
+      ]
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "kind": {
+          "type": "string"
+        },
+        "ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/range"
+          }
+        },
+        "eliminated_by_compiler": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "ranges",
+        "eliminated_by_compiler",
+        "confidence",
+        "source"
+      ]
+    },
+    "vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "dispatcher_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rva",
+              "role"
+            ]
+          }
+        },
+        "handlers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "class": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rva",
+              "class"
+            ]
+          }
+        },
+        "bytecode": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "offset",
+              "text"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "entry_rva",
+        "dispatcher_rva",
+        "roles",
+        "handlers",
+        "bytecode",
+        "confidence",
+        "source"
+      ]
+    },
+    "packing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "oep_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ]
+          }
+        },
+        "iat_slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "api": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rva",
+              "api"
+            ]
+          }
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "payload_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "kind",
+              "payload_sha256"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "oep_rva",
+        "sections",
+        "iat_slots",
+        "confidence",
+        "source"
+      ]
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "go_module",
+            "rustc",
+            "library"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "replace": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "version",
+        "confidence",
+        "source"
+      ]
+    },
+    "managed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "token": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "name": {
+                "type": "string"
+              },
+              "il_range": {
+                "$ref": "#/$defs/range"
+              },
+              "sequence_points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "il_offset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    }
+                  },
+                  "required": [
+                    "il_offset",
+                    "line"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "token",
+              "name",
+              "il_range"
+            ]
+          }
+        },
+        "user_strings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "methods",
+        "user_strings",
+        "confidence",
+        "source"
+      ]
+    },
+    "pyc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code_objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "first_line": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "first_line",
+              "names"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "code_objects",
+        "confidence",
+        "source"
+      ]
+    },
+    "driver": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "link_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "major_functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              }
+            },
+            "required": [
+              "index",
+              "rva"
+            ]
+          }
+        },
+        "ioctls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "method": {
+                "type": "string"
+              },
+              "access": {
+                "type": "string"
+              },
+              "handler_rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              }
+            },
+            "required": [
+              "code",
+              "method",
+              "access"
+            ]
+          }
+        },
+        "review_candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rva",
+              "note"
+            ]
+          }
+        },
+        "vectors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ioctl": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "input_hex": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2})*$"
+              },
+              "expected_hex": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2})*$"
+              }
+            },
+            "required": [
+              "ioctl",
+              "input_hex"
+            ]
+          }
+        },
+        "planted_bug": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rva": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rva",
+            "description"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "device_names",
+        "link_names",
+        "major_functions",
+        "ioctls",
+        "confidence",
+        "source"
+      ]
+    },
+    "rpc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interface_uuid": {
+          "type": "string"
+        },
+        "interface_version": {
+          "type": "string"
+        },
+        "opnums": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "opnum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "routine_rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              }
+            },
+            "required": [
+              "opnum",
+              "routine_rva"
+            ]
+          }
+        },
+        "stub_table_rvas": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "interface_uuid",
+        "interface_version",
+        "opnums",
+        "stub_table_rvas",
+        "confidence",
+        "source"
+      ]
+    },
+    "crash": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exception_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "fault_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "call_chain_rvas": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615
+          }
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dump_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "exception_code",
+        "fault_rva",
+        "call_chain_rvas",
+        "modules",
+        "dump_sha256",
+        "confidence",
+        "source"
+      ]
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hooks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "site_rva": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "original_hex": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2})*$"
+              },
+              "patched_hex": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2})*$"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "site_rva",
+              "original_hex",
+              "patched_hex",
+              "target"
+            ]
+          }
+        },
+        "injected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615
+              },
+              "protection": {
+                "type": "string"
+              },
+              "payload_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "marker": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "size",
+              "protection",
+              "payload_sha256",
+              "marker"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "hooks",
+        "injected",
+        "confidence",
+        "source"
+      ]
+    },
+    "net": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "client": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "payload_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "decoded": {
+                "type": "string"
+              },
+              "iocs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "client",
+              "server",
+              "protocol",
+              "payload_sha256"
+            ]
+          }
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "flows",
+        "confidence",
+        "source"
+      ]
+    },
+    "reach": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block_rva": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "input_hex": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2})*$"
+        },
+        "confidence": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "source": {
+          "enum": [
+            "pdb",
+            "map",
+            "dwarf",
+            "portable_pdb",
+            "pyc",
+            "sites",
+            "override",
+            "generator",
+            "declared",
+            "base_relocations"
+          ]
+        }
+      },
+      "required": [
+        "block_rva",
+        "input_hex",
+        "confidence",
+        "source"
+      ]
+    }
+  }
+}

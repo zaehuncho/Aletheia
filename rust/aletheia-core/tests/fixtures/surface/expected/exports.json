@@ -1,0 +1,32 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "exports.c",
+  "accepted_by": ["T20-M1"],
+  "notes": "Image-declared entries of a DLL. Function names resolve through the build's PDB publics; RVAs are not fixed and are never written here. Ordinals are pinned by /EXPORT directives in the source; ordinal 4 is deliberately unused.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": true, "compiler_flags": []},
+  "builds": ["/Od", "/O2"],
+  "target_kind": "UserDll",
+  "imports": {},
+  "entry": {"kind": "DllMain", "function": "fixture_dll_entry"},
+  "tls_callbacks": [
+    {"index": 0, "function": "fixture_tls_callback"}
+  ],
+  "export_directory": {"ordinal_base": 1, "declared_address_count": 7, "declared_name_count": 5},
+  "exports": [
+    {"ordinal": 1, "name": "fixture_add", "kind": "code", "function": "fixture_add", "entry_id_key": "name"},
+    {"ordinal": 2, "name": "fixture_add_alias", "kind": "code", "function": "fixture_add", "entry_id_key": "name"},
+    {"ordinal": 3, "name": "fixture_checksum", "kind": "code", "function": "fixture_checksum", "entry_id_key": "name"},
+    {"ordinal": 5, "name": "fixture_table", "kind": "data", "bytes_hex": "54455241010000000200000003000000", "entry_id_key": "name"},
+    {"ordinal": 6, "name": "fixture_forward_tick", "kind": "forwarder", "forwarder": "kernel32.GetTickCount", "entry_id_key": "name"},
+    {"ordinal": 7, "name": null, "kind": "code", "function": "fixture_by_ordinal", "entry_id_key": "ordinal"}
+  ],
+  "unused_ordinals": [4],
+  "functions": [
+    "fixture_add",
+    "fixture_by_ordinal",
+    "fixture_checksum",
+    "fixture_dll_entry",
+    "fixture_tls_callback"
+  ]
+}

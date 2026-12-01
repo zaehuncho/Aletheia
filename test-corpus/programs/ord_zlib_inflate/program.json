@@ -1,0 +1,931 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_zlib_inflate",
+  "license": "Zlib",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_zlib_inflate/src/adler32.c",
+    "test-corpus/programs/ord_zlib_inflate/src/crc32.c",
+    "test-corpus/programs/ord_zlib_inflate/src/inflate.c",
+    "test-corpus/programs/ord_zlib_inflate/src/infback.c",
+    "test-corpus/programs/ord_zlib_inflate/src/inftrees.c",
+    "test-corpus/programs/ord_zlib_inflate/src/inffast.c",
+    "test-corpus/programs/ord_zlib_inflate/src/zutil.c",
+    "test-corpus/programs/ord_zlib_inflate/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "adler32_z",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/adler32.c",
+        "line": 61
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "get_crc_table",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/crc32.c",
+        "line": 549
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_z",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/crc32.c",
+        "line": 694
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/crc32.c",
+        "line": 1021
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine_gen64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/crc32.c",
+        "line": 1034
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "crc32_combine_op",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/crc32.c",
+        "line": 1047
+      },
+      "family": "checksum_hash"
+    },
+    {
+      "name": "inflateResetKeep",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 106
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateReset",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 130
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateReset2",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 141
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateInit2_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 178
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateInit_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 218
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflatePrime",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 223
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 590
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateEnd",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1266
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateGetDictionary",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1278
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSetDictionary",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1298
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateGetHeader",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1330
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSync",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1375
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateSyncPoint",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1431
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateCopy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1439
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateUndermine",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1483
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateValidate",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1498
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateMark",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1510
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateCodesUsed",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inflate.c",
+        "line": 1521
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBackInit_",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/infback.c",
+        "line": 25
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBack",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/infback.c",
+        "line": 242
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflateBackEnd",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/infback.c",
+        "line": 621
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate_table",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inftrees.c",
+        "line": 32
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "inflate_fast",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/inffast.c",
+        "line": 50
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "zlibVersion",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 27
+      },
+      "family": "string"
+    },
+    {
+      "name": "zlibCompileFlags",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 31
+      },
+      "family": "integer_arith"
+    },
+    {
+      "name": "zError",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 131
+      },
+      "family": "string"
+    },
+    {
+      "name": "zmemcpy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 145
+      },
+      "family": "string"
+    },
+    {
+      "name": "zmemcmp",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 152
+      },
+      "family": "string"
+    },
+    {
+      "name": "zmemzero",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_zlib_inflate/upstream/zutil.c",
+        "line": 161
+      },
+      "family": "string"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "zlib 1.3.1 adler32.c, crc32.c, inflate.c, infback.c, inftrees.c, inffast.c, zutil.c and their headers (vendored byte for byte, Zlib), one wrapper per file with Z_SOLO, which removes zlib's default allocator (zalloc and zfree, and inflateBack's in and out, are harness callbacks). uLong is 32 bits and z_size_t 64 bits under Win64 with Z_SOLO; z_off64_t is __int64. The adler32 and crc32 forwarders are excluded. Exports are listed in exports.c."
+}

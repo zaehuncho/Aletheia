@@ -1,0 +1,26 @@
+{
+  "format": "aletheia.recipe",
+  "version": 1,
+  "id": "msvc-od",
+  "tier": "A",
+  "target": {
+    "format": "pe",
+    "arch": "x64"
+  },
+  "toolchain": {
+    "kind": "msvc",
+    "min_version": "14.44",
+    "flags": [
+      "/nologo",
+      "/c",
+      "/Od",
+      "/GS-",
+      "/Zl",
+      "/Brepro"
+    ]
+  },
+  "deterministic": true,
+  "produces_pdb": false,
+  "needs_network": false,
+  "notes": "MSVC x64 C or C++ at /Od into an import-free /NOENTRY DLL. Link: /DLL /NOENTRY /NODEFAULTLIB /MACHINE:X64 /INCREMENTAL:NO /NOIMPLIB /Brepro /MAP, built in a fixed directory name inside the cache, as build_fixture in rust/test-support/msvc.rs does without /Brepro and /MAP. min_version is the MSVC toolset recorded on the development machine (14.44.35207), not a verified minimum. Whether /Brepro with a fixed build directory gives byte-identical output is not verified yet; T17-M2 demotes the recipe with a recorded reason if two clean builds differ."
+}

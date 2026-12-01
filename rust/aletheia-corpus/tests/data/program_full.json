@@ -1,0 +1,91 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "full_program",
+  "license": "MIT OR Apache-2.0",
+  "language": "cpp",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_switch.c",
+    "rust/aletheia-core/tests/fixtures/ir_record.c"
+  ],
+  "execution": "native",
+  "exports": [
+    {
+      "name": "beacon",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 8,
+            "signed": true
+          },
+          {
+            "kind": "buffer",
+            "bytes": 64
+          },
+          {
+            "kind": "xmm",
+            "scalar": "f32"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": false
+    },
+    {
+      "name": "scale",
+      "signature": {
+        "params": [
+          {
+            "kind": "xmm",
+            "scalar": "f64"
+          }
+        ],
+        "returns": {
+          "kind": "xmm",
+          "scalar": "f64"
+        }
+      },
+      "oracle": true
+    }
+  ],
+  "api_calls": [
+    {
+      "function": "beacon",
+      "source_line": 12,
+      "api": "kernel32!GetTickCount"
+    }
+  ],
+  "inputs": "inputs.json",
+  "iocs": [
+    {
+      "kind": "domain",
+      "value": "c2.example.com"
+    },
+    {
+      "kind": "ipv4",
+      "value": "198.51.100.7"
+    },
+    {
+      "kind": "url",
+      "value": "https://beacon.invalid:8443/path?q=1"
+    },
+    {
+      "kind": "email",
+      "value": "ops@example.org"
+    }
+  ],
+  "reach_targets": [
+    {
+      "function": "beacon",
+      "source_line": 20
+    }
+  ],
+  "recipes": [
+    "msvc-od",
+    "msvc-exe-o2"
+  ],
+  "notes": "Test data exercising every program field; not a corpus program."
+}

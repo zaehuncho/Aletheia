@@ -1,0 +1,42 @@
+// RPC interface fixture (suite plan T20-P5, accepted against by T20-M3 and
+// T20-M15). tests/surface_targets_msvc.rs compiles it with MIDL, then builds
+// rpc_server.c and rpc_client.c with the generated stubs as two x64 DLLs
+// with no entry point. They are parsed, never loaded, started, or run.
+// expected/rpc.json is the manifest.
+//
+// Five procedures, one per parameter shape the NDR decoder must read:
+//   0 FixtureAdd    base types in, a base type out through a ref pointer;
+//   1 FixtureEcho   a [string] wchar_t*;
+//   2 FixtureFill   a [size_is] byte buffer whose length is parameter 1;
+//   3 FixtureStore  a structure by reference;
+//   4 FixtureOpen   an [out] context handle.
+// Every procedure takes an explicit binding handle, so no global implicit
+// handle is needed. The interface UUID is fictitious.
+
+[
+    uuid(6c1e0d3a-7b42-4f0e-9a51-3e2d00a10501),
+    version(1.2),
+    pointer_default(unique)
+]
+interface AletheiaFixtureRpc
+{
+    typedef struct _FIXTURE_RECORD {
+        long id;
+        short kind;
+        hyper stamp;
+    } FIXTURE_RECORD;
+
+    typedef [context_handle] void *FIXTURE_CONTEXT;
+
+    long FixtureAdd([in] handle_t binding, [in] long left, [in] short right,
+                    [in] hyper scale, [out] long *sum);
+
+    long FixtureEcho([in] handle_t binding, [in, string] const wchar_t *text);
+
+    long FixtureFill([in] handle_t binding, [in] unsigned long length,
+                     [in, size_is(length)] const byte *buffer);
+
+    long FixtureStore([in] handle_t binding, [in] const FIXTURE_RECORD *record);
+
+    long FixtureOpen([in] handle_t binding, [out] FIXTURE_CONTEXT *context);
+}

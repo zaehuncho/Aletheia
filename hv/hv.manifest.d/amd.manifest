@@ -1,0 +1,50 @@
+# hv.manifest.d/amd.manifest -- files owned by role A (AMD backend).
+#
+# Edited only by role A. Syntax and class meanings: tools/read_manifest.ps1.
+#   <path relative to hv/>  owner=A  class=<ROOT|PASSIVE|PURE|HOSTABLE|TOOL>[+...]  [legacy=1]  [test=<suite>]  [id=<n>]
+# File ids of role A: 96-127.
+#
+# State after HV-P1b.
+#   - src/amd/svm_ops.c is the skeleton of g_hv_ops_amd: every op of include/hv/backend.h
+#     with its final signature, returning HV_ERR_NOT_IMPLEMENTED. Role A replaces the stubs
+#     (HV-P7, P14, P18) by adding the files of design/08-build-plan.md 1.4.
+#   - src/amd/svm_offsets.c is the first version of the AMD layout table (the VMCB).
+#   - The two headers now compile without the WDK (they include "x86/arch.h" and use
+#     HV_STATIC_ASSERT / HV_OFFSETOF from hv/assert.h); nothing else in them changed. The
+#     fixes design/05-amd-backend.md lists for svm_defs.h (VMCB_SEG_ATTR_*, NPF bits) are
+#     NOT made here; they belong to HV-P7.
+#   - The four legacy .c files and the legacy assembly are still compiled and are not
+#     referenced from the ops table. src/amd/vmexit.c and parts of npt.c execute in host mode
+#     after #VMEXIT; legacy=1 exempts them from the ROOT checks until that code is moved.
+#     They include "legacy/hv_legacy.h" (the old hv.h), never a header of the new interface.
+#
+# Couplings of the legacy code, kept as found:
+#   - src/amd/vmexit.c calls vmexit_inject_exception (src/intel/vmexit.c), a VMWRITE-based
+#     injector that cannot work on AMD (compile report item A3). That is the only symbol the
+#     AMD objects take from the Intel objects; Intel takes none from AMD.
+#   - src/amd/vmexit.c shares g_vmexit_unload_requested (src/core/vmexit_shared.c) with the
+#     Intel dispatcher.
+#   - src/core/legacy_driver.c (core) calls into this backend: svm_check_support,
+#     svm_enable_on_cpu, svm_disable_on_cpu, svm_launch, vmcb_*, npt_build_identity,
+#     npt_destroy.
+#   - This backend calls core: the asm_read_* readers, vmi_*, hv_current_vcpu.
+
+hv.manifest.d/amd.manifest       owner=A  class=TOOL
+
+include/amd/svm_defs.h           owner=A  class=PURE
+include/amd/npt_defs.h           owner=A  class=PURE
+
+# Skeleton of the exported ops table, and the AMD layout table.
+src/amd/svm_ops.c                owner=A  class=ROOT     id=96
+src/amd/svm_offsets.c            owner=A  class=PURE     id=97  test=layout
+
+src/amd/svm.c                    owner=A  class=PASSIVE  legacy=1
+src/amd/vmcb.c                   owner=A  class=PASSIVE  legacy=1
+src/amd/npt.c                    owner=A  class=PASSIVE  legacy=1
+
+# AMD half of the old src/vmexit.c.
+src/amd/vmexit.c                 owner=A  class=PASSIVE  legacy=1
+
+# AMD half of the old src/asm_x64.asm: asm_svm_run, VMSAVE/VMLOAD/CLGI/STGI/INVLPGA wrappers,
+# asm_svm_vmexit_entry.
+src/amd/asm_svm.asm              owner=A  class=ROOT     legacy=1

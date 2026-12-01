@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aletheia.inputs v1",
+  "description": "Oracle input plan of one corpus program: test-corpus/programs/<id>/inputs.json (corpus WP3). Authored input: unknown fields are rejected. Beyond this shape the reader checks names, lowercase hex, references between arguments, blocks, relocations, and callbacks, record relocations (8-byte aligned sites inside the record, no overlap), the 1 MiB arena layout (blocks in document order, 64-byte aligned, 64-byte guards), seeds, and, against the program manifest, argument count and kinds.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "aletheia.inputs"
+    },
+    "version": {
+      "const": 1
+    },
+    "program": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "exports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/export"
+      },
+      "minItems": 1,
+      "maxItems": 1024
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "program",
+    "exports"
+  ],
+  "$defs": {
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"
+        },
+        "seed": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "First 16 hex digits of SHA-256 over 'program/export'; required when any case is deterministic."
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "name",
+        "cases"
+      ]
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "class": {
+          "enum": [
+            "boundary",
+            "deterministic"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          },
+          "maxItems": 16
+        },
+        "blocks": {
+          "type": "object",
+          "description": "Named blocks, laid out in the arena in document order. Names are C identifiers of at most 64 bytes, unique.",
+          "additionalProperties": {
+            "$ref": "#/$defs/block"
+          },
+          "maxProperties": 64
+        },
+        "relocs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reloc"
+          },
+          "maxItems": 256
+        },
+        "callbacks": {
+          "type": "object",
+          "description": "Named harness callbacks. Names are C identifiers of at most 64 bytes, unique.",
+          "additionalProperties": {
+            "$ref": "#/$defs/callback"
+          },
+          "maxProperties": 16
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "args"
+      ]
+    },
+    "arg": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 18446744073709551615
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "pointer"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "At most the block's length."
+            }
+          },
+          "required": [
+            "kind",
+            "block",
+            "offset"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "null"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "callback"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "record"
+            },
+            "hex": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{2})+$",
+              "minLength": 2,
+              "maxLength": 8192
+            },
+            "relocs": {
+              "type": "array",
+              "description": "Addresses written into the record's own bytes once the blocks are placed; omitted for a record of plain data.",
+              "items": {
+                "$ref": "#/$defs/record_reloc"
+              },
+              "maxItems": 512
+            }
+          },
+          "required": [
+            "kind",
+            "hex"
+          ]
+        }
+      ]
+    },
+    "block": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hex": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{2})*$",
+              "maxLength": 131072
+            }
+          },
+          "required": [
+            "hex"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/fill"
+            }
+          },
+          "required": [
+            "fill"
+          ]
+        }
+      ]
+    },
+    "fill": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})+$",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "pattern",
+        "len"
+      ]
+    },
+    "reloc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Writes the 8-byte little-endian address of target+offset into block at byte at.",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "block",
+        "at",
+        "target",
+        "offset"
+      ]
+    },
+    "record_reloc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Writes the 8-byte little-endian address of target+offset into the record argument's bytes at byte at. at is a multiple of 8 with all 8 bytes inside the record, sites of one record do not overlap, and offset is at most the target block's length.",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "at",
+        "target",
+        "offset"
+      ]
+    },
+    "callback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "compare_u32",
+            "compare_bytes",
+            "record",
+            "arena_alloc",
+            "arena_free",
+            "reader"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536,
+          "description": "compare_bytes only, and required there."
+        },
+        "returns": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "record only."
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "description": "reader only, and required there."
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    }
+  }
+}

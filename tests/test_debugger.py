@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from aletheia.debugger import CONTEXT, DEBUG_EVENT, Debugger  # noqa: E402
-from aletheia.pe import parse_bytes  # noqa: E402
+from aletheia.pe import parse_headers  # noqa: E402
 
 import ctypes  # noqa: E402
 
@@ -66,7 +66,7 @@ def test_breakpoint_fires_at_entry_point():
     def on_create(d, ev):
         # Parse the mapped headers with the house PE reader to find the entry.
         headers = d.read_memory(ev.image_base, 0x1000)
-        pe = parse_bytes(headers)
+        pe = parse_headers(headers)
         assert pe.ok, f"failed to parse mapped PE: {pe.error}"
         target = ev.image_base + pe.entry_rva
         state["target"] = target

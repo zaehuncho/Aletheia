@@ -1,0 +1,22 @@
+; ntoskrnl.exe exports used by the attack-surface driver fixtures (suite plan
+; T20-P5; also used by T20-P6's driver_bug.c). One line per routine that
+; kernel_min.h declares, plus __C_specific_handler, which the compiler
+; references for __try blocks. tests/surface_targets_msvc.rs turns this into
+; an import library with `lib /DEF:ntoskrnl_subset.def /MACHINE:X64`, so no
+; WDK is needed. Nothing linked against it is ever loaded.
+LIBRARY ntoskrnl.exe
+EXPORTS
+    ExAllocatePool2
+    ExFreePoolWithTag
+    IoCreateDevice
+    IoCreateSymbolicLink
+    IoDeleteDevice
+    IoDeleteSymbolicLink
+    IofCompleteRequest
+    ProbeForRead
+    ProbeForWrite
+    RtlInitUnicodeString
+    __C_specific_handler
+    memcpy
+    memmove
+    memset

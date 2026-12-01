@@ -1,0 +1,167 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_recursion@msvc-od-ord",
+  "functions": [
+    {
+      "name": "factorial_u64",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 70
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "fibonacci_u32",
+      "rva": 4176,
+      "chunks": [
+        {
+          "start": 4176,
+          "size": 74
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "gcd_u64",
+      "rva": 4256,
+      "chunks": [
+        {
+          "start": 4256,
+          "size": 62
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "ackermann_bounded",
+      "rva": 4336,
+      "chunks": [
+        {
+          "start": 4336,
+          "size": 205
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "tree_depth",
+      "rva": 4560,
+      "chunks": [
+        {
+          "start": 4560,
+          "size": 200
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "tree_sum",
+      "rva": 4768,
+      "chunks": [
+        {
+          "start": 4768,
+          "size": 206
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "quicksort_i32",
+      "rva": 4992,
+      "chunks": [
+        {
+          "start": 4992,
+          "size": 353
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "hofstadter_female",
+      "rva": 5440,
+      "chunks": [
+        {
+          "start": 5440,
+          "size": 66
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "hofstadter_male",
+      "rva": 5360,
+      "chunks": [
+        {
+          "start": 5360,
+          "size": 63
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "eval_expression",
+      "rva": 6800,
+      "chunks": [
+        {
+          "start": 6800,
+          "size": 148
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

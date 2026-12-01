@@ -1,0 +1,76 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "advisories_fixture.jsonl",
+  "accepted_by": ["T20-M24"],
+  "notes": "Advisory-matching truth for T20-M24. Every library, id, and advisory is fictitious: no row describes a real vulnerability, and the repository ships no real advisory data. The database is aletheia-advisories v1 JSON lines. 'components' stand in for T05-M17's committed tests/goldens/component_records.json, which has not landed; they follow the ComponentRecord shape in T05 section 4.7 (library, version claim or null, purl, evidence) and are fictitious too. A version matches a range when introduced <= version < fixed, compared as dotted numeric versions. Every match is heuristic and says it does not show the vulnerable code is present or reachable in this build.",
+  "database": {
+    "file": "advisories_fixture.jsonl",
+    "format": "aletheia-advisories",
+    "format_version": 1,
+    "rows": 4,
+    "id_prefix": "ALETHEIA-TEST-",
+    "required_fields": ["id", "aliases", "library", "ranges", "summary", "source", "source_license", "retrieved"],
+    "optional_fields": ["purl_prefix"],
+    "source": "aletheia-test-fixture",
+    "source_license": "MIT",
+    "retrieved": "2026-11-28",
+    "summary_must_contain": "not a real vulnerability"
+  },
+  "row_cap": {"default": 500000, "maximum": 2000000, "over_cap": "rejected before matching"},
+  "match_label": "heuristic",
+  "match_disclaimer": "does not show the vulnerable code is present or reachable in this build",
+  "components": [
+    {"name": "inside_range", "record": {"library": "libfixture", "version": {"text": "1.1.0", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 4096, "length": 16}}]}, "matches": ["ALETHEIA-TEST-0001"]},
+    {"name": "introduced_inclusive", "record": {"library": "libfixture", "version": {"text": "1.0.0", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 8192, "length": 16}}]}, "matches": ["ALETHEIA-TEST-0001"]},
+    {"name": "fixed_version", "record": {"library": "libfixture", "version": {"text": "1.2.0", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 4096, "length": 16}}]}, "matches": []},
+    {"name": "below_introduced", "record": {"library": "libfixture", "version": {"text": "0.9.9", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 4096, "length": 16}}]}, "matches": []},
+    {"name": "second_range", "record": {"library": "libfixture", "version": {"text": "2.1.1", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "DllName", "claim": "heuristic", "span": null}]}, "matches": ["ALETHEIA-TEST-0002"]},
+    {"name": "between_ranges", "record": {"library": "libfixture", "version": {"text": "2.0.7", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "DllName", "claim": "heuristic", "span": null}]}, "matches": []},
+    {"name": "early_version", "record": {"library": "libfixture", "version": {"text": "0.4.0", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 512, "length": 16}}]}, "matches": ["ALETHEIA-TEST-0004"]},
+    {"name": "version_unknown", "record": {"library": "libfixture", "version": null, "purl": null, "kind": "library", "evidence": [{"source": "DllName", "claim": "heuristic", "span": null}]}, "matches": [], "expected_diagnostic": "AdvisoryVersionUnknown"},
+    {"name": "by_purl", "record": {"library": "FixtureCodec", "version": {"text": "0.9.5", "exact": true}, "purl": "pkg:generic/aletheia-test/libfixture-codec@0.9.5", "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 1024, "length": 24}}]}, "matches": ["ALETHEIA-TEST-0003"]},
+    {"name": "other_library", "record": {"library": "libunrelated", "version": {"text": "1.1.0", "exact": true}, "purl": null, "kind": "library", "evidence": [{"source": "Marker", "claim": "heuristic", "span": {"offset": 2048, "length": 16}}]}, "matches": []}
+  ],
+  "request": {
+    "pairs": [
+      {"library": "FixtureCodec", "version": "0.9.5"},
+      {"library": "libfixture", "version": "0.4.0"},
+      {"library": "libfixture", "version": "0.9.9"},
+      {"library": "libfixture", "version": "1.0.0"},
+      {"library": "libfixture", "version": "1.1.0"},
+      {"library": "libfixture", "version": "1.2.0"},
+      {"library": "libfixture", "version": "2.0.7"},
+      {"library": "libfixture", "version": "2.1.1"},
+      {"library": "libunrelated", "version": "1.1.0"}
+    ],
+    "fields": ["library", "version"],
+    "excluded": "records whose version is null; no hash, path, or sample byte is ever part of a request"
+  },
+  "osv_sample": {
+    "document": {
+      "schema_version": "1.6.0",
+      "id": "ALETHEIA-TEST-0101",
+      "summary": "Fictitious OSV-shaped advisory for Aletheia tests; not a real vulnerability.",
+      "affected": [
+        {
+          "package": {"ecosystem": "Generic", "name": "libfixture"},
+          "ranges": [
+            {"type": "SEMVER", "events": [{"introduced": "3.0.0"}, {"fixed": "3.0.2"}]},
+            {"type": "GIT", "repo": "https://example.invalid/libfixture.git", "events": [{"introduced": "0000000000000000000000000000000000000000"}, {"fixed": "1111111111111111111111111111111111111111"}]}
+          ]
+        }
+      ]
+    },
+    "converted": {"id": "ALETHEIA-TEST-0101", "library": "libfixture", "ranges": [{"introduced": "3.0.0", "fixed": "3.0.2"}]},
+    "expected_diagnostics": ["AdvisoryRangeUnsupported"],
+    "matches": [{"version": "3.0.1", "matches": true}, {"version": "3.0.2", "matches": false}]
+  },
+  "malformed_rows": [
+    {"name": "missing_id", "row": {"aliases": [], "library": "libfixture", "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}], "summary": "Fictitious; not a real vulnerability.", "source": "aletheia-test-fixture", "source_license": "MIT", "retrieved": "2026-11-28"}, "reason": "missing id"},
+    {"name": "ranges_not_array", "row": {"id": "ALETHEIA-TEST-0901", "aliases": [], "library": "libfixture", "ranges": {"introduced": "1.0.0"}, "summary": "Fictitious; not a real vulnerability.", "source": "aletheia-test-fixture", "source_license": "MIT", "retrieved": "2026-11-28"}, "reason": "ranges is not an array"},
+    {"name": "bad_version", "row": {"id": "ALETHEIA-TEST-0902", "aliases": [], "library": "libfixture", "ranges": [{"introduced": "one", "fixed": "1.1.0"}], "summary": "Fictitious; not a real vulnerability.", "source": "aletheia-test-fixture", "source_license": "MIT", "retrieved": "2026-11-28"}, "reason": "introduced is not a version"},
+    {"name": "empty_range", "row": {"id": "ALETHEIA-TEST-0903", "aliases": [], "library": "libfixture", "ranges": [{"introduced": "1.1.0", "fixed": "1.0.0"}], "summary": "Fictitious; not a real vulnerability.", "source": "aletheia-test-fixture", "source_license": "MIT", "retrieved": "2026-11-28"}, "reason": "fixed is not after introduced"}
+  ],
+  "malformed_policy": "a database with any malformed row is rejected before matching"
+}

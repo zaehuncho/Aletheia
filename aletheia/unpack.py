@@ -335,8 +335,8 @@ class UnpackMonitor:
             hdr = dbg.read_memory(base, 0x1000)
         except OSError:
             return
-        from aletheia.pe import parse_bytes
-        pe = parse_bytes(hdr)
+        from aletheia.pe import parse_headers
+        pe = parse_headers(hdr)
         if not pe.ok or not pe.entry_rva:
             return
         entry = base + pe.entry_rva

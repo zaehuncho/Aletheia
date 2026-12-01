@@ -1,0 +1,11 @@
+# The fuzz workspace builds on a dated nightly (cargo-fuzz needs
+# `-Zsanitizer`). Without this file rustup would apply the parent
+# `rust/rust-toolchain.toml` (1.98.0 stable), because it searches parent
+# directories. nightly-2026-11-20 is rustc 1.102.0-nightly (6905905bb
+# 2026-11-19); its channel manifest is
+# https://static.rust-lang.org/dist/2026-11-20/channel-rust-nightly.toml
+# (SHA-256 6b10483b26a72831c0741fe1eb091fde5d7e0c26bafd602fe3ebd52af647ebce).
+# No `targets` list, so the same file works on the Linux and Windows runners.
+[toolchain]
+channel = "nightly-2026-11-20"
+components = ["rustfmt", "clippy"]

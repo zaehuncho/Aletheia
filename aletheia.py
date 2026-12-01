@@ -100,17 +100,11 @@ def _ghidra_export(args: list) -> int:
     proj_path = args[0]
     try:
         proj = Project.load(proj_path)
-    except OSError as exc:
-        sys.stderr.write(f"cannot read project {proj_path}: {exc}\n")
-        return 1
-    # best-effort: repopulate pe (-> image_base for rebasing) from the on-disk
-    # binary. Absent/renamed binary just leaves image_base null (as-loaded).
-    try:
         proj.refresh_pe()
-    except Exception:                               # noqa: BLE001
-        pass
-
-    written = export_project(proj, Path(out))
+        written = export_project(proj, Path(out))
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"cannot export project {proj_path}: {exc}\n")
+        return 1
     print(f"wrote {written['json']}")
     print(f"wrote {written['script']}")
     print("open the target binary in Ghidra, then run aletheia_import.py from "

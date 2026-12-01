@@ -1,0 +1,86 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "wp3_demo",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "rust/aletheia-core/tests/fixtures/ir_record.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "span_sum",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "record",
+            "bytes": 8
+          },
+          {
+            "kind": "buffer",
+            "bytes": 16
+          }
+        ],
+        "returns": {
+          "kind": "record",
+          "bytes": 16
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "rust/aletheia-core/tests/fixtures/ir_record.c",
+        "line": 10
+      },
+      "family": "gap_records"
+    },
+    {
+      "name": "find",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 8,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "family": "string"
+    },
+    {
+      "name": "untested",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": false
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord"
+  ],
+  "notes": "Test data for the corpus WP3 fields (source, family, pointer, callback, and record kinds); not a corpus program."
+}

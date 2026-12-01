@@ -1,0 +1,78 @@
+{
+  "name": "Signature request",
+  "description": "Propose a cited detector or library signature with a synthetic fixture.",
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "Attach synthetic or known-source fixtures you have permission to share. Cite other samples by SHA-256. Use the private advisory link for security vulnerabilities."
+      }
+    },
+    {
+      "type": "input",
+      "id": "version",
+      "attributes": {
+        "label": "Aletheia version",
+        "description": "Include `aletheia --version` output on builds that support it, or give the desktop version and commit."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "sha256",
+      "attributes": {
+        "label": "Sample SHA-256",
+        "description": "Provide the 64-digit SHA-256 when the report involves a sample."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "public_source",
+      "attributes": {
+        "label": "Public source or reference",
+        "description": "Link the known source, public reference, or an authorized reproducible recipe when available."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "family",
+      "attributes": {
+        "label": "Family or library",
+        "description": "Give its name, known version, and architecture."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "evidence",
+      "attributes": {
+        "label": "Signature evidence",
+        "description": "Explain the loader, function, or metadata pattern and cite the public evidence for it."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "fixture",
+      "attributes": {
+        "label": "Synthetic fixture and limits",
+        "description": "Describe a source-based test and conditions that affect confidence."
+      },
+      "validations": {
+        "required": true
+      }
+    }
+  ]
+}

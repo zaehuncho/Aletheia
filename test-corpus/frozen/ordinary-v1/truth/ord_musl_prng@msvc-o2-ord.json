@@ -1,0 +1,364 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_musl_prng@msvc-o2-ord",
+  "functions": [
+    {
+      "name": "musl___rand48_step",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 110
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_lcong48",
+      "rva": 4208,
+      "chunks": [
+        {
+          "start": 4208,
+          "size": 33
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_nrand48",
+      "rva": 4288,
+      "chunks": [
+        {
+          "start": 4288,
+          "size": 25
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_lrand48",
+      "rva": 4256,
+      "chunks": [
+        {
+          "start": 4256,
+          "size": 32
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_jrand48",
+      "rva": 4320,
+      "chunks": [
+        {
+          "start": 4320,
+          "size": 25
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_mrand48",
+      "rva": 4352,
+      "chunks": [
+        {
+          "start": 4352,
+          "size": 32
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_srand",
+      "rva": 4432,
+      "chunks": [
+        {
+          "start": 4432,
+          "size": 10
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_rand",
+      "rva": 4384,
+      "chunks": [
+        {
+          "start": 4384,
+          "size": 36
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_rand_r",
+      "rva": 4448,
+      "chunks": [
+        {
+          "start": 4448,
+          "size": 55
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_srandom",
+      "rva": 5088,
+      "chunks": [
+        {
+          "start": 5088,
+          "size": 5
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_initstate",
+      "rva": 4640,
+      "chunks": [
+        {
+          "start": 4640,
+          "size": 221
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_setstate",
+      "rva": 4992,
+      "chunks": [
+        {
+          "start": 4992,
+          "size": 85
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_random",
+      "rva": 4864,
+      "chunks": [
+        {
+          "start": 4864,
+          "size": 119
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_seed48",
+      "rva": 5104,
+      "chunks": [
+        {
+          "start": 5104,
+          "size": 53
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_srand48",
+      "rva": 5168,
+      "chunks": [
+        {
+          "start": 5168,
+          "size": 42
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [
+    {
+      "name": "__seed48",
+      "rva": 12288,
+      "size": 14,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "__seed48.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "init",
+      "rva": 12304,
+      "size": 128,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "n",
+      "rva": 12432,
+      "size": 4,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "i",
+      "rva": 12436,
+      "size": 4,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "x",
+      "rva": 12440,
+      "size": 8,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "pointer_fields": [
+        0
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "seed",
+      "rva": 12448,
+      "size": 8,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "rand.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "lock",
+      "rva": 12456,
+      "size": 4,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "j",
+      "rva": 12460,
+      "size": 4,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "random.obj",
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "musl_seed48::p",
+      "rva": 12464,
+      "size": 6,
+      "section": ".data",
+      "origin": "corpus",
+      "object": "seed48.obj",
+      "aliases": [
+        "?p@?1??musl_seed48@@9@9"
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "pointer_slots": [
+    {
+      "rva": 8192,
+      "size": 8,
+      "target_rva": 12456,
+      "section": ".rdata",
+      "writable": false,
+      "target_section": ".data",
+      "object": "__random_lockptr",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 12440,
+      "size": 8,
+      "target_rva": 12308,
+      "section": ".data",
+      "writable": true,
+      "target_section": ".data",
+      "object": "x",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    }
+  ],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

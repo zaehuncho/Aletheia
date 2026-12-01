@@ -1,0 +1,109 @@
+{
+  "manifest": "aletheia-surface-fixture",
+  "version": 1,
+  "source": "harden.c",
+  "accepted_by": ["T20-M23"],
+  "notes": "Hardening truth for T20-M23. Each variant is harden.c built with the dynamic CRT and the listed switches; 'facts' are what the image declares (header bits, load configuration, debug directory, certificate table, sections) and 'statuses' are the section 4.20 table applied to those facts. The CFG rule is read strictly: both the GUARD_CF bit and the load configuration must agree, otherwise Unknown. A CRT-linked image built without /guard:cf keeps CF_INSTRUMENTED (0x100) in GuardFlags from the CRT's own objects, with no GUARD_CF bit and no function table (observed with MSVC 14.44 and confirmed with dumpbin), so the strict rule gives Unknown there; see 'cfg_rule_note'. Per-function cookie use is heuristic and checked only for harden_copy_name. Nothing built from harden.c is loaded or run.",
+  "image": {"machine": "x64", "kind": "dll", "entry_point": true},
+  "builds": ["/Od", "/O2"],
+  "target_kind": {"type": "user_dll"},
+  "exports": ["harden_apply", "harden_copy_name"],
+  "functions": ["harden_apply", "harden_checksum", "harden_copy_name", "harden_double", "harden_negate"],
+  "cookie_function": "harden_copy_name",
+  "cfg_targets": ["harden_double", "harden_negate"],
+  "cfg_rule_note": "Strict 4.20 reading. If the owner relaxes it so that a missing GUARD_CF bit with a zero function count is Disabled whatever GuardFlags says, no_cfg becomes Disabled and nothing else here changes.",
+  "bits": {
+    "file_relocs_stripped": "0x0001",
+    "high_entropy_va": "0x0020",
+    "dynamic_base": "0x0040",
+    "force_integrity": "0x0080",
+    "nx_compat": "0x0100",
+    "no_seh": "0x0400",
+    "appcontainer": "0x1000",
+    "guard_cf": "0x4000",
+    "guard_flags_cf_instrumented": "0x00000100",
+    "debug_type_ex_dllcharacteristics": 20,
+    "ex_dllcharacteristics_cet_compat": "0x0001"
+  },
+  "build": {
+    "compiler_flags": ["/MD", "/Z7"],
+    "linker_flags": ["/DLL", "/DEBUG:FULL", "/INCREMENTAL:NO"],
+    "libraries": "MSVC lib/<target> and Windows Kits 10 Lib/<version>/{ucrt,um}/<target>, passed as /LIBPATH"
+  },
+  "variants": [
+    {
+      "name": "hardened",
+      "compiler_flags": ["/GS", "/guard:cf"],
+      "linker_flags": ["/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/CETCOMPAT", "/guard:cf"],
+      "facts": {"dynamic_base": true, "high_entropy_va": true, "nx_compat": true, "guard_cf": true, "cf_instrumented": true, "cfg_functions": true, "cet_compat": true, "security_cookie": true, "cookie_in_function": true, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Enabled", "dep": "Enabled", "cfg": "Enabled", "cet": "Enabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"}
+    },
+    {
+      "name": "no_aslr",
+      "compiler_flags": ["/GS", "/guard:cf"],
+      "linker_flags": ["/DYNAMICBASE:NO", "/HIGHENTROPYVA:NO", "/NXCOMPAT", "/CETCOMPAT", "/guard:cf"],
+      "facts": {"dynamic_base": false, "high_entropy_va": false, "nx_compat": true, "guard_cf": true, "cf_instrumented": true, "cfg_functions": true, "cet_compat": true, "security_cookie": true, "cookie_in_function": true, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Disabled", "dep": "Enabled", "cfg": "Enabled", "cet": "Enabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"}
+    },
+    {
+      "name": "no_dep",
+      "compiler_flags": ["/GS", "/guard:cf"],
+      "linker_flags": ["/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT:NO", "/CETCOMPAT", "/guard:cf"],
+      "facts": {"dynamic_base": true, "high_entropy_va": true, "nx_compat": false, "guard_cf": true, "cf_instrumented": true, "cfg_functions": true, "cet_compat": true, "security_cookie": true, "cookie_in_function": true, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Enabled", "dep": "Disabled", "cfg": "Enabled", "cet": "Enabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"}
+    },
+    {
+      "name": "no_cfg",
+      "compiler_flags": ["/GS"],
+      "linker_flags": ["/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/CETCOMPAT", "/GUARD:NO"],
+      "facts": {"dynamic_base": true, "high_entropy_va": true, "nx_compat": true, "guard_cf": false, "cf_instrumented": true, "cfg_functions": false, "cet_compat": true, "security_cookie": true, "cookie_in_function": true, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Enabled", "dep": "Enabled", "cfg": "Unknown", "cet": "Enabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"},
+      "expected_diagnostic": "HardeningUnknown",
+      "disagreement": "GUARD_CF absent; GuardFlags has CF_INSTRUMENTED; function count 0"
+    },
+    {
+      "name": "no_cet",
+      "compiler_flags": ["/GS", "/guard:cf"],
+      "linker_flags": ["/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/CETCOMPAT:NO", "/guard:cf"],
+      "facts": {"dynamic_base": true, "high_entropy_va": true, "nx_compat": true, "guard_cf": true, "cf_instrumented": true, "cfg_functions": true, "cet_compat": false, "security_cookie": true, "cookie_in_function": true, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Enabled", "dep": "Enabled", "cfg": "Enabled", "cet": "Disabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"}
+    },
+    {
+      "name": "no_gs",
+      "compiler_flags": ["/GS-", "/guard:cf"],
+      "linker_flags": ["/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/CETCOMPAT", "/guard:cf"],
+      "facts": {"dynamic_base": true, "high_entropy_va": true, "nx_compat": true, "guard_cf": true, "cf_instrumented": true, "cfg_functions": true, "cet_compat": true, "security_cookie": true, "cookie_in_function": false, "relocations": true, "relocs_stripped": false, "force_integrity": false, "appcontainer": false, "no_seh": false, "certificate": false, "wx_sections": false},
+      "statuses": {"aslr": "Enabled", "dep": "Enabled", "cfg": "Enabled", "cet": "Enabled", "stack_cookies": "Enabled", "safeseh": "NotApplicable", "signing": "Disabled", "force_integrity": "Disabled", "appcontainer": "Disabled", "wx_sections": "Disabled"},
+      "cookie_note": "The CRT keeps the image-level security cookie, so stack_cookies stays Enabled (declared); only the heuristic per-function count drops, here for harden_copy_name."
+    }
+  ],
+  "x86": {
+    "machine": "x86",
+    "soft": "needs the x86 cl.exe that test-support/msvc.rs locates (T17-P6); NOT RUN without it",
+    "load_config_offsets": {"security_cookie": 60, "se_handler_table": 64, "se_handler_count": 68},
+    "load_config_directory_size": 64,
+    "load_config_note": "On x86 the load-configuration data directory gives 64 bytes, for compatibility, while the structure is longer; its own Size field (offset 0) bounds the SEHandlerTable and SEHandlerCount reads (observed with MSVC 14.44).",
+    "variants": [
+      {
+        "name": "safeseh",
+        "compiler_flags": ["/GS"],
+        "linker_flags": ["/DYNAMICBASE", "/NXCOMPAT", "/SAFESEH"],
+        "facts": {"dynamic_base": true, "nx_compat": true, "relocations": true, "relocs_stripped": false, "no_seh": false, "se_handler_table": true, "se_handler_count_nonzero": true, "security_cookie": true},
+        "statuses": {"safeseh": "Enabled", "aslr": "Enabled", "dep": "Enabled", "stack_cookies": "Enabled"}
+      },
+      {
+        "name": "no_safeseh",
+        "compiler_flags": ["/GS"],
+        "linker_flags": ["/DYNAMICBASE", "/NXCOMPAT", "/SAFESEH:NO"],
+        "facts": {"dynamic_base": true, "nx_compat": true, "relocations": true, "relocs_stripped": false, "no_seh": false, "se_handler_table": false, "se_handler_count_nonzero": false, "security_cookie": true},
+        "statuses": {"safeseh": "Disabled", "aslr": "Enabled", "dep": "Enabled", "stack_cookies": "Enabled"}
+      }
+    ]
+  },
+  "policy": {
+    "example": {"require": ["aslr", "dep", "cfg"], "allow_unknown": false, "exempt": []},
+    "failing_variants": ["no_aslr", "no_cfg", "no_dep"],
+    "failing_variants_with_allow_unknown": ["no_aslr", "no_dep"],
+    "exit_code_on_failure": 4
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ord_gap_switch@msvc-od-ord",
+  "functions": [
+    {
+      "name": "opcode_cost",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 184
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "http_status_class",
+      "rva": 4288,
+      "chunks": [
+        {
+          "start": 4288,
+          "size": 612
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "days_before_month",
+      "rva": 4912,
+      "chunks": [
+        {
+          "start": 4912,
+          "size": 280
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "count_char_classes",
+      "rva": 5200,
+      "chunks": [
+        {
+          "start": 5200,
+          "size": 637
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "command_weight",
+      "rva": 5856,
+      "chunks": [
+        {
+          "start": 5856,
+          "size": 290
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "parse_mode_flags",
+      "rva": 6160,
+      "chunks": [
+        {
+          "start": 6160,
+          "size": 381
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "run_stack_machine",
+      "rva": 6560,
+      "chunks": [
+        {
+          "start": 6560,
+          "size": 908
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "month_from_abbrev",
+      "rva": 7488,
+      "chunks": [
+        {
+          "start": 7488,
+          "size": 908
+        }
+      ],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "exact",
+      "source": "pdb"
+    }
+  ],
+  "types": [],
+  "globals": [],
+  "pointer_slots": [],
+  "cfi": [],
+  "strings": [],
+  "api_calls": [],
+  "structure": [],
+  "sites": [],
+  "components": [],
+  "reach": []
+}

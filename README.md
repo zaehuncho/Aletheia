@@ -24,10 +24,13 @@ Same category as [PE-sieve](https://github.com/hasherezade/pe-sieve), [Scylla](h
 |---|---|
 | **Verdict** | Packed / clean with confidence + the exact signals that fed the score (`.vmp0` present, W^X sections, import elision, entry outside `.text`, high-entropy sections, non-standard section names). |
 | **PE Header** | Arch, kind, machine, entry, entry-section, image base, section count, overall entropy. |
+| **ELF / Mach-O** | Inspect load segments, permissions, entry VAs, and file backing. Switch between architecture slices in a universal Mach-O. |
 | **Sections** | Per-section entropy mini-bar, R/W/X flags, virtual vs raw size. |
 | **Functions** | Every recursive-descent-discovered function with xref count + entry pill. Live filter. |
-| **Disassembly** | Recursive-descent x64 with block markers, jump/call targets, xrefs. Syntax-highlighted operands. Ctrl+F find. |
-| **Decompile** | Lightweight C-flavored lowering with if-then triangle collapse. Ctrl+F find with highlight. |
+| **Disassembly** | Recursive-descent x86 and x64 with block markers, jump/call targets, and cross-references. Syntax-highlighted operands. Ctrl+F find. |
+| **ARM64 PE** | Inspect assembly, integer IR, and PE metadata. Follow backed metadata bytes and code links in the same open sample. |
+| **PDB Types** | Inspect compound argument layouts and direct and inline source locations from a matching full x64 PDB. Follow backed locations and corroborated accesses to assembly. |
+| **Decompile** | Win64 integer pseudocode with argument and stack evidence, structured branches and loops, and source links to assembly. |
 | **Imports** | Grouped by DLL, function names + ordinals + forwarders. |
 | **Dynamic Analysis** | Run the sample under our Win32 debugger with the three unpack levers active. Auto-wraps DLLs via `rundll32`. |
 
@@ -41,12 +44,12 @@ Current community builds are not Authenticode-signed, so Windows may show a Smar
 | `pe.rs` | Zero-dep PE reader — sections, entropy, R/W/X, import table walk, RVA↔offset, `.NET` detection. Port of `aletheia/pe.py`. |
 | `detect.rs` | Packer verdict — UPX, VMProtect, Themida/WinLicense, Enigma, ASPack, MPRESS, PECompact, MEW, FSG, Obsidium, Petite, Lethe. Byte-equivalent to `aletheia/detect.py`. |
 | `disasm.rs` | iced-x86 recursive descent + CFG + xrefs. |
-| `decompile.rs` | Lightweight x64 → C-flavored emitter with if-then triangle folding. |
+| `decompile.rs` | Lightweight x64 → C-like emitter with source-to-assembly mapping. |
 | `unpack.rs` | Win32 Debug API single-stepper with three unpack levers — see below. |
 
 ### The engine (Python — `aletheia/`, reference implementation)
 
-21 modules, 12,180 LoC, 389 pytest tests, 12 decompiler golden files.
+Reference implementation with SSA/dataflow regression coverage and 12 decompiler golden files.
 Same behavior as the Rust engine for the ported modules; **the full**
 **SSA-driven decompilation pipeline lives here** (`ir.py` + `dataflow.py` +
 `simplify.py` + `structuring.py` + `decompile.py`) and hasn't been ported
@@ -127,7 +130,7 @@ python aletheia.py benchmark C:\Windows\System32\notepad.exe --out bench/
 python aletheia.py ghidra-export project.json --out ghidra/
 
 # 5. Full test suite
-python -m pytest -q                                       # ~8s, 389 tests
+python -m pytest -q                                       # includes Windows integration tests
 ```
 
 ### Engine, from Rust
@@ -150,6 +153,21 @@ if result.detected {
 
 ---
 
+## Reliability and bounded native analysis
+
+Static desktop views now share immutable analysis snapshots. Function navigation
+refreshes both assembly and pseudocode; outdated requests do not overwrite newer
+selections. Native decoding follows backward/cross-section direct targets under
+in-traversal instruction and mapping budgets, with explicit partial-result notes.
+Only x86/x64 instruction analysis is enabled; other machine types remain metadata-only.
+
+The Rust PE parser and detector are compared against Python on shared generated
+fixtures. Python projects use atomic saves, validated metadata, and retained
+sample identity. For the native static JSON CLI, interfaces, limits, and repeatable
+quality gates, see [native analysis](docs/native-analysis.md).
+
+---
+
 ## Real numbers, on real binaries
 
 | Sample | Verdict | Static | Dynamic |
@@ -165,12 +183,14 @@ if result.detected {
 
 Every heuristic that can lie says so on its output. The load-bearing ones:
 
-- **Rust decompiler** is a lightweight lowering. If/else triangle collapse
-  only; no SSA, no memory-SSA, no MBA fold, no signature/type inference.
-  For the full pipeline, run the Python side.
+- **Rust decompiler** lowers individual instructions and structures a limited
+  set of branches and loops. Run the Python engine for SSA, memory analysis,
+  and basic signature and type recovery.
 - **Symbolic execution** is structural satisfiability only — path
   constraints like `x + y > 10 AND x < 5` are not SMT-solved.
-- **PDB** — public symbols only, no globals / types / lines / C++ demangling.
+- **PDB** public symbol lookup and full debug data use separate paths. The
+  full x64 PDB path covers selected procedures, compound argument layouts,
+  and CodeView source locations. [Full x64 PDB support](docs/native-analysis.md#full-x64-pdbs)
 - **Signatures** — structural predicates are heuristics, not proofs.
   Every match is cited on the return type.
 - **HV** — experimental scaffold only; never signed, loaded, or runtime-validated.

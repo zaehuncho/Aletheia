@@ -288,6 +288,29 @@ def _make_pe(text: bytes) -> bytes:
     return head + b"\x00" * (raw0 - len(head)) + text
 
 
+def test_known_library_matches_require_full_body_and_unique_name(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from aletheia import pe, signatures
+
+    body = bytes(range(64))
+    prefix = hashlib.sha256(body[:32]).hexdigest()[:16]
+    digest = hashlib.sha256(body).hexdigest()
+    recorded_names = {"LibraryFunction"}
+    monkeypatch.setattr(signatures, "_library_fingerprints", lambda: {prefix: {64: {digest: recorded_names}}})
+    rva, image_base, offset = 0x1000, 0x140000000, 0x400
+    section = pe.Section(".text", rva, len(body), offset, len(body), 0.0, True, False, True)
+    info = pe.PEInfo(ok=True, machine=0x8664, arch="x64", image_base=image_base, sections=[section])
+    entry = image_base + rva
+    disasm = SimpleNamespace(entry=entry, instructions={entry: SimpleNamespace(is_call=False, target=None)})
+    raw = bytes(offset) + body
+    assert signatures.identify_known_libraries(raw, info, disasm) == {entry: "LibraryFunction"}
+    assert signatures.identify_known_libraries(raw[:-1] + b"\x90", info, disasm) == {}
+    assert signatures.identify_known_libraries(raw[:-1], info, disasm) == {}
+    recorded_names.add("SameBytesAnotherName")
+    assert signatures.identify_known_libraries(raw, info, disasm) == {}
+
+
 def test_identify_in_pe_names_entry_and_call_targets(tmp_path):
     pytest.importorskip("capstone")
     from aletheia.signatures import identify_in_pe  # noqa: E402

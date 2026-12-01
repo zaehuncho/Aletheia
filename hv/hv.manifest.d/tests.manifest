@@ -1,0 +1,42 @@
+# hv.manifest.d/tests.manifest -- files owned by role T (test harness, build, tooling).
+#
+# Edited only by role T. Syntax and class meanings: tools/read_manifest.ps1.
+#   <path relative to hv/>  owner=T  class=<ROOT|PASSIVE|PURE|HOSTABLE|TOOL>[+...]  [legacy=1]  [test=<suite>]  [id=<n>]
+# File ids of role T: 160-191.
+#
+# State after HV-P1b. build.ps1 and tools/build_interim.ps1 take their source lists and the
+# include root from the fragments through tools/read_manifest.ps1; HV-P2 replaces that reader
+# with tools/merge_manifest.py and a generated hv.manifest. The tests/ entries below are the
+# first user-mode checks (layout golden file, headers alone, interface suite); HV-P3 builds
+# the real harness around them.
+#
+# Not listed in any fragment: README.md, BRINGUP.md, VALIDATION.md and design/* (role D). The
+# build plan names five fragments and gives role D none.
+
+hv.manifest.d/tests.manifest     owner=T  class=TOOL
+
+build.ps1                        owner=T  class=TOOL
+aletheia.inf                     owner=T  class=TOOL
+.gitignore                       owner=T  class=TOOL
+tools/read_manifest.ps1          owner=T  class=TOOL
+tools/test_read_manifest.ps1     owner=T  class=TOOL
+tools/build_interim.ps1          owner=T  class=TOOL
+
+# Prints the assembly include and the golden layout from the three offset sources.
+tools/gen_asm_offsets.c          owner=T  class=TOOL
+
+# User-mode checks of HV-P1b: one script, the layout golden file, the poison WDK headers and
+# the interface suite.
+tests/run_p1b_checks.ps1         owner=T  class=TOOL
+tests/data/layout.golden         owner=T  class=TOOL
+tests/harness/poison/ntddk.h     owner=T  class=TOOL
+tests/harness/poison/wdm.h       owner=T  class=TOOL
+tests/harness/poison/ntifs.h     owner=T  class=TOOL
+tests/suites/p1b_interface.c     owner=T  class=TOOL
+
+# Request and review procedure (design/08-build-plan.md 1.2 rule 1, 1.3 SG8).
+requests/README.md               owner=T  class=TOOL
+reviews/README.md                owner=T  class=TOOL
+
+# HEAD commit and SHA-256 of every file under src/ and include/ before HV-P1a moved anything.
+BASELINE.sha256                  owner=T  class=TOOL

@@ -1,0 +1,226 @@
+{
+  "format": "aletheia.selection",
+  "version": 1,
+  "program": "ord_musl_prng",
+  "status": "final",
+  "finalized": {
+    "by": "corpus truth-objects package (before the ordinary-v1 freeze acceptance)",
+    "date": "2026-11-28",
+    "evidence": "Every file is resolved against the WP4 build of msvc-od-ord and msvc-o2-ord: a file marked ok has a wrapper in program.json, compiled at both levels, and its object is in both variants' PDB module lists; every selected function is exported by both DLLs; a file marked not_built has no wrapper because every external definition in it is excluded; a file marked error is a compile exclusion with its diagnostics. Checked by rust/aletheia-corpus/tests/selection.rs (sources and program.json) and tests/objects.rs ordinary_variants_give_checked_data_truth (built outputs)."
+  },
+  "rule": "Ordinary-code corpus design section 2: every function definition with external linkage in a selected file, after the shim's renames, is selected and exported by name; exclusions carry one reason code (forwarder, floating_point, os_or_locale, compile) and are never added after freeze. Static functions are not in the denominator. Decided from the vendored source and MSVC diagnostics only; no Aletheia output was produced or read.",
+  "compiler": {
+    "cl": "19.44.35228",
+    "toolset": "14.44.35207",
+    "cl_sha256": "88c8344236a27a6e727e0a8edc49aaa2690bdc7a9464b9d18cc7abe70a9f1c0d",
+    "flags": "/nologo /c /Od|/O2 /GS- /Zl /Z7 /std:c17 /W3 /DNDEBUG /Brepro"
+  },
+  "configuration": {
+    "language": "c17",
+    "defines": [],
+    "shim": "musl shim and prelude (design section 1.4)"
+  },
+  "files": [
+    {
+      "file": "upstream/__rand48_step.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/__rand48_step.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/__seed48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/__seed48.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/drand48.c",
+      "compile": {
+        "status": "not_built",
+        "evidence": "not compiled by the WP4 build: every function definition with external linkage in the file is excluded (erand48, drand48: floating_point), so program.json lists no wrapper for it"
+      }
+    },
+    {
+      "file": "upstream/lcong48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/lcong48.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/lrand48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/lrand48.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/mrand48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/mrand48.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/rand.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/rand.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/rand_r.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/rand_r.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/random.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/random.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/seed48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/seed48.c, and its object is linked into both DLLs"
+      }
+    },
+    {
+      "file": "upstream/srand48.c",
+      "compile": {
+        "status": "ok",
+        "evidence": "WP4 build: compiled without errors at /Od and /O2 by the corpus build driver (recipes msvc-od-ord and msvc-o2-ord, cl flags in compiler.flags) through wrapper src/srand48.c, and its object is linked into both DLLs"
+      }
+    }
+  ],
+  "selected": [
+    {
+      "name": "__rand48_step",
+      "file": "upstream/__rand48_step.c",
+      "line": 4,
+      "family": "integer_arith"
+    },
+    {
+      "name": "lcong48",
+      "file": "upstream/lcong48.c",
+      "line": 5,
+      "family": "integer_arith"
+    },
+    {
+      "name": "nrand48",
+      "file": "upstream/lrand48.c",
+      "line": 5,
+      "family": "integer_arith"
+    },
+    {
+      "name": "lrand48",
+      "file": "upstream/lrand48.c",
+      "line": 10,
+      "family": "integer_arith"
+    },
+    {
+      "name": "jrand48",
+      "file": "upstream/mrand48.c",
+      "line": 5,
+      "family": "integer_arith"
+    },
+    {
+      "name": "mrand48",
+      "file": "upstream/mrand48.c",
+      "line": 10,
+      "family": "integer_arith"
+    },
+    {
+      "name": "srand",
+      "file": "upstream/rand.c",
+      "line": 6,
+      "family": "integer_arith"
+    },
+    {
+      "name": "rand",
+      "file": "upstream/rand.c",
+      "line": 11,
+      "family": "integer_arith"
+    },
+    {
+      "name": "rand_r",
+      "file": "upstream/rand_r.c",
+      "line": 12,
+      "family": "integer_arith"
+    },
+    {
+      "name": "srandom",
+      "file": "upstream/random.c",
+      "line": 67,
+      "family": "integer_arith"
+    },
+    {
+      "name": "initstate",
+      "file": "upstream/random.c",
+      "line": 73,
+      "family": "integer_arith"
+    },
+    {
+      "name": "setstate",
+      "file": "upstream/random.c",
+      "line": 97,
+      "family": "integer_arith"
+    },
+    {
+      "name": "random",
+      "file": "upstream/random.c",
+      "line": 107,
+      "family": "integer_arith"
+    },
+    {
+      "name": "seed48",
+      "file": "upstream/seed48.c",
+      "line": 5,
+      "family": "integer_arith"
+    },
+    {
+      "name": "srand48",
+      "file": "upstream/srand48.c",
+      "line": 3,
+      "family": "integer_arith"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "erand48",
+      "file": "upstream/drand48.c",
+      "line": 5,
+      "reason": "floating_point",
+      "detail": "returns double; builds the result through a uint64_t/double union"
+    },
+    {
+      "name": "drand48",
+      "file": "upstream/drand48.c",
+      "line": 14,
+      "reason": "floating_point",
+      "detail": "returns double"
+    }
+  ],
+  "aliases": [],
+  "counts": {
+    "selected": 15,
+    "excluded": 2,
+    "aliases": 0,
+    "families": {
+      "integer_arith": 15
+    },
+    "exclusion_reasons": {
+      "floating_point": 2
+    },
+    "files": {
+      "not_built": 1,
+      "ok": 10
+    }
+  }
+}

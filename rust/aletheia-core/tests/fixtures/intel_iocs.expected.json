@@ -1,0 +1,15 @@
+[
+  {"kind": "registry_key", "value": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater", "tags": ["referenced_by_code"]},
+  {"kind": "file_path", "value": "C:\\ProgramData\\Updater\\svc.exe", "tags": ["referenced_by_code"]},
+  {"kind": "file_path", "value": "\\Device\\HarddiskVolume2\\Windows\\Temp\\stage.bin", "tags": ["referenced_by_code"]},
+  {"kind": "named_pipe", "value": "\\\\.\\pipe\\updater_ctl", "tags": ["referenced_by_code"]},
+  {"kind": "mutex_candidate", "value": "Global\\UpdaterMutex42", "tags": ["referenced_by_code"]},
+  {"kind": "pdb_path", "value": "C:\\build\\updater\\Release\\updater.pdb", "tags": ["referenced_by_code"]},
+  {"kind": "hash_literal", "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "tags": ["referenced_by_code"]},
+  {"kind": "url", "value": "https://update.example.com/gate.php?id=7", "tags": ["referenced_by_code", "reserved_range"]},
+  {"kind": "domain", "value": "cdn.example.net", "tags": ["referenced_by_code", "reserved_range"]},
+  {"kind": "ipv4", "value": "192.0.2.44", "tags": ["referenced_by_code", "reserved_range"]},
+  {"kind": "ipv6", "value": "2001:db8::7", "tags": ["referenced_by_code", "reserved_range"]},
+  {"kind": "email", "value": "ops@example.org", "tags": ["referenced_by_code", "reserved_range"]},
+  {"kind": "url", "value": "http://decoy.example.invalid/unused", "tags": ["no_reference_found", "reserved_range"]}
+]

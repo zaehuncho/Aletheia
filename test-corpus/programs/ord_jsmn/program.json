@@ -1,0 +1,78 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_jsmn",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_jsmn/src/jsmn.c",
+    "test-corpus/programs/ord_jsmn/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "jsmn_parse",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_jsmn/upstream/jsmn.h",
+        "line": 268
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "jsmn_init",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_jsmn/upstream/jsmn.h",
+        "line": 459
+      },
+      "family": "parse_state_machine"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "jsmn jsmn.h (vendored byte for byte, MIT), header-only, compiled through the wrapper src/jsmn.c, which defines jsmn_init and jsmn_parse with external linkage (no JSMN_HEADER, no JSMN_STATIC). Family parse_state_machine. Exports are listed in exports.c."
+}

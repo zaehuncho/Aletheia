@@ -1,0 +1,111 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_inih",
+  "license": "BSD-3-Clause",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_inih/src/ini.c",
+    "test-corpus/programs/ord_inih/exports.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "ini_parse_stream",
+      "signature": {
+        "params": [
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_inih/upstream/ini.c",
+        "line": 95
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "ini_parse_string",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_inih/upstream/ini.c",
+        "line": 321
+      },
+      "family": "parse_state_machine"
+    },
+    {
+      "name": "ini_parse_string_length",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "callback"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_inih/upstream/ini.c",
+        "line": 326
+      },
+      "family": "parse_state_machine"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "inih r63 ini.c (vendored byte for byte in test-corpus/vendor/ord_inih/upstream/, BSD-3-Clause), built through the wrapper src/ini.c (ordinary-code corpus, design section 1.4). Selected: ini_parse_stream, ini_parse_string, ini_parse_string_length (family parse_state_machine; the reader and handler are harness callbacks). ini_parse and ini_parse_file are excluded (os_or_locale, selection.json); the wrapper binds the fopen, fclose, fgets, and ferror they call to local stubs that fail, so the DLL imports no file I/O. Exports are listed in exports.c. Signatures follow Win64 LLP64: size_t is a 64-bit unsigned int, a data pointer is pointer, a function pointer is callback."
+}

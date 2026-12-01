@@ -24,7 +24,8 @@
     --color-al-op-punct:   #64748B;   /* commas/brackets/plus: dim */
 }
 
-html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+/* Only the analysis panes scroll. Instruction focus must leave the title visible. */
+html, body, #root { height: 100%; margin: 0; overflow: clip; }
 body {
     background: var(--color-al-bg);
     color: var(--color-al-text);

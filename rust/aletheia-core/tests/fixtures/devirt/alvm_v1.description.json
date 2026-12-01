@@ -1,0 +1,322 @@
+{
+  "format": "aletheia.vm-description",
+  "version": 1,
+  "isa": {
+    "container": {
+      "header": "414c564d010d0a00",
+      "max_records": 1024
+    },
+    "framing": {
+      "kind": "fixed",
+      "length": 4
+    },
+    "opcode": {
+      "offset": 0,
+      "size": 1
+    },
+    "opcodes": [
+      {
+        "value": "0x10",
+        "mnemonic": "movi",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "value",
+            "kind": "immediate",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{dst}, {value}"
+      },
+      {
+        "value": "0x11",
+        "mnemonic": "mov",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "src",
+            "kind": "register",
+            "offset": 2,
+            "size": 1
+          },
+          {
+            "name": "pad3",
+            "kind": "reserved",
+            "offset": 3,
+            "size": 1,
+            "value": "0x0"
+          }
+        ],
+        "format": "{dst}, {src}"
+      },
+      {
+        "value": "0x12",
+        "mnemonic": "add",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "src",
+            "kind": "register",
+            "offset": 2,
+            "size": 1
+          },
+          {
+            "name": "pad3",
+            "kind": "reserved",
+            "offset": 3,
+            "size": 1,
+            "value": "0x0"
+          }
+        ],
+        "format": "{dst}, {src}"
+      },
+      {
+        "value": "0x13",
+        "mnemonic": "xor",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "src",
+            "kind": "register",
+            "offset": 2,
+            "size": 1
+          },
+          {
+            "name": "pad3",
+            "kind": "reserved",
+            "offset": 3,
+            "size": 1,
+            "value": "0x0"
+          }
+        ],
+        "format": "{dst}, {src}"
+      },
+      {
+        "value": "0x14",
+        "mnemonic": "subi",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "value",
+            "kind": "immediate",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{dst}, {value}"
+      },
+      {
+        "value": "0x15",
+        "mnemonic": "cmpi",
+        "operands": [
+          {
+            "name": "reg",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "value",
+            "kind": "immediate",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{reg}, {value}"
+      },
+      {
+        "value": "0x16",
+        "mnemonic": "load",
+        "operands": [
+          {
+            "name": "dst",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "slot",
+            "kind": "slot",
+            "offset": 2,
+            "size": 1
+          },
+          {
+            "name": "pad3",
+            "kind": "reserved",
+            "offset": 3,
+            "size": 1,
+            "value": "0x0"
+          }
+        ],
+        "format": "{dst}, {slot}"
+      },
+      {
+        "value": "0x17",
+        "mnemonic": "store",
+        "operands": [
+          {
+            "name": "src",
+            "kind": "register",
+            "offset": 1,
+            "size": 1
+          },
+          {
+            "name": "slot",
+            "kind": "slot",
+            "offset": 2,
+            "size": 1
+          },
+          {
+            "name": "pad3",
+            "kind": "reserved",
+            "offset": 3,
+            "size": 1,
+            "value": "0x0"
+          }
+        ],
+        "format": "{slot}, {src}"
+      },
+      {
+        "value": "0x20",
+        "mnemonic": "jz",
+        "operands": [
+          {
+            "name": "pad1",
+            "kind": "reserved",
+            "offset": 1,
+            "size": 1,
+            "value": "0x0"
+          },
+          {
+            "name": "target",
+            "kind": "target",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{target}"
+      },
+      {
+        "value": "0x21",
+        "mnemonic": "jmp",
+        "operands": [
+          {
+            "name": "pad1",
+            "kind": "reserved",
+            "offset": 1,
+            "size": 1,
+            "value": "0x0"
+          },
+          {
+            "name": "target",
+            "kind": "target",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{target}"
+      },
+      {
+        "value": "0x22",
+        "mnemonic": "ret",
+        "operands": [
+          {
+            "name": "pad1",
+            "kind": "reserved",
+            "offset": 1,
+            "size": 1,
+            "value": "0x0"
+          },
+          {
+            "name": "pad2",
+            "kind": "reserved",
+            "offset": 2,
+            "size": 2,
+            "value": "0x0"
+          }
+        ],
+        "format": ""
+      },
+      {
+        "value": "0x23",
+        "mnemonic": "jnz",
+        "operands": [
+          {
+            "name": "pad1",
+            "kind": "reserved",
+            "offset": 1,
+            "size": 1,
+            "value": "0x0"
+          },
+          {
+            "name": "target",
+            "kind": "target",
+            "offset": 2,
+            "size": 2
+          }
+        ],
+        "format": "{target}"
+      }
+    ]
+  },
+  "state": {
+    "registers": [
+      {
+        "name": "r0",
+        "native": "rax",
+        "part": "low32"
+      },
+      {
+        "name": "r1",
+        "native": "rcx",
+        "part": "low32"
+      },
+      {
+        "name": "r2",
+        "native": "rdx",
+        "part": "low32"
+      },
+      {
+        "name": "r3",
+        "native": "r8",
+        "part": "low32"
+      }
+    ],
+    "slots": {
+      "name": "slot",
+      "count": 4,
+      "base": "0x10000",
+      "stride": 4,
+      "width": 32
+    }
+  },
+  "origin": {
+    "kind": "builtin"
+  }
+}

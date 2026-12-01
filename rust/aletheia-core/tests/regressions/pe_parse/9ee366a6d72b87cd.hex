@@ -1,0 +1,7 @@
+# Hand-made truncated PE 2: DOS header, PE signature, and an AMD64 COFF header
+# declaring a 0xF0-byte optional header, cut after its first 16 bytes.
+# expect-error: truncated declared optional header
+4d 5a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00
+50 45 00 00 64 86 01 00 00 00 00 00 00 00 00 00 00 00 00 00 f0 00 22 00 0b 02 00 00 00 00 00 00
+00 00 00 00 00 00 00 00

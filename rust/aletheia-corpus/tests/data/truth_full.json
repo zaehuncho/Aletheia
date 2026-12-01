@@ -1,0 +1,484 @@
+{
+  "format": "aletheia.truth",
+  "version": 1,
+  "variant": "ir_switch@msvc-o2",
+  "functions": [
+    {
+      "name": "integer_switch",
+      "rva": 4096,
+      "chunks": [
+        {
+          "start": 4096,
+          "size": 96
+        }
+      ],
+      "library": {
+        "module": "ir_switch.obj",
+        "lib": "libcmt.lib"
+      },
+      "convention": "win64",
+      "params": [
+        {
+          "name": "selector",
+          "type": "unsigned int",
+          "location": "ecx"
+        },
+        {
+          "name": "value",
+          "type": "unsigned int *"
+        }
+      ],
+      "return": "unsigned int",
+      "noreturn": false,
+      "frame_size": 40,
+      "locals": [
+        {
+          "name": "t",
+          "type": "int",
+          "stack_offset": -8,
+          "register_ranges": [
+            {
+              "register": "eax",
+              "range": {
+                "start": 4100,
+                "size": 4
+              }
+            }
+          ]
+        },
+        {
+          "name": "u",
+          "type": "int",
+          "register_ranges": []
+        }
+      ],
+      "inlinees": [
+        {
+          "name": "helper",
+          "ranges": [
+            {
+              "start": 4120,
+              "size": 8
+            }
+          ]
+        }
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "bare",
+      "rva": 8192,
+      "chunks": [],
+      "params": [],
+      "locals": [],
+      "inlinees": [],
+      "confidence": "approximate",
+      "source": "map"
+    }
+  ],
+  "types": [
+    {
+      "name": "record",
+      "kind": "struct",
+      "size": 24,
+      "fields": [
+        {
+          "name": "flags",
+          "type": "unsigned short",
+          "offset": 0
+        },
+        {
+          "name": "bits",
+          "type": "unsigned int",
+          "offset": 16,
+          "bit_offset": 3,
+          "bit_size": 5
+        }
+      ],
+      "enumerators": [],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "color",
+      "kind": "enum",
+      "fields": [],
+      "enumerators": [
+        {
+          "name": "red",
+          "value": -1
+        },
+        {
+          "name": "max",
+          "value": 18446744073709551615
+        }
+      ],
+      "confidence": "exact",
+      "source": "dwarf"
+    }
+  ],
+  "globals": [
+    {
+      "name": "table",
+      "rva": 12288,
+      "size": 32,
+      "type": "unsigned int[8]",
+      "section": ".data",
+      "origin": "corpus",
+      "object": "one.obj",
+      "aliases": [
+        "?table@@3PAIA"
+      ],
+      "pointer_fields": [
+        0,
+        8,
+        16
+      ],
+      "confidence": "exact",
+      "source": "pdb"
+    },
+    {
+      "name": "opaque",
+      "rva": 12320,
+      "confidence": "approximate",
+      "source": "map"
+    }
+  ],
+  "pointer_slots": [
+    {
+      "rva": 12288,
+      "size": 8,
+      "target_rva": 4096,
+      "section": ".data",
+      "writable": true,
+      "target_section": ".text",
+      "object": "table",
+      "origin": "corpus",
+      "confidence": "exact",
+      "source": "base_relocations"
+    },
+    {
+      "rva": 8192,
+      "size": 8,
+      "target_rva": 0,
+      "section": ".rdata",
+      "writable": false,
+      "confidence": "exact",
+      "source": "base_relocations"
+    }
+  ],
+  "cfi": [
+    {
+      "function_rva": 4096,
+      "rows": [
+        {
+          "address": 4096,
+          "register": "rsp",
+          "offset": 8
+        },
+        {
+          "address": 4100,
+          "register": "rsp",
+          "offset": 48
+        }
+      ],
+      "confidence": "exact",
+      "source": "dwarf"
+    }
+  ],
+  "strings": [
+    {
+      "plaintext": "hello",
+      "storage": "literal",
+      "encoding": null,
+      "site_rva": 16384,
+      "call_site_rvas": [
+        4200
+      ],
+      "confidence": "exact",
+      "source": "sites"
+    },
+    {
+      "plaintext": "secret",
+      "storage": "decoded",
+      "encoding": {
+        "layers": [
+          {
+            "scheme": "xor",
+            "key": "5a"
+          },
+          {
+            "scheme": "base64"
+          }
+        ]
+      },
+      "site_rva": 16400,
+      "decoder_rva": 4300,
+      "call_site_rvas": [],
+      "confidence": "approximate",
+      "source": "generator"
+    }
+  ],
+  "api_calls": [
+    {
+      "call_site_rva": 4210,
+      "api": "kernel32!GetTickCount",
+      "confidence": "approximate",
+      "source": "declared"
+    }
+  ],
+  "structure": [
+    {
+      "function": "integer_switch",
+      "ifs": 0,
+      "loops": 0,
+      "switches": 1,
+      "gotos": 0,
+      "breaks": 8,
+      "continues": 0,
+      "max_nesting": 1,
+      "confidence": "exact",
+      "source": "override"
+    }
+  ],
+  "sites": [
+    {
+      "id": 1,
+      "kind": "opaque_predicate",
+      "ranges": [
+        {
+          "start": 4400,
+          "size": 12
+        }
+      ],
+      "eliminated_by_compiler": false,
+      "confidence": "approximate",
+      "source": "sites"
+    }
+  ],
+  "vm": {
+    "entry_rva": 20480,
+    "dispatcher_rva": 20500,
+    "roles": [
+      {
+        "rva": 20500,
+        "role": "dispatcher"
+      }
+    ],
+    "handlers": [
+      {
+        "rva": 20600,
+        "class": "add"
+      }
+    ],
+    "bytecode": [
+      {
+        "offset": 0,
+        "text": "push 1"
+      }
+    ],
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "packing": {
+    "oep_rva": 4096,
+    "sections": [
+      {
+        "name": ".text",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      }
+    ],
+    "iat_slots": [
+      {
+        "rva": 24576,
+        "api": "kernel32!ExitProcess"
+      }
+    ],
+    "stages": [
+      {
+        "kind": "upx",
+        "payload_sha256": "abababababababababababababababababababababababababababababababab"
+      }
+    ],
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "components": [
+    {
+      "kind": "go_module",
+      "name": "example.com/mod",
+      "version": "v1.2.3",
+      "replace": "./local",
+      "confidence": "exact",
+      "source": "declared"
+    }
+  ],
+  "managed": {
+    "methods": [
+      {
+        "token": 100663297,
+        "name": "Main",
+        "il_range": {
+          "start": 0,
+          "size": 20
+        },
+        "sequence_points": [
+          {
+            "il_offset": 0,
+            "line": 5
+          }
+        ]
+      }
+    ],
+    "user_strings": [
+      "hi"
+    ],
+    "confidence": "exact",
+    "source": "portable_pdb"
+  },
+  "pyc": {
+    "code_objects": [
+      {
+        "name": "<module>",
+        "first_line": 1,
+        "names": [
+          "print"
+        ]
+      }
+    ],
+    "confidence": "exact",
+    "source": "pyc"
+  },
+  "driver": {
+    "device_names": [
+      "\\Device\\Fixture"
+    ],
+    "link_names": [
+      "\\DosDevices\\Fixture"
+    ],
+    "major_functions": [
+      {
+        "index": 14,
+        "rva": 28672
+      }
+    ],
+    "ioctls": [
+      {
+        "code": 2236416,
+        "method": "buffered",
+        "access": "any",
+        "handler_rva": 28700
+      },
+      {
+        "code": 2236420,
+        "method": "neither",
+        "access": "read"
+      }
+    ],
+    "review_candidates": [
+      {
+        "rva": 28800,
+        "note": "length check"
+      }
+    ],
+    "vectors": [
+      {
+        "ioctl": 2236416,
+        "input_hex": "0102",
+        "expected_hex": "ff"
+      },
+      {
+        "ioctl": 2236420,
+        "input_hex": ""
+      }
+    ],
+    "planted_bug": {
+      "rva": 28810,
+      "description": "off-by-one length"
+    },
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "rpc": {
+    "interface_uuid": "12345678-1234-1234-1234-123456789abc",
+    "interface_version": "1.0",
+    "opnums": [
+      {
+        "opnum": 0,
+        "routine_rva": 32768
+      }
+    ],
+    "stub_table_rvas": [
+      36864
+    ],
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "crash": {
+    "exception_code": 3221225477,
+    "fault_rva": 40960,
+    "call_chain_rvas": [
+      40960,
+      41000,
+      41040
+    ],
+    "modules": [
+      "crash_host.exe"
+    ],
+    "dump_sha256": "abababababababababababababababababababababababababababababababab",
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "memory": {
+    "hooks": [
+      {
+        "site_rva": 45056,
+        "original_hex": "4889",
+        "patched_hex": "e900",
+        "target": "memscan_hook"
+      }
+    ],
+    "injected": [
+      {
+        "size": 4096,
+        "protection": "rwx",
+        "payload_sha256": "abababababababababababababababababababababababababababababababab",
+        "marker": "ALETHEIA-MARKER"
+      }
+    ],
+    "confidence": "exact",
+    "source": "declared"
+  },
+  "net": {
+    "flows": [
+      {
+        "client": "192.0.2.10:49152",
+        "server": "203.0.113.5:443",
+        "protocol": "tcp",
+        "payload_sha256": "abababababababababababababababababababababababababababababababab",
+        "decoded": "GET /beacon",
+        "iocs": [
+          "beacon.invalid"
+        ]
+      },
+      {
+        "client": "192.0.2.10:49153",
+        "server": "203.0.113.5:53",
+        "protocol": "udp",
+        "payload_sha256": "abababababababababababababababababababababababababababababababab",
+        "iocs": []
+      }
+    ],
+    "confidence": "exact",
+    "source": "generator"
+  },
+  "reach": [
+    {
+      "block_rva": 4160,
+      "input_hex": "07000000",
+      "confidence": "exact",
+      "source": "declared"
+    }
+  ]
+}

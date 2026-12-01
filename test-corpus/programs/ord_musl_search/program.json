@@ -1,0 +1,275 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_musl_search",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_musl_search/src/hsearch.c",
+    "test-corpus/programs/ord_musl_search/src/insque.c",
+    "test-corpus/programs/ord_musl_search/src/tdelete.c",
+    "test-corpus/programs/ord_musl_search/src/tdestroy.c",
+    "test-corpus/programs/ord_musl_search/src/tfind.c",
+    "test-corpus/programs/ord_musl_search/src/tsearch.c",
+    "test-corpus/programs/ord_musl_search/src/twalk.c",
+    "test-corpus/programs/ord_musl_search/exports.c",
+    "test-corpus/programs/ord_musl_search/shim/features.h",
+    "test-corpus/programs/ord_musl_search/shim/prelude.h",
+    "test-corpus/programs/ord_musl_search/shim/search.h"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "musl_hcreate",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/hsearch.c",
+        "line": 72
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_hdestroy",
+      "signature": {
+        "params": [],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/hsearch.c",
+        "line": 77
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_hsearch",
+      "signature": {
+        "params": [
+          {
+            "kind": "record",
+            "bytes": 16
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/hsearch.c",
+        "line": 95
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_insque",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/insque.c",
+        "line": 8
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_remque",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/insque.c",
+        "line": 24
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_tdelete",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/tdelete.c",
+        "line": 5
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_tdestroy",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/tdestroy.c",
+        "line": 6
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_tfind",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/tfind.c",
+        "line": 4
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl___tsearch_balance",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": false,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/tsearch.c",
+        "line": 49
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_tsearch",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "pointer"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/tsearch.c",
+        "line": 62
+      },
+      "family": "data_structure"
+    },
+    {
+      "name": "musl_twalk",
+      "signature": {
+        "params": [
+          {
+            "kind": "pointer"
+          },
+          {
+            "kind": "callback"
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/vendor/ord_musl_search/upstream/twalk.c",
+        "line": 19
+      },
+      "family": "data_structure"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "musl 1.2.5 src/search (vendored byte for byte, MIT) without lsearch.c (lsearch and lfind need variable-length arrays, compile exclusion), one wrapper per file under shim/prelude.h, which renames every selected function to musl_<name>; shim/search.h stands in for musl's <search.h> (MSVC's has no tsearch, hsearch, or insque). hsearch takes ENTRY (16 bytes) by value: record. __tsearch_balance has no oracle (design section 4.5: its contract on hand-made AVL nodes is internal). The heap users call the C runtime's calloc, malloc, and free. Exports are listed in exports.c."
+}

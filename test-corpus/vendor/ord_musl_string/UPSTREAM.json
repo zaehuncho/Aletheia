@@ -1,0 +1,304 @@
+{
+  "format": "aletheia.upstream",
+  "version": 1,
+  "program": "ord_musl_string",
+  "name": "musl",
+  "release": "1.2.5",
+  "url": "https://git.musl-libc.org/git/musl",
+  "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+  "tag": "v1.2.5",
+  "archive": {
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "root": "musl-1.2.5"
+  },
+  "fetched": "2026-11-28",
+  "license": "MIT",
+  "license_files": [
+    {
+      "file": "COPYRIGHT",
+      "path": "COPYRIGHT",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    }
+  ],
+  "files": [
+    {
+      "file": "upstream/bcmp.c",
+      "path": "src/string/bcmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "15cf97fb0fbba4f484ad6bbafdf7df0e6772658e83cb26668df793726f66a167"
+    },
+    {
+      "file": "upstream/bcopy.c",
+      "path": "src/string/bcopy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "05ac51132fe66be79dce93307ac61cec22f0ffc3dc8e910591bff47ba33765e3"
+    },
+    {
+      "file": "upstream/bzero.c",
+      "path": "src/string/bzero.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "14afb69ec5a84fa9901f1ef167a6c9fb558701084641492d0433bb7db57e1397"
+    },
+    {
+      "file": "upstream/explicit_bzero.c",
+      "path": "src/string/explicit_bzero.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "fbd2b46b1b8ca5ad1f47476741eb552beb8b12b9dff9ce2a773f747e1ea07189"
+    },
+    {
+      "file": "upstream/index.c",
+      "path": "src/string/index.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "1b069d45c0bd55865b451e4940739df7169ebb74f86fd380d46247a732841b20"
+    },
+    {
+      "file": "upstream/memccpy.c",
+      "path": "src/string/memccpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "6553b856b9e76c30705de05e36a2ce42957fd118405fad71a9eae4122b46ef32"
+    },
+    {
+      "file": "upstream/memchr.c",
+      "path": "src/string/memchr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "9c641c12fbcc6acd2cc18f6d969d9ccdcf11b27fdfb1f47b8804206bbef05581"
+    },
+    {
+      "file": "upstream/memcmp.c",
+      "path": "src/string/memcmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "826b1b5e84d3c0fb68be827c051f6dc0d67da17ee3a444e94be0e5360586916f"
+    },
+    {
+      "file": "upstream/memcpy.c",
+      "path": "src/string/memcpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "1664d565f968b053ac33c5ac615c057a255a5821c8fa510fba61d4f63dee08e9"
+    },
+    {
+      "file": "upstream/memmem.c",
+      "path": "src/string/memmem.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "1a17bb31fb38dac1b7e90f521ca4d2a0fe1b249f15d90ea16e89d9af9ce6bd39"
+    },
+    {
+      "file": "upstream/memmove.c",
+      "path": "src/string/memmove.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "1304f9ddfc18594f5d9a84691892b9fdaf3be8ecc6d7f365c691abb138eaf74e"
+    },
+    {
+      "file": "upstream/mempcpy.c",
+      "path": "src/string/mempcpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "212007d0595d4f08c12aceb63eb688b7526c225b47051128c040e0b1c87b90f9"
+    },
+    {
+      "file": "upstream/memrchr.c",
+      "path": "src/string/memrchr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3926a6c6ef783c440c65f762a1693cc83a53035abfe80059586b7bc7b1e8a97f"
+    },
+    {
+      "file": "upstream/memset.c",
+      "path": "src/string/memset.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2a74d9e7f988945e0d691d480b78d77a228da0d2be401c1000637cc879b2c0be"
+    },
+    {
+      "file": "upstream/rindex.c",
+      "path": "src/string/rindex.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "cd90edee53b85fc917cf326637b72ebd9c01ad465e164dd74f639fa230da4059"
+    },
+    {
+      "file": "upstream/stpcpy.c",
+      "path": "src/string/stpcpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "05231b57f01b5d192d6ac50bf376e1adb987feda4ea79c22248b8bba3d64f04a"
+    },
+    {
+      "file": "upstream/stpncpy.c",
+      "path": "src/string/stpncpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "12f0e4fd1005104a6c1200af5b90e1694d75ad0fb2586305b560341be0ef6481"
+    },
+    {
+      "file": "upstream/strcasecmp.c",
+      "path": "src/string/strcasecmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "825849aa29c5844b47bc932041606189d9fee51fe17d78baaa4ae8e7c7257ed6"
+    },
+    {
+      "file": "upstream/strcasestr.c",
+      "path": "src/string/strcasestr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "2c32baa17de1fcf0f4b3223657f9093bb284fb129f46a40d8cc900d073e393c7"
+    },
+    {
+      "file": "upstream/strcat.c",
+      "path": "src/string/strcat.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "20d9a630bbcf17e072d3c1bc9081d441b9bc4839b14808fff19223964bee2068"
+    },
+    {
+      "file": "upstream/strchr.c",
+      "path": "src/string/strchr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "629d401b95d07ddff9560eb5a9cfbda1652caaec273dc6a79013a56b1790af53"
+    },
+    {
+      "file": "upstream/strchrnul.c",
+      "path": "src/string/strchrnul.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "dbb7756732bb4241681ab2c8e0a1a7953ba5caf21851678ac9034a7f4a616c55"
+    },
+    {
+      "file": "upstream/strcmp.c",
+      "path": "src/string/strcmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3e1793ea2dd358e5c884c4dd232083605d0f6775f7ebe19d03d64fe97068a78f"
+    },
+    {
+      "file": "upstream/strcpy.c",
+      "path": "src/string/strcpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3785cd5bc3e08049617db754a3677f7485e5e7bc4a7901102af1604cee290b71"
+    },
+    {
+      "file": "upstream/strcspn.c",
+      "path": "src/string/strcspn.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "b66dc7ead73fadbae54dcf2d4a913bf13b5d05dc9ee49961994c2e185692868d"
+    },
+    {
+      "file": "upstream/strdup.c",
+      "path": "src/string/strdup.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "1d6181f9220e7189a48900e5f603f113e8e5c3cba2eeccbabf36cf9c4c54eeb1"
+    },
+    {
+      "file": "upstream/strerror_r.c",
+      "path": "src/string/strerror_r.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "74c82a1394b092f0626286168947768733736db53b5882a74225cc295eb65354"
+    },
+    {
+      "file": "upstream/strlcat.c",
+      "path": "src/string/strlcat.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "4ba425ce07aea72e04a9a2264f1c8eee78edc94d03ebe950331536810eb8e66b"
+    },
+    {
+      "file": "upstream/strlcpy.c",
+      "path": "src/string/strlcpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "30b3821fd755698905bddd3778e390de7c1db9ecf477915bce5a9c781d470714"
+    },
+    {
+      "file": "upstream/strlen.c",
+      "path": "src/string/strlen.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "cf9359c1bcee96df1f3a7ef0fb969339b7ed87b202d80dc7e7fcd6d1239b7484"
+    },
+    {
+      "file": "upstream/strncasecmp.c",
+      "path": "src/string/strncasecmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "eccc4ea3f7776772f6234eea193ccbf97040518372e317abe482c025639be195"
+    },
+    {
+      "file": "upstream/strncat.c",
+      "path": "src/string/strncat.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "784dbc83b122671f97711ab6cbcb1ee871513e8d0da3462a8ce267e1367353af"
+    },
+    {
+      "file": "upstream/strncmp.c",
+      "path": "src/string/strncmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "df801c43304b27dcda67f219a7a3ca34a8fb06f4e63d21e8a6bcb36b03c3c012"
+    },
+    {
+      "file": "upstream/strncpy.c",
+      "path": "src/string/strncpy.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "88301f7a48004250e1833e9155c7d2fa607ffdddca3b1b1804774d93c82acb96"
+    },
+    {
+      "file": "upstream/strndup.c",
+      "path": "src/string/strndup.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "4f3cf1652551ceef6ba415b7123f9de4ef5e39d8a007b7e4262f92249161f77d"
+    },
+    {
+      "file": "upstream/strnlen.c",
+      "path": "src/string/strnlen.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "3a72ef5250b314ca0d8ff0fed2f6aa10c8b2b26605806c759faf0d1a9b835a9e"
+    },
+    {
+      "file": "upstream/strpbrk.c",
+      "path": "src/string/strpbrk.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "4ad60f73e32e0b01b2829dbd734daaf59c7dcd190e1d14a6f4dc2159701c8dc7"
+    },
+    {
+      "file": "upstream/strrchr.c",
+      "path": "src/string/strrchr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "a39143d07d79906d370d268bb7934a203918d7b7b54bae0a81da277a41bb9960"
+    },
+    {
+      "file": "upstream/strsep.c",
+      "path": "src/string/strsep.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "4836f7531d480ac00430fb9d54a3a4d351ac00c9dc7b49cc698ca3a9137e41b4"
+    },
+    {
+      "file": "upstream/strsignal.c",
+      "path": "src/string/strsignal.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "d1c78895b1c1b63857ce16fb6a12f26a8fbb73ce6a3f4190f984f8957956c36a"
+    },
+    {
+      "file": "upstream/strspn.c",
+      "path": "src/string/strspn.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "906d82e1ffe26848e99bcc8b3179812f00a8717c44b409c1fdfd24beae2566ef"
+    },
+    {
+      "file": "upstream/strstr.c",
+      "path": "src/string/strstr.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "11158e28318076b70bbaa40c04294b01d02cae475ff72385087c9b966aa14d44"
+    },
+    {
+      "file": "upstream/strtok.c",
+      "path": "src/string/strtok.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "0662e8030cc9371ad91d9520875a0c66e505f80ed0b81f00e8d6b339121bc440"
+    },
+    {
+      "file": "upstream/strtok_r.c",
+      "path": "src/string/strtok_r.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "5e0f79b18865f2b79cb4cf0b530d011adb21fb6a780ced952d8be11416d8e7a7"
+    },
+    {
+      "file": "upstream/strverscmp.c",
+      "path": "src/string/strverscmp.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "a930674aa1b018d6ef5a256e01cd64639f11b1376d151e6a9c979c2b1eba7d82"
+    },
+    {
+      "file": "upstream/swab.c",
+      "path": "src/string/swab.c",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      "sha256": "37c12849072e2283498cfd129465be016b1afcf282930e89d382a9e2af859550"
+    }
+  ],
+  "notes": "Files copied unmodified from the musl 1.2.5 release tarball. Directory-local headers included by quotes are vendored beside the sources; musl's internal and public headers are replaced by in-repo shim headers (ordinary-corpus design section 1.4), not vendored. The 46 non-wide files of src/string; arch subdirectories are not vendored."
+}

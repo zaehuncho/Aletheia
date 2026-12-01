@@ -1,0 +1,313 @@
+{
+  "format": "aletheia.program",
+  "version": 1,
+  "id": "ord_gap_recursion",
+  "license": "MIT",
+  "language": "c",
+  "sources": [
+    "test-corpus/programs/ord_gap_recursion/src/recursion.c"
+  ],
+  "execution": "oracle",
+  "exports": [
+    {
+      "name": "factorial_u64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 42
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "fibonacci_u32",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 53
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "gcd_u64",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 64
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "ackermann_bounded",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 73
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "tree_depth",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 768
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 92
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "tree_sum",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 768
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 64,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 109
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "quicksort_i32",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 1024
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          },
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": true
+          }
+        ],
+        "returns": {
+          "kind": "void"
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 125
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "hofstadter_female",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 159
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "hofstadter_male",
+      "signature": {
+        "params": [
+          {
+            "kind": "int",
+            "bits": 32,
+            "signed": false
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": false
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 170
+      },
+      "family": "gap_recursion"
+    },
+    {
+      "name": "eval_expression",
+      "signature": {
+        "params": [
+          {
+            "kind": "buffer",
+            "bytes": 256
+          },
+          {
+            "kind": "int",
+            "bits": 64,
+            "signed": false
+          },
+          {
+            "kind": "buffer",
+            "bytes": 4
+          }
+        ],
+        "returns": {
+          "kind": "int",
+          "bits": 32,
+          "signed": true
+        }
+      },
+      "oracle": true,
+      "source": {
+        "path": "test-corpus/programs/ord_gap_recursion/src/recursion.c",
+        "line": 297
+      },
+      "family": "gap_recursion"
+    }
+  ],
+  "api_calls": [],
+  "iocs": [],
+  "reach_targets": [],
+  "recipes": [
+    "msvc-od-ord",
+    "msvc-o2-ord"
+  ],
+  "notes": "Gap routines (family gap_recursion): factorial, Fibonacci, recursive gcd, Ackermann bounded by depth and a call budget, depth and sum over index-linked tree nodes in a caller array (12-byte nodes, depth capped at 256), recursive quicksort, Hofstadter mutual recursion, and a recursive-descent integer expression evaluator whose static helpers are not exported. Every recursion is bounded, so no plan input can exhaust the stack. Signature conventions until WP3 adds pointer, callback, and record kinds: a pointer argument is a buffer sized for the largest plan case, size_t is a 64-bit unsigned int, a returned pointer or an 8-byte struct returned in RAX is a 64-bit unsigned int, and char is an 8-bit signed int. Written fresh for this repository (MIT); exported with #pragma comment(linker, \"/EXPORT:...\") and built only by the msvc-od-ord and msvc-o2-ord recipes (ordinary-corpus design, WP4), which link vcruntime.lib and ucrt.lib."
+}
