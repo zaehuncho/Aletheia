@@ -1,0 +1,1291 @@
+{
+  "format": "aletheia.score_baseline",
+  "version": 1,
+  "scorecard": "aletheia.scorecard.matching_pdb",
+  "corpus": "ordinary-v1",
+  "freeze_sha256": "dc8fac7dbfffe726813132992cb1128deeb72ec958f2e031078be00761a70fa5",
+  "rows": 470,
+  "validated": [
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "blend8",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "clamp_add",
+      "rva": 4272
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "dispatch_sample",
+      "rva": 4320
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "mix_with_calls",
+      "rva": 4656
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "normalize_sample",
+      "rva": 5104
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "scale_then_clamp",
+      "rva": 5280
+    },
+    {
+      "variant": "ord_gap_calls@msvc-o2-ord",
+      "export": "weighted_sum6",
+      "rva": 5600
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "blend8",
+      "rva": 4512
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "clamp_add",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "dispatch_sample",
+      "rva": 5648
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "mix_with_calls",
+      "rva": 4688
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "normalize_sample",
+      "rva": 4336
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "scale_then_clamp",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_gap_calls@msvc-od-ord",
+      "export": "weighted_sum6",
+      "rva": 4416
+    },
+    {
+      "variant": "ord_gap_crt@msvc-o2-ord",
+      "export": "upper_pad_copy",
+      "rva": 5472
+    },
+    {
+      "variant": "ord_gap_crt@msvc-od-ord",
+      "export": "upper_pad_copy",
+      "rva": 5136
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "byte_swap_u32",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "checked_mul_u32",
+      "rva": 4112
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "mix64",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "mod_prime_digits",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "mul_high_u64",
+      "rva": 4352
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "popcount_u64",
+      "rva": 4432
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "rotate_left_u32",
+      "rva": 4464
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "saturating_add_i32",
+      "rva": 4480
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "signed_div_mix",
+      "rva": 4544
+    },
+    {
+      "variant": "ord_gap_integer@msvc-o2-ord",
+      "export": "split_seconds",
+      "rva": 4656
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "byte_swap_u32",
+      "rva": 5024
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "checked_mul_u32",
+      "rva": 5408
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "clamp3_i32",
+      "rva": 5168
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "mix64",
+      "rva": 4864
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "mod_prime_digits",
+      "rva": 4672
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "mul_high_u64",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "popcount_u64",
+      "rva": 5088
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "rotate_left_u32",
+      "rva": 4784
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "saturating_add_i32",
+      "rva": 5312
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "signed_div_mix",
+      "rva": 4544
+    },
+    {
+      "variant": "ord_gap_integer@msvc-od-ord",
+      "export": "split_seconds",
+      "rva": 4336
+    },
+    {
+      "variant": "ord_gap_loops@msvc-o2-ord",
+      "export": "checksum_until_zero",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_loops@msvc-o2-ord",
+      "export": "decode_hex",
+      "rva": 4208
+    },
+    {
+      "variant": "ord_gap_loops@msvc-o2-ord",
+      "export": "find_pair_with_sum",
+      "rva": 4416
+    },
+    {
+      "variant": "ord_gap_loops@msvc-o2-ord",
+      "export": "parse_decimal_u32",
+      "rva": 4704
+    },
+    {
+      "variant": "ord_gap_loops@msvc-o2-ord",
+      "export": "scan_frame",
+      "rva": 4848
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "checksum_until_zero",
+      "rva": 4304
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "clear_words",
+      "rva": 5664
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "copy_block",
+      "rva": 5760
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "decode_hex",
+      "rva": 5168
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "find_pair_with_sum",
+      "rva": 4432
+    },
+    {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "parse_decimal_u32",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "grid_cell_value",
+      "rva": 4384
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "header_bits_check",
+      "rva": 4464
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "list_insert_sorted",
+      "rva": 4656
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "list_remove_key",
+      "rva": 4720
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "list_reverse",
+      "rva": 4784
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "rect_intersect",
+      "rva": 4832
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "tagged_value_widen",
+      "rva": 4992
+    },
+    {
+      "variant": "ord_gap_records@msvc-o2-ord",
+      "export": "wire_records_checksum",
+      "rva": 5104
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
+      "export": "array_min_max",
+      "rva": 6064
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
+      "export": "header_bits_check",
+      "rva": 4944
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
+      "export": "rect_intersect",
+      "rva": 5568
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "ackermann_bounded",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "factorial_u64",
+      "rva": 4384
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "fibonacci_u32",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "gcd_u64",
+      "rva": 4528
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "hofstadter_female",
+      "rva": 4576
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-o2-ord",
+      "export": "hofstadter_male",
+      "rva": 4640
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "ackermann_bounded",
+      "rva": 4336
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "factorial_u64",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "fibonacci_u32",
+      "rva": 4176
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "gcd_u64",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "hofstadter_female",
+      "rva": 5440
+    },
+    {
+      "variant": "ord_gap_recursion@msvc-od-ord",
+      "export": "hofstadter_male",
+      "rva": 5360
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "command_weight",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "days_before_month",
+      "rva": 4528
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "http_status_class",
+      "rva": 4688
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "month_from_abbrev",
+      "rva": 5168
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "opcode_cost",
+      "rva": 5520
+    },
+    {
+      "variant": "ord_gap_switch@msvc-o2-ord",
+      "export": "parse_mode_flags",
+      "rva": 5664
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "command_weight",
+      "rva": 5856
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "count_char_classes",
+      "rva": 5200
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "days_before_month",
+      "rva": 4912
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "http_status_class",
+      "rva": 4288
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "month_from_abbrev",
+      "rva": 7488
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "opcode_cost",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "parse_mode_flags",
+      "rva": 6160
+    },
+    {
+      "variant": "ord_gap_switch@msvc-od-ord",
+      "export": "run_stack_machine",
+      "rva": 6560
+    },
+    {
+      "variant": "ord_jsmn@msvc-o2-ord",
+      "export": "jsmn_init",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_jsmn@msvc-od-ord",
+      "export": "jsmn_init",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isalnum",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isalpha",
+      "rva": 4144
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isascii",
+      "rva": 4160
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isblank",
+      "rva": 4176
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "iscntrl",
+      "rva": 4208
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isdigit",
+      "rva": 4240
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isgraph",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "islower",
+      "rva": 4272
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isprint",
+      "rva": 4288
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "ispunct",
+      "rva": 4304
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isspace",
+      "rva": 4352
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isupper",
+      "rva": 4384
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "isxdigit",
+      "rva": 4400
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "toascii",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "tolower",
+      "rva": 4464
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-o2-ord",
+      "export": "toupper",
+      "rva": 4496
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isalnum",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isalpha",
+      "rva": 4208
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isascii",
+      "rva": 4304
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isblank",
+      "rva": 4352
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "iscntrl",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isdigit",
+      "rva": 4544
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isgraph",
+      "rva": 4640
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "islower",
+      "rva": 4736
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isprint",
+      "rva": 4832
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "ispunct",
+      "rva": 4928
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isspace",
+      "rva": 5040
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isupper",
+      "rva": 5136
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "isxdigit",
+      "rva": 5232
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "toascii",
+      "rva": 5344
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "tolower",
+      "rva": 5360
+    },
+    {
+      "variant": "ord_musl_ctype@msvc-od-ord",
+      "export": "toupper",
+      "rva": 5440
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl___rand48_step",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_jrand48",
+      "rva": 4320
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_lcong48",
+      "rva": 4208
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_lrand48",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_mrand48",
+      "rva": 4352
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_nrand48",
+      "rva": 4288
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_rand",
+      "rva": 4384
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_rand_r",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_random",
+      "rva": 4864
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_seed48",
+      "rva": 5104
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_setstate",
+      "rva": 4992
+    },
+    {
+      "variant": "ord_musl_prng@msvc-o2-ord",
+      "export": "musl_srand",
+      "rva": 4432
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl___rand48_step",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_jrand48",
+      "rva": 4528
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_lcong48",
+      "rva": 4400
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_lrand48",
+      "rva": 4496
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_mrand48",
+      "rva": 4576
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_nrand48",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_rand",
+      "rva": 4640
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_rand_r",
+      "rva": 4688
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_seed48",
+      "rva": 5888
+    },
+    {
+      "variant": "ord_musl_prng@msvc-od-ord",
+      "export": "musl_srand",
+      "rva": 4608
+    },
+    {
+      "variant": "ord_musl_search@msvc-o2-ord",
+      "export": "musl_hdestroy",
+      "rva": 4336
+    },
+    {
+      "variant": "ord_musl_search@msvc-o2-ord",
+      "export": "musl_insque",
+      "rva": 5072
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_abs",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_atoi",
+      "rva": 4288
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_atol",
+      "rva": 4448
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_atoll",
+      "rva": 4608
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_div",
+      "rva": 4160
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_imaxabs",
+      "rva": 4144
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_imaxdiv",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_labs",
+      "rva": 4112
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_ldiv",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_llabs",
+      "rva": 4128
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-o2-ord",
+      "export": "musl_lldiv",
+      "rva": 4224
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_abs",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_atoi",
+      "rva": 4608
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_atol",
+      "rva": 4816
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_atoll",
+      "rva": 5024
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_div",
+      "rva": 4320
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_imaxabs",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_imaxdiv",
+      "rva": 4512
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_labs",
+      "rva": 4144
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_ldiv",
+      "rva": 4368
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_llabs",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_musl_stdlib@msvc-od-ord",
+      "export": "musl_lldiv",
+      "rva": 4416
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl___memrchr",
+      "rva": 5648
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl___stpcpy",
+      "rva": 5792
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl___strchrnul",
+      "rva": 6224
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memccpy",
+      "rva": 4128
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memchr",
+      "rva": 4176
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memcmp",
+      "rva": 4208
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memcpy",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memmove",
+      "rva": 5488
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_mempcpy",
+      "rva": 5616
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_memset",
+      "rva": 5680
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strcat",
+      "rva": 6144
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strchr",
+      "rva": 6192
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strcmp",
+      "rva": 6288
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strcpy",
+      "rva": 6336
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strlcpy",
+      "rva": 6800
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strlen",
+      "rva": 6896
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strncmp",
+      "rva": 7200
+    },
+    {
+      "variant": "ord_musl_string@msvc-o2-ord",
+      "export": "musl_strnlen",
+      "rva": 7392
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl___stpcpy",
+      "rva": 8896
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl___strchrnul",
+      "rva": 9600
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_bzero",
+      "rva": 4144
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memccpy",
+      "rva": 4192
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memchr",
+      "rva": 4352
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memcmp",
+      "rva": 4480
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memcpy",
+      "rva": 4640
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memmove",
+      "rva": 8032
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_mempcpy",
+      "rva": 8304
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_memset",
+      "rva": 8496
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strcasecmp",
+      "rva": 9104
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strcat",
+      "rva": 9456
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strchr",
+      "rva": 9520
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strcmp",
+      "rva": 9712
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strcpy",
+      "rva": 9808
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strlcpy",
+      "rva": 10576
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strlen",
+      "rva": 10784
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strncasecmp",
+      "rva": 10864
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strncmp",
+      "rva": 11376
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl_strnlen",
+      "rva": 11760
+    },
+    {
+      "variant": "ord_rxi_map@msvc-o2-ord",
+      "export": "map_iter_",
+      "rva": 4400
+    },
+    {
+      "variant": "ord_rxi_map@msvc-o2-ord",
+      "export": "map_next_",
+      "rva": 4432
+    },
+    {
+      "variant": "ord_rxi_map@msvc-od-ord",
+      "export": "map_next_",
+      "rva": 4816
+    },
+    {
+      "variant": "ord_rxi_vec@msvc-o2-ord",
+      "export": "vec_splice_",
+      "rva": 4736
+    },
+    {
+      "variant": "ord_rxi_vec@msvc-o2-ord",
+      "export": "vec_swapsplice_",
+      "rva": 4880
+    },
+    {
+      "variant": "ord_rxi_vec@msvc-od-ord",
+      "export": "vec_splice_",
+      "rva": 4864
+    },
+    {
+      "variant": "ord_rxi_vec@msvc-od-ord",
+      "export": "vec_swapsplice_",
+      "rva": 5008
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_canonicalFromHash",
+      "rva": 4320
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_copyState",
+      "rva": 4336
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_createState",
+      "rva": 4368
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_digest",
+      "rva": 4384
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_freeState",
+      "rva": 4624
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH32_reset",
+      "rva": 4640
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64",
+      "rva": 5184
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_canonicalFromHash",
+      "rva": 5568
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_copyState",
+      "rva": 5584
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_createState",
+      "rva": 5648
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_digest",
+      "rva": 5664
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_freeState",
+      "rva": 6192
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH64_reset",
+      "rva": 6208
+    },
+    {
+      "variant": "ord_xxhash@msvc-o2-ord",
+      "export": "XXH_versionNumber",
+      "rva": 6784
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH32_copyState",
+      "rva": 4288
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH32_createState",
+      "rva": 4224
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH32_freeState",
+      "rva": 4256
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH64_copyState",
+      "rva": 5424
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH64_createState",
+      "rva": 5360
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH64_freeState",
+      "rva": 5392
+    },
+    {
+      "variant": "ord_xxhash@msvc-od-ord",
+      "export": "XXH_versionNumber",
+      "rva": 4096
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "crc32_combine64",
+      "rva": 5360
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "crc32_combine_gen64",
+      "rva": 5472
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "crc32_z",
+      "rva": 5552
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "get_crc_table",
+      "rva": 5824
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateCodesUsed",
+      "rva": 12192
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateGetHeader",
+      "rva": 13040
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateMark",
+      "rva": 13520
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflatePrime",
+      "rva": 13648
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateReset",
+      "rva": 13776
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateResetKeep",
+      "rva": 14224
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateSyncPoint",
+      "rva": 15072
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateUndermine",
+      "rva": 15152
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "inflateValidate",
+      "rva": 15232
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "zError",
+      "rva": 22736
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "zlibCompileFlags",
+      "rva": 22784
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "zlibVersion",
+      "rva": 22800
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "crc32_combine64",
+      "rva": 7792
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "crc32_combine_gen64",
+      "rva": 7856
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "crc32_z",
+      "rva": 6704
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "get_crc_table",
+      "rva": 7488
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "inflateCodesUsed",
+      "rva": 23280
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "inflateMark",
+      "rva": 22272
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "inflateSyncPoint",
+      "rva": 22960
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "zlibCompileFlags",
+      "rva": 37568
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "zlibVersion",
+      "rva": 37552
+    }
+  ],
+  "diverge": []
+}

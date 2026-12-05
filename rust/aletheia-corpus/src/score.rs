@@ -99,6 +99,7 @@
 //! [`scorecard::SUPPLEMENTAL_FORMAT`]; it is never pooled with the
 //! headline, which stays without a PDB.
 
+pub mod baseline;
 pub mod contract;
 pub mod emit;
 pub mod imports;

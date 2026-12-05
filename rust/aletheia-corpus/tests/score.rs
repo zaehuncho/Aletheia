@@ -30,6 +30,7 @@ use aletheia_corpus::oracle::runner::{
     self, ARENA_BASES, DEFAULT_CASE_TIMEOUT, DEFAULT_LIMITS, DEFAULT_WALL, NativeSelection,
     OracleConfig, frozen_dll,
 };
+use aletheia_corpus::score::baseline::{self, Baseline};
 use aletheia_corpus::score::contract::image_address_calls;
 use aletheia_corpus::score::emit::{self, Emitted, EmittedC, Invalid};
 use aletheia_corpus::score::outcome::{Level, RowOutcome};
@@ -318,6 +319,65 @@ fn ordinary_scorecard_twice() {
     );
     assert!(card.matching_pdb.is_none(), "the headline has no PDB");
     report_card(card);
+    gate_on_baseline(&env, card, "run1");
+}
+
+/// The scorecard delta gate (completion map P0.2): compares `card` with the
+/// checked-in baseline of its format, writes `<run>.delta.json` and the
+/// baseline `card` would set (`<run>.baseline.json`) next to the
+/// scorecard, and fails on a lost validated row or a new divergence. Gains
+/// pass; copying `<run>.baseline.json` over the checked-in file ratchets
+/// the gate (`test-corpus/scores/README.md`).
+fn gate_on_baseline(env: &Env, card: &Scorecard, run: &str) {
+    let own = Baseline::of(card).unwrap();
+    fs::write(env.out.join(format!("{run}.baseline.json")), own.to_bytes()).unwrap();
+    // A refused baseline must not leave an earlier run's delta looking
+    // current.
+    let delta_path = env.out.join(format!("{run}.delta.json"));
+    match fs::remove_file(&delta_path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("{}: {error}", delta_path.display())
+        }
+        _ => {}
+    }
+    let path = baseline::baseline_path(&card.header.corpus, &card.format).unwrap();
+    let bytes = fs::read(env.root.join(&path)).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let set: Baseline =
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let delta = set
+        .check(card)
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    fs::write(&delta_path, delta.to_bytes()).unwrap();
+    println!(
+        "baseline {path}: {} validated, now {}; {} gained, {} lost, {} new divergences, {} cleared",
+        delta.baseline_validated,
+        delta.validated,
+        delta.gains.len(),
+        delta.losses.len(),
+        delta.new_diverges.len(),
+        delta.cleared_diverges.len()
+    );
+    for change in &delta.losses {
+        println!("  LOST {}: now {}", change.key, change.new);
+    }
+    for change in &delta.new_diverges {
+        println!(
+            "  NEW DIVERGENCE {}: was {}, now {}",
+            change.key, change.old, change.new
+        );
+    }
+    // Gains and cleared divergences both leave the checked-in file stale.
+    // A cleared divergence left in it would let the row diverge again
+    // unnoticed.
+    if own != set {
+        println!("  to ratchet the gate, copy {run}.baseline.json over {path}");
+    }
+    assert!(
+        !delta.is_regression(),
+        "{run}: {} validated rows lost and {} new divergences against {path}",
+        delta.losses.len(),
+        delta.new_diverges.len()
+    );
 }
 
 /// The common checks and summary lines of a scorecard (headline or
@@ -933,6 +993,7 @@ fn ordinary_matching_pdb_scorecard_twice() {
         );
     }
     report_card(card);
+    gate_on_baseline(&env, card, "pdb1");
 }
 
 /// The matching PDB of a frozen variant is verified before use: the build

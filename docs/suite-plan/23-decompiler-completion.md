@@ -34,11 +34,28 @@ Where a spec's "Current state" text disagreed with the code, the code won.
   - a type library store (`types/library.rs`);
   - an analyst edit journal (rename, retype, comments, constant formats, orphan detection).
 
-**Last recorded validated-C score.** 156 of 470 functions without PDBs and 163 of 470 with matching
-PDBs, against the 80% bar.
-- That score predates the frame-track work and several merges, so the current number is unknown.
-- The C *emission* audit at the current head is 268 of 470 (stripped) and 270 (matching PDB).
-  Emitted is not the same as validated.
+**Validated-C score (P0.1, 2026-12-05, commit `ce0f933`).** Against the 80% bar:
+
+| Mode | `/Od` | `/O2` | Total |
+|---|---|---|---|
+| No PDB | 107 of 235 (45.53%) | 130 of 235 (55.31%) | 237 of 470 |
+| Matching PDB | 119 of 235 (50.63%) | 137 of 235 (58.29%) | 256 of 470 |
+
+- The previous recorded score (2026-11-29) was 156 and 163. All of those rows still validate.
+- Neither mode has a `diverge` row, and each mode's two scorecards are byte-identical.
+- 268 rows reach C without PDBs and 270 with them. The rows that reach C but do not validate are:
+
+| Outcome | No PDB | Matching PDB |
+|---|---|---|
+| `c_invalid{construct:raw_memory}` | 7 | 8 |
+| `c_invalid{origin}` (`MissingCoverage`) | 5 | 0 |
+| `oracle_unavailable{direct_call:not_identity}` | 14 | 0 |
+| `oracle_unavailable{direct_call:callee_unavailable}` | 4 | 4 |
+| `oracle_unavailable{timeout}` | 1 | 2 |
+
+- `not_identity` rows call a function that is not itself a corpus row. Only the matching-PDB score
+  links such callees into the candidate, so the no-PDB scorer cannot decide them yet. D3 and D9
+  require a tracked cause for every `c_invalid` row and no timeouts.
 
 **What the literature says about the bar.** No published or commercial decompiler shows that its C
 is equivalent to the machine code.
@@ -107,15 +124,16 @@ Every package that admits new C follows the same validation recipe:
 ### P0. Measurement first (S–M, blocks everything)
 
 - **P0.1** Re-score the current head on `ordinary-v1` in both symbol modes, so the real starting
-  point is known.
+  point is known. **Done 2026-12-05**; see section 1.
 - **P0.2** Make the scorecard delta a gate: no validated row may be lost and no `diverge` may
-  appear. The checklist already does this by hand.
+  appear. **Done 2026-12-05.** The baselines live in `test-corpus/scores/`, and both full-score
+  tests now fail on a lost row or a new divergence.
 - **P0.3** Move the refusal census into the repository: a first-refusal reason per row, plus a
   per-site breakdown. Every later package then reports the rows it moved.
 - **P0.4** Schedule the full score (nightly or per checkpoint) on a machine with MSVC. Hosted CI runs
   none of the execution-based suites.
 
-Depends on the **open decision** in section 6 about running the corpus fixtures.
+Running the corpus fixtures natively was decided in section 6 (decision 1).
 
 ### P1. Close the ordinary-code gap (to D1)
 
