@@ -81,10 +81,10 @@ pub(crate) struct ProvedCall {
     /// The GPRs, and the flags, whose values at the call the callee may
     /// read. For a local callee: those live at its entry with every volatile
     /// GPR live at its returns, so a volatile register it leaves unchanged
-    /// counts as read; present only for a callee without calls whose
-    /// recovered frame is complete and whose returns are clean
-    /// (`Analysis::clean_returns`). For an import: the registers of its
-    /// declared parameters. Without it the call is never isolated.
+    /// counts as read; present only for a closed callee whose recovered frame
+    /// is complete and whose calls all carry these facts (`calls::graph`).
+    /// For an import: the registers of its declared parameters. For a byte
+    /// fill: RCX, RDX and R8. Without it the call is never isolated.
     pub(crate) reads: Option<liveness::RegSet>,
     /// The incoming stack-argument bytes the callee reads, as one
     /// `[start, end)` range relative to its entry RSP.
@@ -92,12 +92,20 @@ pub(crate) struct ProvedCall {
     /// The callee may write through a pointer, into the image, or into
     /// state outside the process image.
     pub(crate) writes: bool,
-    /// The volatile GPRs an isolated call leaves as functions of what the
-    /// callee reads: every volatile GPR for a local closed callee (its proof
-    /// refuses RSP as an operand), only the declared result for an import,
-    /// which is not proved free of values derived from its stack pointer in
-    /// its other volatile registers.
+    /// The volatile GPRs an isolated call leaves `Unrelated`: for a local
+    /// callee those `Unrelated` at every return of its own complete frame
+    /// (`Analysis::clean_return_registers`); for an import only the declared
+    /// result, since it is not proved free of values derived from its stack
+    /// pointer in its other volatile registers; for a byte fill RAX, which
+    /// it returns its destination in.
     pub(crate) returns: liveness::RegSet,
+    /// The call is a proved byte fill (`calls::leaf::prove_byte_fill`) of
+    /// this many bytes at RCX, with the constant value and count this site
+    /// passes. On every path it writes exactly those bytes outside its own
+    /// stack and its home area, reads only stack bytes it wrote, and returns
+    /// RCX in RAX; its other volatile registers, the flags and its home area
+    /// may hold addresses derived from RCX.
+    pub(crate) fill: Option<u8>,
 }
 
 impl ProvedCall {
@@ -107,6 +115,7 @@ impl ProvedCall {
         stack_reads: None,
         writes: false,
         returns: liveness::RegSet::EMPTY,
+        fill: None,
     };
 }
 
@@ -140,11 +149,15 @@ pub struct Analysis {
     /// Edge and instruction coverage for this pass. Arguments remain candidates.
     pub partial: bool,
     pub warnings: Vec<String>,
-    /// The frame is complete, and at every reached return the volatile GPRs
-    /// are `Unrelated`, nothing has escaped and no unproved call ran on any
-    /// path. A caller uses it through `ProvedCall::reads`.
+    /// Every volatile GPR is in `clean_return_registers`.
     #[serde(skip)]
     pub(crate) clean_returns: bool,
+    /// The volatile GPRs `Unrelated` at every reached return of a complete
+    /// frame, when at each of them nothing has escaped and no unproved call
+    /// ran on any path: an isolated call to this function leaves them
+    /// `Unrelated` (`ProvedCall::returns`).
+    #[serde(skip)]
+    pub(crate) clean_return_registers: liveness::RegSet,
     /// The call sites this recovery treated as proved, with their facts:
     /// import contracts and, in the second pass, proved local callees.
     /// Argument collection over the same function reuses them.
@@ -442,6 +455,9 @@ enum FrameAddress {
     /// the indexed range proof, which confines it to the locals or leaves the
     /// frame partial.
     Indexed,
+    /// An indexed access an earlier pass proved to stay in the entry-relative
+    /// bytes `[start, end)`, accessing `width` bytes (`IndexRanges`).
+    Range { start: i64, end: i64, width: u32 },
     /// No claim. The access is unresolved, so the frame is partial.
     Unknown,
     /// Computed only from values without frame-address bits, so by A1 it
@@ -567,6 +583,10 @@ struct State {
     /// STD may have run on some path to this point with no CLD after it, so
     /// a repeated string operation may run downward.
     backwards: bool,
+    /// The proved extent of the current instruction's indexed access, set
+    /// only while `after` computes one transfer: every state the flow keeps
+    /// has `None`.
+    index_range: Option<(i64, i64, u32)>,
 }
 
 impl State {
@@ -599,10 +619,12 @@ impl State {
             unproved_call: false,
             // The Win64 ABI clears DF at entry.
             backwards: false,
+            index_range: None,
         }
     }
 
     fn join(&mut self, other: Self) -> bool {
+        debug_assert!(self.index_range.is_none() && other.index_range.is_none());
         let old = *self;
         for (current, incoming) in self.stack_alias.iter_mut().zip(other.stack_alias) {
             *current = current.join(incoming);
@@ -684,8 +706,20 @@ impl State {
         })
     }
 
-    /// Classify a memory operand exactly as `Evidence::memory_access` does.
+    /// Classify a memory operand exactly as `Evidence::memory_access` does,
+    /// with an indexed access placed in its proved extent when one is known.
     fn frame_address(self, address: Address) -> FrameAddress {
+        match self.frame_address_unranged(address) {
+            FrameAddress::Indexed => self
+                .index_range
+                .map_or(FrameAddress::Indexed, |(start, end, width)| {
+                    FrameAddress::Range { start, end, width }
+                }),
+            other => other,
+        }
+    }
+
+    fn frame_address_unranged(self, address: Address) -> FrameAddress {
         let base = address.base.map_or(StackAlias::Unrelated, |base| {
             self.stack_alias[base as usize]
         });
@@ -724,7 +758,14 @@ impl State {
             FrameAddress::Outside if self.unproved_call && bytes == 8 => StackAlias::Callee,
             FrameAddress::Outside if self.unproved_call => StackAlias::Possible,
             FrameAddress::Outside => StackAlias::Unrelated,
-            FrameAddress::Indexed => self.contents.load_indexed(),
+            // The proof bounds an access of `width` bytes; it says nothing
+            // about another width.
+            FrameAddress::Range { start, end, width }
+                if width == bytes && self.alias(Gpr::Rsp).is_some_and(|rsp| rsp <= start) =>
+            {
+                self.contents.load_within(start, end, bytes)
+            }
+            FrameAddress::Indexed | FrameAddress::Range { .. } => self.contents.load_indexed(),
             FrameAddress::Fixed(start) => {
                 // Bytes below the current RSP can be rewritten at any time,
                 // for example by exception dispatch saving a context there.
@@ -756,10 +797,14 @@ impl State {
                 }
                 None => self.contents.set_overflow(),
             },
+            FrameAddress::Range { start, end, width } if width == bytes => {
+                self.contents.store_within(start, end, bytes, value);
+                self.stored.add(start, end);
+            }
             // The index proof confines the store to the locals but places it
             // nowhere more exactly, so any local slot may now be a stack
             // argument of the next call (re-review 5, H2).
-            FrameAddress::Indexed => {
+            FrameAddress::Indexed | FrameAddress::Range { .. } => {
                 self.contents.store_indexed(value);
                 self.stored.add(contents::INDEXED_LOCALS_START, 0);
             }
@@ -885,17 +930,30 @@ impl State {
     /// only be more precise where the strict flow already resolved an access,
     /// or partial (sixth review, finding 1).
     fn call(&mut self, pre: State, proof: Option<ProvedCall>) {
+        // A proved byte fill whose destination is a fixed frame address
+        // (`ProvedCall::fill`), above the call's home area, which the fill
+        // may use as its own, and below entry RSP.
+        let fill = proof.and_then(|proof| proof.fill).and_then(|count| {
+            let StackAlias::Exact(start) = pre.stack_alias[Gpr::Rcx as usize] else {
+                return None;
+            };
+            let home_end = pre.alias(Gpr::Rsp)?.checked_add(WIN64_HOME_BYTES)?;
+            let end = start.checked_add(i64::from(count))?;
+            (home_end <= start && end <= 0).then_some((start, end))
+        });
         let mut escaped = pre.escaped;
         for register in ENCODED_REGS {
-            if register != Gpr::Rsp {
+            // A fill leaves its destination only where the rules below place
+            // it: its volatile registers, the flags and its home area.
+            if register != Gpr::Rsp && (register != Gpr::Rcx || fill.is_none()) {
                 escaped = escaped.union(Regions::escape(pre.stack_alias[register as usize]));
             }
         }
         if pre.vectors.holds_frame_bits() || pre.contents.may_hold_frame_bits(pre.alias(Gpr::Rsp)) {
             escaped = escaped.union(Regions::ANY);
         }
-        let isolated = proof.is_some_and(|proof| pre.isolates(proof, escaped));
-        let proved = proof.is_some_and(|proof| isolated || !proof.writes);
+        let isolated = fill.is_none() && proof.is_some_and(|proof| pre.isolates(proof, escaped));
+        let proved = fill.is_some() || proof.is_some_and(|proof| isolated || !proof.writes);
         if !proved {
             self.unproved_call = true;
         }
@@ -906,16 +964,27 @@ impl State {
         } else {
             StackAlias::Possible
         };
+        // After a fill into the frame the state it leaves may hold addresses
+        // derived from its destination, which this function created: no
+        // claim, except for RAX, which holds the destination itself.
+        let left = if fill.is_some() {
+            StackAlias::Possible
+        } else {
+            result
+        };
         for register in VOLATILE_REGS {
-            self.stack_alias[register as usize] =
-                if isolated && proof.is_some_and(|proof| proof.returns.contains_gpr(register)) {
+            self.stack_alias[register as usize] = match fill {
+                Some((start, _)) if register == Gpr::Rax => StackAlias::Exact(start),
+                None if isolated
+                    && proof.is_some_and(|proof| proof.returns.contains_gpr(register)) =>
+                {
                     StackAlias::Unrelated
-                } else {
-                    result
-                };
+                }
+                _ => left,
+            };
         }
-        self.vectors.after_call(result);
-        self.flags = result;
+        self.vectors.after_call(left);
+        self.flags = left;
         // The callee may overwrite any slot it can address and store frame
         // addresses anywhere in an escaped region (A5).
         let receives_callee_values = ENCODED_REGS.into_iter().any(|register| {
@@ -956,6 +1025,15 @@ impl State {
         if !proved {
             self.stored = Stored::default();
         }
+        // The filled bytes hold the constant fill value. As any store below
+        // entry RSP they may set up a stack argument of the next call.
+        if let Some((start, end)) = fill {
+            self.stored(
+                FrameAddress::Fixed(start),
+                (end - start) as u32,
+                StackAlias::Unrelated,
+            );
+        }
     }
 
     /// Whether a call with `proof` is isolated (see `State::call`): nothing
@@ -986,13 +1064,19 @@ impl State {
             })
     }
 
-    /// Whether a return in this state is clean (`Analysis::clean_returns`).
-    fn returns_clean(self) -> bool {
-        self.escaped.is_empty()
-            && !self.unproved_call
-            && VOLATILE_REGS
-                .iter()
-                .all(|&register| self.stack_alias[register as usize] == StackAlias::Unrelated)
+    /// The volatile GPRs `Unrelated` at a return in this state: none once
+    /// something escaped or an unproved call ran
+    /// (`Analysis::clean_return_registers`).
+    fn clean_return_registers(self) -> liveness::RegSet {
+        if !self.escaped.is_empty() || self.unproved_call {
+            return liveness::RegSet::EMPTY;
+        }
+        VOLATILE_REGS
+            .into_iter()
+            .filter(|&register| self.stack_alias[register as usize] == StackAlias::Unrelated)
+            .fold(liveness::RegSet::EMPTY, |clean, register| {
+                clean.union(liveness::RegSet::gpr(register))
+            })
     }
 
     /// The alias of an operand value. A narrow register read keeps only a
@@ -1608,6 +1692,7 @@ impl State {
         self.record_scalar_result(destination, width);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn after(
         mut self,
         instruction: &Instruction,
@@ -1616,8 +1701,10 @@ impl State {
         preserve_argument_spills: bool,
         defined_bit_scan: bool,
         proved_call: Option<ProvedCall>,
+        index_range: Option<(i64, i64, u32)>,
     ) -> Self {
         let operation = &instruction.operation;
+        self.index_range = index_range;
         // Every input is read in the state before the operation.
         let pre = self;
         let effect = pre.frame_effect(operation);
@@ -2251,6 +2338,7 @@ impl State {
             self.contents.free(before, after);
         }
         self.origins.keep_live_stack(self.alias(Gpr::Rsp));
+        self.index_range = None;
         self
     }
 }
@@ -2260,7 +2348,7 @@ pub(super) fn xmm_low_inputs(instruction: &Instruction) -> [[Option<Xmm>; 2]; Xm
     let mut state = State::entry();
     state.xmm_input = Xmm::ALL.map(|register| [Some(register); 2]);
     let mut inputs = state
-        .after(instruction, None, None, false, false, None)
+        .after(instruction, None, None, false, false, None, None)
         .xmm_input;
     if let Operation::ScalarMove {
         destination: ScalarLocation::Xmm {
@@ -2317,6 +2405,54 @@ fn follow(
     proved_calls: Option<&CallProofs<'_>>,
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
+    follow_in(
+        function,
+        entry_state,
+        call_result,
+        index_proofs,
+        preserve_argument_spills,
+        proved_calls,
+        &IndexRanges::new(),
+        cancel,
+    )
+}
+
+/// Entry-relative extents `[start, end)` of indexed stack accesses of a
+/// known width, by instruction address, from an earlier pass's range proofs
+/// (`recover_with`).
+type IndexRanges = BTreeMap<u64, (i64, i64, u32)>;
+
+/// The extents of proved indexed loads and stores. An address computation
+/// accesses nothing, so it has none.
+fn proved_extents<'a>(
+    accesses: impl IntoIterator<Item = &'a IndexedStackAccess>,
+) -> impl Iterator<Item = (u64, (i64, i64, u32))> {
+    accesses
+        .into_iter()
+        .filter(|access| access.kind != AccessKind::Address)
+        .map(|access| {
+            (
+                access.source.va,
+                (
+                    access.entry_start,
+                    access.entry_end,
+                    access.width.bits() / 8,
+                ),
+            )
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn follow_in(
+    function: &Function,
+    entry_state: State,
+    call_result: impl Fn(u64) -> Option<ScalarWidth>,
+    index_proofs: Option<IndexProofs<'_>>,
+    preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&CallProofs<'_>>,
+    index_ranges: &IndexRanges,
+    cancel: Cancellation<'_>,
+) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
     let nonzero_scans = if hardware_divide::Nonzero::has_register_scan(function) {
         let layout = flow::Layout::new(function, cancel)?;
@@ -2368,6 +2504,7 @@ fn follow(
                 preserves_spills,
                 nonzero_scans.proves_scan(index, &instruction.operation),
                 proved_call,
+                index_ranges.get(&instruction.source.va).copied(),
             );
         for target in targets.addresses() {
             let Ok(target) = find(target) else {
@@ -3147,13 +3284,18 @@ fn collect_argument_accesses(
     let spills_as_proved = spills_as_proved
         .as_ref()
         .map(|proved| proved as &CallProofs<'_>);
-    let mut flow = follow(
+    // The strict frame proved these extents; each holds in every execution,
+    // so this flow may place the approved accesses as that frame's last pass
+    // did.
+    let approved_ranges: IndexRanges = proved_extents(approved_indexed).collect();
+    let mut flow = follow_in(
         function,
         entry,
         |_| None,
         Some(fixed_proofs),
         preserve_argument_spills,
         spills_as_proved,
+        &approved_ranges,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -3176,13 +3318,14 @@ fn collect_argument_accesses(
             ranges: Some(&ranges),
             private_writes,
         };
-        flow = follow(
+        flow = follow_in(
             function,
             entry,
             |_| None,
             Some(index_proofs),
             preserve_argument_spills,
             spills_as_proved,
+            &approved_ranges,
             cancel,
         )?;
         if flow.missing_edge || flow.budget_exhausted {
@@ -4125,7 +4268,7 @@ impl Evidence {
                 self.reserve_stack(slot, 8);
                 if let Some(rsp) = slot {
                     self.stack(
-                        state.after(instruction, None, None, false, false, None),
+                        state.after(instruction, None, None, false, false, None, None),
                         source,
                         rsp,
                         AccessWidth::Scalar(Width::W64),
@@ -4221,17 +4364,6 @@ fn recover_with(
     // callees and calls through verified import bindings.
     let proved = proved
         .map(|calls| move |instruction: &Instruction| calls.get(&instruction.source.va).copied());
-    let flow = follow(
-        function,
-        State::entry(),
-        |_| None,
-        None,
-        None,
-        proved
-            .as_ref()
-            .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>),
-        cancel,
-    )?;
     let (unwind, saves) = match metadata {
         Ok(Some(info)) => match compare_prologue(function, &info) {
             Ok(saves) => (UnwindReport::Matched { info }, saves),
@@ -4253,51 +4385,91 @@ fn recover_with(
         ),
     };
     let frame_register = unwind.stack_base_register();
-    let mut evidence = Evidence::default();
-    let mut stack_states = Vec::with_capacity(function.instructions.len());
-    for (state, instruction) in flow.before.iter().copied().zip(&function.instructions) {
-        cancel.check()?;
-        let stack = if let Some(state) = state {
-            evidence.collect(state, instruction);
-            let opaque_write = match instruction.operation {
-                Operation::Move { destination, .. }
-                | Operation::Update { destination, .. }
-                | Operation::CarryArithmetic { destination, .. }
-                | Operation::Shift { destination, .. }
-                | Operation::DoubleShift { destination, .. }
-                | Operation::CarryRotate { destination, .. }
-                | Operation::SetCondition { destination, .. } => {
-                    matches!(destination, Location::Memory { address, .. }
-                        if state.effective_stack(address).is_none())
+    // A flow that knows only that an indexed access stays in the locals must
+    // assume it touches any local, so one indexed store of a frame-derived
+    // value makes every local load `Possible`. Each further pass gives the
+    // flow the extents the previous pass proved; each extent is a fact about
+    // every execution, since the pass that proved it was sound, so a pass
+    // only gains precision. Passes run while the frame is partial and new
+    // extents appear.
+    const MAX_RANGE_PASSES: usize = 3;
+    let mut index_ranges = IndexRanges::new();
+    let mut pass = 1;
+    let (flow, mut evidence, stack_states, indexed_stack_accesses) = loop {
+        let flow = follow_in(
+            function,
+            State::entry(),
+            |_| None,
+            None,
+            None,
+            proved
+                .as_ref()
+                .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>),
+            &index_ranges,
+            cancel,
+        )?;
+        let mut evidence = Evidence::default();
+        let mut stack_states = Vec::with_capacity(function.instructions.len());
+        for (state, instruction) in flow.before.iter().copied().zip(&function.instructions) {
+            cancel.check()?;
+            let stack = if let Some(state) = state {
+                evidence.collect(state, instruction);
+                let opaque_write = match instruction.operation {
+                    Operation::Move { destination, .. }
+                    | Operation::Update { destination, .. }
+                    | Operation::CarryArithmetic { destination, .. }
+                    | Operation::Shift { destination, .. }
+                    | Operation::DoubleShift { destination, .. }
+                    | Operation::CarryRotate { destination, .. }
+                    | Operation::SetCondition { destination, .. } => {
+                        matches!(destination, Location::Memory { address, .. }
+                            if state.effective_stack(address).is_none())
+                    }
+                    Operation::ScalarMove {
+                        destination: ScalarLocation::Memory { address },
+                        ..
+                    }
+                    | Operation::StoreXmm { address, .. }
+                    | Operation::StoreVector { address, .. }
+                    | Operation::NarrowF16 {
+                        destination: PackedLocation::Memory { address },
+                        ..
+                    }
+                    | Operation::MoveMask {
+                        destination: MaskLocation::Memory { address },
+                        ..
+                    }
+                    | Operation::StoreMxcsr { address } => state.effective_stack(address).is_none(),
+                    Operation::RepeatByte { .. } => true,
+                    _ => false,
+                };
+                StackState {
+                    rsp: state.alias(Gpr::Rsp),
+                    frame_base: state.alias(frame_register),
+                    opaque_write,
                 }
-                Operation::ScalarMove {
-                    destination: ScalarLocation::Memory { address },
-                    ..
-                }
-                | Operation::StoreXmm { address, .. }
-                | Operation::StoreVector { address, .. }
-                | Operation::NarrowF16 {
-                    destination: PackedLocation::Memory { address },
-                    ..
-                }
-                | Operation::MoveMask {
-                    destination: MaskLocation::Memory { address },
-                    ..
-                }
-                | Operation::StoreMxcsr { address } => state.effective_stack(address).is_none(),
-                Operation::RepeatByte { .. } => true,
-                _ => false,
+            } else {
+                StackState::default()
             };
-            StackState {
-                rsp: state.alias(Gpr::Rsp),
-                frame_base: state.alias(frame_register),
-                opaque_write,
-            }
+            stack_states.push(stack);
+        }
+        let indexed_stack_accesses = if flow.missing_edge || flow.budget_exhausted {
+            evidence.unresolved_stack_operand |= !evidence.pending_indexed_stack.is_empty();
+            Vec::new()
         } else {
-            StackState::default()
+            evidence.prove_indexed_stack(function, &stack_states, cancel)?
         };
-        stack_states.push(stack);
-    }
+        let before = index_ranges.len();
+        index_ranges.extend(proved_extents(&indexed_stack_accesses));
+        if pass < MAX_RANGE_PASSES
+            && evidence.unresolved_stack_operand
+            && index_ranges.len() > before
+        {
+            pass += 1;
+            continue;
+        }
+        break (flow, evidence, stack_states, indexed_stack_accesses);
+    };
     let mut warnings = Vec::new();
     if flow.missing_edge {
         warnings.push("Frame analysis stopped one or more paths at an unsupported instruction or unavailable edge.".into());
@@ -4316,12 +4488,6 @@ fn recover_with(
             slot.region = StackRegion::Unclassified;
         }
     }
-    let indexed_stack_accesses = if flow.missing_edge || flow.budget_exhausted {
-        evidence.unresolved_stack_operand |= !evidence.pending_indexed_stack.is_empty();
-        Vec::new()
-    } else {
-        evidence.prove_indexed_stack(function, &stack_states, cancel)?
-    };
     if evidence.unresolved_stack_operand {
         warnings.push("Some stack-related addresses could not be normalized to entry RSP.".into());
     }
@@ -4366,15 +4532,19 @@ fn recover_with(
         )
     };
     let partial = flow.missing_edge || flow.budget_exhausted || evidence.unresolved_stack_operand;
-    let clean_returns = !partial
-        && flow
-            .before
+    let clean_return_registers = if partial {
+        liveness::RegSet::EMPTY
+    } else {
+        flow.before
             .iter()
             .zip(&function.instructions)
-            .all(|(state, instruction)| {
-                !matches!(instruction.operation, Operation::Return { .. })
-                    || state.is_none_or(State::returns_clean)
-            });
+            .filter(|(_, instruction)| matches!(instruction.operation, Operation::Return { .. }))
+            .filter_map(|(state, _)| *state)
+            .fold(VOLATILE_GPRS, |clean, state| {
+                clean.intersection(state.clean_return_registers())
+            })
+    };
+    let clean_returns = !partial && clean_return_registers == VOLATILE_GPRS;
     if !partial && !layouts.indexed.is_empty() {
         argument_bounds::recover(function, &flow.before, &mut layouts.indexed, cancel)?;
     }
@@ -4399,6 +4569,7 @@ fn recover_with(
         partial,
         warnings,
         clean_returns,
+        clean_return_registers,
         proved_calls,
     };
     Ok((analysis, stack_states))
@@ -4594,7 +4765,7 @@ fn compare_prologue(
             ));
         }
         let offset = (cursor - function.entry_va) as u8;
-        let after = state.after(instruction, None, None, false, false, None);
+        let after = state.after(instruction, None, None, false, false, None, None);
         trace.insert(offset, (instruction, state, after));
         state = after;
     }

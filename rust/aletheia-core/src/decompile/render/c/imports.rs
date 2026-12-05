@@ -186,6 +186,7 @@ pub(crate) fn frame_contract(
         reads: Some(reads),
         stack_reads: None,
         writes,
+        fill: None,
         returns: if signature.result.is_some() {
             RegSet::gpr(Gpr::Rax)
         } else {

@@ -238,7 +238,7 @@ impl Graph {
                 .filter(|&(_, target)| !root_group.contains(&target))
                 .collect();
             if frame.partial {
-                let proved = proved_calls(&layout, &retained, &callees);
+                let proved = proved_calls((&layout, &ssa), &retained, &callees, cancel)?;
                 if !proved.is_empty() {
                     let (mut second, states) = rerun(&proved)?;
                     if !second.partial {
@@ -366,7 +366,8 @@ impl Graph {
                         && (function.frame.partial || !function.frame.clean_returns)
                     {
                         let layout = Layout::new(&function.function, cancel)?;
-                        let calls = proved_calls(&layout, &sites, &callees);
+                        let ssa = Ssa::build(&layout, cancel)?;
+                        let calls = proved_calls((&layout, &ssa), &sites, &callees, cancel)?;
                         if !calls.is_empty() {
                             let (frame, states) = rerun(&function, &calls)?;
                             if !frame.partial {
@@ -482,30 +483,32 @@ fn retained_sites(
 /// preliminary frame rerun runs before those specializations are proved and
 /// conservatively omits them. Both require a direct, non-imported call.
 fn proved_calls(
-    layout: &Layout<'_>,
+    (layout, ssa): (&Layout<'_>, &Ssa),
     sites: &[(usize, u64)],
     callees: &BTreeMap<u64, Callee>,
-) -> BTreeMap<u64, ProvedCall> {
-    sites
-        .iter()
-        .filter_map(|&(index, target)| {
-            let instruction = &layout.function.instructions[index];
-            let direct = matches!(
-                instruction.operation,
-                Operation::Call {
-                    target: Target::Direct { va },
-                    ..
-                } if va == target
-            );
-            let callee = callees.get(&target)?;
-            let closed = callee.closed_integer_summary || callee.leaf_proof.is_some();
-            let writes = callee
-                .leaf_proof
-                .as_ref()
-                .is_some_and(|proof| proof.memory.writes || proof.image_memory.writes);
-            if !direct || !closed || writes && callee.entry_reads.is_none() {
-                return None;
-            }
+    cancel: Cancellation<'_>,
+) -> Result<BTreeMap<u64, ProvedCall>, Cancelled> {
+    let mut proved = BTreeMap::new();
+    for &(index, target) in sites {
+        cancel.check()?;
+        let instruction = &layout.function.instructions[index];
+        let direct = matches!(
+            instruction.operation,
+            Operation::Call {
+                target: Target::Direct { va },
+                ..
+            } if va == target
+        );
+        let Some(callee) = callees.get(&target).filter(|_| direct) else {
+            continue;
+        };
+        let fill = byte_fill((layout, ssa), index, callee, cancel)?;
+        let closed = callee.closed_integer_summary || callee.leaf_proof.is_some();
+        let writes = callee
+            .leaf_proof
+            .as_ref()
+            .is_some_and(|proof| proof.memory.writes || proof.image_memory.writes);
+        let proof = if closed && (!writes || callee.entry_reads.is_some()) {
             let stack_reads = callee
                 .stack_inputs
                 .iter()
@@ -518,47 +521,102 @@ fn proved_calls(
                 .reduce(|(start, end), (other_start, other_end)| {
                     (start.min(other_start), end.max(other_end))
                 });
-            Some((
-                instruction.source.va,
-                ProvedCall {
-                    reads: callee.entry_reads,
-                    stack_reads,
-                    writes,
-                    returns: crate::ir::frame::VOLATILE_GPRS,
-                },
-            ))
-        })
-        .collect()
+            ProvedCall {
+                reads: callee.entry_reads,
+                stack_reads,
+                writes,
+                returns: callee.local.frame.clean_return_registers,
+                fill,
+            }
+        } else if fill.is_some() {
+            ProvedCall {
+                reads: Some(FILL_READS),
+                stack_reads: None,
+                writes: true,
+                returns: liveness::RegSet::gpr(crate::ir::Gpr::Rax),
+                fill,
+            }
+        } else {
+            continue;
+        };
+        proved.insert(instruction.source.va, proof);
+    }
+    Ok(proved)
 }
 
-/// The entry reads of each call's callee, by call site: `None` unless every
-/// call in the function is a direct call to a callee with entry reads.
+/// `ProvedCall::reads` of a byte fill: its destination, value and count.
+const FILL_READS: liveness::RegSet = liveness::RegSet::gpr(crate::ir::Gpr::Rcx)
+    .union(liveness::RegSet::gpr(crate::ir::Gpr::Rdx))
+    .union(liveness::RegSet::gpr(crate::ir::Gpr::R8));
+
+/// The byte count of a proved fill at a direct call (`ProvedCall::fill`):
+/// the value and count are constants at the call, and the exact trace
+/// (`leaf::prove_byte_fill`) holds for them. The trace is the proof; the
+/// guard only skips callees that cannot pass it: a fill takes no stack
+/// argument and returns its 64-bit destination. It is wider than the C
+/// renderer's (`calls::recover`), which also wants a cursor leaf proof or the
+/// verified vcruntime fill binding; an unoptimized fill that reloads its
+/// pointer from a home-area spill has neither.
+fn byte_fill(
+    (layout, ssa): (&Layout<'_>, &Ssa),
+    index: usize,
+    callee: &Callee,
+    cancel: Cancellation<'_>,
+) -> Result<Option<u8>, Cancelled> {
+    if !callee.stack_inputs.is_empty()
+        || callee
+            .observed_result
+            .as_ref()
+            .is_none_or(|result| result.width != Width::W64)
+    {
+        return Ok(None);
+    }
+    let constant = |parent| {
+        super::proven_constant(
+            layout,
+            ssa,
+            index,
+            crate::ir::Register {
+                parent,
+                part: crate::ir::RegisterPart::Full64,
+            },
+        )
+        .map(|(bits, _)| bits)
+    };
+    let (Some(value), Some(count)) = (constant(crate::ir::Gpr::Rdx), constant(crate::ir::Gpr::R8))
+    else {
+        return Ok(None);
+    };
+    Ok(leaf::prove_byte_fill(&callee.local, value, count, cancel)?.map(|fill| fill.count))
+}
+
+/// The registers each call's callee reads, by call site: from the proved
+/// calls the frame was recovered with (local callees, fills, import
+/// contracts), or else from the entry reads of a direct local callee.
+/// `None` unless every call has them.
 fn nested_entry_reads(
     layout: &Layout<'_>,
     sites: &[(usize, u64)],
     callees: &BTreeMap<u64, Callee>,
+    proved: &BTreeMap<u64, ProvedCall>,
 ) -> Option<BTreeMap<u64, liveness::RegSet>> {
+    let targets: BTreeMap<usize, u64> = sites.iter().copied().collect();
     let mut nested = BTreeMap::new();
-    for &(index, target) in sites {
-        let instruction = &layout.function.instructions[index];
-        if !matches!(
-            instruction.operation,
-            Operation::Call {
-                target: Target::Direct { va },
-                ..
-            } if va == target
-        ) {
-            return None;
-        }
-        nested.insert(instruction.source.va, callees.get(&target)?.entry_reads?);
+    for (index, instruction) in layout.function.instructions.iter().enumerate() {
+        let Operation::Call { target, .. } = instruction.operation else {
+            continue;
+        };
+        let reads = proved
+            .get(&instruction.source.va)
+            .and_then(|proof| proof.reads)
+            .or_else(|| {
+                let &callee = targets.get(&index)?;
+                let direct = matches!(target, Target::Direct { va } if va == callee);
+                callees.get(&callee).filter(|_| direct)?.entry_reads
+            })?;
+        nested.insert(instruction.source.va, reads);
     }
-    let calls = layout
-        .function
-        .instructions
-        .iter()
-        .filter(|instruction| matches!(instruction.operation, Operation::Call { .. }))
-        .count();
-    (calls == nested.len()).then_some(nested)
+    Some(nested)
 }
 
 fn is_recursive(group: &[u64], sites: &Sites) -> bool {
@@ -746,22 +804,22 @@ pub(super) fn summarize_callee(
         projected_result = None;
     }
     // The registers a closed callee (a leaf proof, or a closed integer
-    // summary composed from its callees' proofs) may read, for an isolated
-    // call (`frame::ProvedCall::reads`): every volatile GPR is live at its
+    // summary composed from its callees' proofs) with a complete frame may
+    // read, for an isolated call (`frame::ProvedCall::reads`); which of its
+    // results such a call trusts is `ProvedCall::returns`. Every volatile GPR
+    // is live at its
     // returns, so one it leaves unchanged is read. A nested call uses the
     // registers its own callee reads and RSP, replaces the volatile GPRs, and
     // may write the flags; its callee's entry reads say nothing about the
     // flags, so the call does not kill them. A call without those facts
     // leaves no entry reads.
     let nested_reads = if has_calls {
-        nested_entry_reads(&layout, sites, callees)
+        nested_entry_reads(&layout, sites, callees, &function.frame.proved_calls)
     } else {
         Some(BTreeMap::new())
     };
     let entry_reads = match (layout.index(function.function.entry_va), nested_reads) {
-        (Some(entry), Some(nested))
-            if (leaf_proof.is_some() || closed_integer_summary) && function.frame.clean_returns =>
-        {
+        (Some(entry), Some(nested)) if leaf_proof.is_some() || closed_integer_summary => {
             let replaced = crate::ir::frame::VOLATILE_GPRS;
             let live = liveness::Liveness::compute_with_effects(
                 &layout,

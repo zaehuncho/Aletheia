@@ -690,21 +690,34 @@ fn a_slot_joined_from_a_frame_address_and_an_integer_is_possible() {
 }
 
 #[test]
-fn an_indexed_frame_address_store_makes_the_locals_unknown() {
-    // N15: sub rsp, 0x48; lea rax, [rsp+8]; xor ecx, ecx;
+fn an_indexed_frame_address_store_is_placed_by_its_proved_extent() {
+    // N15: sub rsp, 0x48; lea rax, [rsp+8]; <index>;
     // mov [rsp+rcx*8+0x20], <value>; mov rdx, [rsp+0x20]; mov dword [rdx], 1;
     // add rsp, 0x48; ret
-    let code = |value: u8| {
+    let code = |index: &[u8], value: u8| {
         [
-            0x48, 0x83, 0xec, 0x48, 0x48, 0x8d, 0x44, 0x24, 0x08, 0x31, 0xc9, 0x48, 0x89, value,
-            0xcc, 0x20, 0x48, 0x8b, 0x54, 0x24, 0x20, 0xc7, 0x02, 1, 0, 0, 0, 0x48, 0x83, 0xc4,
-            0x48, 0xc3,
+            &[0x48, 0x83, 0xec, 0x48, 0x48, 0x8d, 0x44, 0x24, 0x08][..],
+            index,
+            &[
+                0x48, 0x89, value, 0xcc, 0x20, 0x48, 0x8b, 0x54, 0x24, 0x20, 0xc7, 0x02, 1, 0, 0,
+                0, 0x48, 0x83, 0xc4, 0x48, 0xc3,
+            ],
         ]
+        .concat()
     };
-    // mov [rsp+rcx*8+0x20], rax
-    assert_partial(&code(0x44));
+    const ZERO: &[u8] = &[0x31, 0xc9]; // xor ecx, ecx
+    const BIT: &[u8] = &[0x83, 0xe1, 0x01]; // and ecx, 1
+    // The first pass places the store of the frame address only in "the
+    // locals", so the reload is `Possible` and the dereference unresolved.
+    // The index proof gives one position, [-0x28, -0x20): the second pass
+    // reloads the exact address and places the dereference at -0x40.
+    let frame = assert_complete(&code(ZERO, 0x44));
+    assert_eq!(slot(&frame, -0x40, Width::W32).len(), 1);
+    // With two possible positions the reload may see either, so it stays
+    // `Possible`.
+    assert_partial(&code(BIT, 0x44));
     // mov [rsp+rcx*8+0x20], rdi
-    let frame = assert_complete(&code(0x7c));
+    let frame = assert_complete(&code(ZERO, 0x7c));
     assert_eq!(frame.indexed_stack_accesses.len(), 1);
 }
 
@@ -1641,6 +1654,7 @@ const READS_RCX: ProvedCall = ProvedCall {
     stack_reads: None,
     writes: false,
     returns: VOLATILE_GPRS,
+    fill: None,
 };
 /// mov rcx, rbp
 const RCX_FROM_RBP: [u8; 3] = [0x48, 0x8b, 0xcd];
@@ -1842,4 +1856,212 @@ fn an_import_contract_trusts_only_its_declared_result() {
     let escaped = in_frame(&LEA_RCX_30, &STORE_RAX);
     assert!(state_with_facts(&escaped, 14, &[(9, writer)]).unproved_call);
     assert!(!state_with_facts(&code, 9, &[(4, writer)]).unproved_call);
+}
+
+/// A proved byte fill of eight bytes at RCX (`ProvedCall::fill`).
+const FILL_8: ProvedCall = ProvedCall {
+    reads: Some(
+        liveness::RegSet::gpr(Gpr::Rcx)
+            .union(liveness::RegSet::gpr(Gpr::Rdx))
+            .union(liveness::RegSet::gpr(Gpr::R8)),
+    ),
+    stack_reads: None,
+    writes: true,
+    returns: liveness::RegSet::gpr(Gpr::Rax),
+    fill: Some(8),
+};
+
+/// sub rsp,0x48; an unproved call whose `Callee` result is stored at
+/// [rsp+0x20] and [rsp+0x28]; lea rcx,[rsp+destination]; a call at +24;
+/// reload [rsp+reload] into RAX and store through it.
+fn fill_frame(destination: u8, reload: u8) -> Vec<u8> {
+    [
+        &[0x48, 0x83, 0xec, 0x48][..],
+        &CALL,
+        &[0x48, 0x89, 0x44, 0x24, 0x20],
+        &[0x48, 0x89, 0x44, 0x24, 0x28],
+        &[0x48, 0x8d, 0x4c, 0x24, destination],
+        &CALL,
+        &[0x48, 0x8b, 0x44, 0x24, reload],
+        &STORE_RAX,
+        &[0x48, 0x83, 0xc4, 0x48, 0xc3],
+    ]
+    .concat()
+}
+
+#[test]
+fn a_proved_fill_into_the_frame_replaces_exactly_its_bytes() {
+    // Dereferencing a reloaded unproved-call result is unresolved. A proved
+    // fill over the slot makes it `Unrelated`; bytes past the fill keep it.
+    // A destination in the call's home area or a fill past entry RSP is not
+    // modeled, and a writer without the fill fact escapes its destination.
+    let fill_16 = ProvedCall {
+        fill: Some(16),
+        ..FILL_8
+    };
+    let fill_40 = ProvedCall {
+        fill: Some(40),
+        ..FILL_8
+    };
+    let not_a_fill = ProvedCall {
+        fill: None,
+        ..FILL_8
+    };
+    for (label, destination, reload, proof, partial) in [
+        ("filled slot", 0x20, 0x20, FILL_8, false),
+        ("slot past the fill", 0x20, 0x28, FILL_8, true),
+        ("both slots", 0x20, 0x28, fill_16, false),
+        ("writer without the fill", 0x20, 0x20, not_a_fill, true),
+        ("destination in the home area", 0x18, 0x20, fill_16, true),
+        ("past entry RSP", 0x28, 0x28, fill_40, true),
+    ] {
+        let frame = frame_with_facts(&fill_frame(destination, reload), &[(24, proof)]);
+        assert_eq!(frame.partial, partial, "{label}: {:?}", frame.warnings);
+    }
+}
+
+/// sub rsp,0x48; mov rdi,r8; a call at +7; a loop that spills a byte index
+/// read through the third argument and reloads it to read a local array, then
+/// stores what it read through a second index computed afresh; add rsp,0x48;
+/// ret. `array` is the array's RSP offset in the store.
+fn indexed_loop(array: u8) -> Vec<u8> {
+    [
+        &[0x48, 0x83, 0xec, 0x48][..],
+        &[0x4c, 0x89, 0xc7], // mov rdi,r8
+        &CALL,
+        &[0x0f, 0xb6, 0x07],              // +12: movzx eax,byte [rdi]
+        &[0x83, 0xe0, 0x03],              // and eax,3
+        &[0x48, 0x89, 0x44, 0x24, 0x40],  // mov [rsp+0x40],rax
+        &[0x48, 0x8b, 0x4c, 0x24, 0x40],  // mov rcx,[rsp+0x40]
+        &[0x48, 0x8b, 0x54, 0xcc, 0x20],  // mov rdx,[rsp+rcx*8+0x20]
+        &[0x48, 0x89, 0x54, 0xc4, array], // mov [rsp+rax*8+array],rdx
+        &[0xff, 0xce],                    // dec esi
+        &[0x75, 0xe2],                    // jne +12
+        &[0x48, 0x83, 0xc4, 0x48, 0xc3],
+    ]
+    .concat()
+}
+
+#[test]
+fn an_indexed_store_with_a_proved_extent_leaves_other_locals_alone() {
+    // The call leaves its home area callee-written, so the indexed load of
+    // the array is `Possible`, and so is the value the loop stores back.
+    // Placed only in "the locals", that store would make the spilled index
+    // `Possible` on the next iteration and the load unresolved. The second
+    // pass places it in [-0x28, -0x08), clear of the spill at -0x08.
+    let frame = frame_with_facts(&indexed_loop(0x20), &[(7, ProvedCall::ASSUMED)]);
+    assert!(!frame.partial, "{:?}", frame.warnings);
+    let extents: Vec<_> = frame
+        .indexed_stack_accesses
+        .iter()
+        .map(|access| {
+            (
+                access.source.va - ENTRY,
+                access.entry_start,
+                access.entry_end,
+            )
+        })
+        .collect();
+    assert_eq!(extents, [(28, -0x28, -0x08), (33, -0x28, -0x08)]);
+    // A store whose extent reaches the spill slot leaves its reload
+    // `Possible`.
+    let frame = frame_with_facts(&indexed_loop(0x28), &[(7, ProvedCall::ASSUMED)]);
+    assert!(frame.partial);
+}
+
+#[test]
+fn the_argument_flow_places_approved_indexed_accesses_in_their_extents() {
+    // The renderer's argument flow starts from the same lattice as the
+    // strict frame's first pass, so without the approved extents its reload
+    // of the spilled index is `Possible`, the load is unresolved, and no
+    // argument access is collected.
+    let calls = BTreeMap::from([(ENTRY + 7, ProvedCall::ASSUMED)]);
+    let function = lift(&indexed_loop(0x20));
+    let frame = recover_with(&function, Ok(None), Some(&calls), Cancellation::NEVER)
+        .unwrap()
+        .0;
+    assert!(!frame.partial, "{:?}", frame.warnings);
+    let layout = flow::Layout::new(&function, Cancellation::NEVER).unwrap();
+    let reads = |approved: &[IndexedStackAccess]| {
+        c_buffer_argument_reads(
+            &layout,
+            approved,
+            &|_| None,
+            &|_| None,
+            &|_| false,
+            Some(&calls),
+            Cancellation::NEVER,
+        )
+        .unwrap()
+        .iter()
+        .map(|read| (read.source.va - ENTRY, read.width))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(reads(&frame.indexed_stack_accesses), [(12, Width::W8)]);
+    assert_eq!(reads(&[]), []);
+}
+
+/// sub rsp,0x48; lea rcx,[rsp+0x20]; a call at +9; <after>; add rsp,0x48; ret
+fn fill_then(after: &[u8]) -> Vec<u8> {
+    [
+        &[0x48, 0x83, 0xec, 0x48][..],
+        &[0x48, 0x8d, 0x4c, 0x24, 0x20],
+        &CALL,
+        after,
+        &[0x48, 0x83, 0xc4, 0x48, 0xc3],
+    ]
+    .concat()
+}
+
+#[test]
+fn a_proved_fill_returns_its_destination_and_claims_nothing_else() {
+    let code = fill_then(&NOP5);
+    let state = state_with_facts(&code, 14, &[(9, FILL_8)]);
+    assert_eq!(
+        state.stack_alias[Gpr::Rax as usize],
+        StackAlias::Exact(-0x28)
+    );
+    for register in [Gpr::Rcx, Gpr::Rdx, Gpr::R8, Gpr::R9, Gpr::R10, Gpr::R11] {
+        assert_eq!(
+            state.stack_alias[register as usize],
+            StackAlias::Possible,
+            "{register:?}"
+        );
+    }
+    assert_eq!(state.flags, StackAlias::Possible);
+    assert!(!state.unproved_call);
+    assert!(state.escaped.is_empty());
+    assert_eq!(state.contents.load(-0x28, -0x20), StackAlias::Unrelated);
+    // Without the fill fact the writer is unproved and its destination escapes.
+    let state = state_with_facts(
+        &code,
+        14,
+        &[(
+            9,
+            ProvedCall {
+                fill: None,
+                ..FILL_8
+            },
+        )],
+    );
+    assert!(state.unproved_call);
+    assert!(!state.escaped.is_empty());
+}
+
+#[test]
+fn clean_return_registers_are_per_register() {
+    // After a fill only a replaced RAX is `Unrelated` at the return.
+    let frame = frame_with_facts(&fill_then(&[0xb8, 1, 0, 0, 0]), &[(9, FILL_8)]); // mov eax,1
+    assert!(!frame.partial, "{:?}", frame.warnings);
+    assert_eq!(
+        frame.clean_return_registers,
+        liveness::RegSet::gpr(Gpr::Rax)
+    );
+    assert!(!frame.clean_returns);
+    // The fill's own result is the frame address it filled.
+    let frame = frame_with_facts(&fill_then(&[]), &[(9, FILL_8)]);
+    assert_eq!(frame.clean_return_registers, liveness::RegSet::EMPTY);
+    // An unproved call leaves no clean register, even one replaced later.
+    let frame = frame_with_facts(&fill_then(&[0xb8, 1, 0, 0, 0]), &[]);
+    assert_eq!(frame.clean_return_registers, liveness::RegSet::EMPTY);
 }

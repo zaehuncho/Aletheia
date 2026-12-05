@@ -288,7 +288,7 @@ struct Callee {
     pub leaf_proof: Option<leaf::Proof>,
     pub closed_integer_summary: bool,
     pub reads_incoming_volatile: bool,
-    /// `ProvedCall::reads` for a callee without calls with a leaf proof.
+    /// `ProvedCall::reads` for a closed callee whose calls all carry facts.
     pub entry_reads: Option<liveness::RegSet>,
 }
 

@@ -5330,11 +5330,14 @@ mod tests {
     #[test]
     fn a_callee_reads_what_its_nested_callee_reads() {
         // G returns RDX and F returns G's result plus 8, so F reads RDX only
-        // through G. A root that passes a frame address in RDX gets it back
-        // and dereferences it: that call is not isolated and the access is
-        // unresolved. A constant RDX keeps the root complete.
+        // through G. An incoming RBP passed in RDX escapes nothing at the
+        // call, so only F's reads keep the call from being isolated: F hands
+        // the value back and the root's dereference of it is unresolved. A
+        // frame address in RDX escapes at the call whatever F reads; a
+        // constant RDX keeps the root complete.
         const RDX_LEAF: &[u8] = &[0x48, 0x89, 0xd0, 0xc3]; // mov rax,rdx; ret
         for (before, partial) in [
+            (&[0x48, 0x8b, 0xd5][..], true),             // mov rdx,rbp
             (&[0x48, 0x8d, 0x54, 0x24, 0x10][..], true), // lea rdx,[rsp+16]
             (&[0xba, 1, 0, 0, 0][..], false),            // mov edx,1
         ] {
@@ -5371,6 +5374,114 @@ mod tests {
                 kept,
                 "{leaf:x?}: {:?}",
                 analysis.frame.call_functions
+            );
+        }
+    }
+
+    /// A local byte loop: mov rax,rcx; test r8,r8; je done; loop: mov [rcx],<source>;
+    /// add rcx,1; sub r8,1; jne loop; done: ret
+    fn byte_loop(source: u8) -> [u8; 21] {
+        [
+            0x48, 0x89, 0xc8, 0x4d, 0x85, 0xc0, 0x74, 0x0c, 0x88, source, 0x48, 0x83, 0xc1, 0x01,
+            0x49, 0x83, 0xe8, 0x01, 0x75, 0xf4, 0xc3,
+        ]
+    }
+
+    /// sub rsp,0x48; lea rcx,[rsp+0x20]; xor edx,edx; <count into r8, six
+    /// bytes>; call +0x70; <after>; add rsp,0x48; ret
+    fn calls_fill(count: &[u8; 6], after: &[u8]) -> Vec<u8> {
+        let call = 0x70 - 22;
+        [
+            &[
+                0x48, 0x83, 0xec, 0x48, 0x48, 0x8d, 0x4c, 0x24, 0x20, 0x31, 0xd2,
+            ][..],
+            count,
+            &[0xe8, call, 0, 0, 0],
+            after,
+            &[0x48, 0x83, 0xc4, 0x48, 0xc3],
+        ]
+        .concat()
+    }
+
+    const MOV_R8D_16: [u8; 6] = [0x41, 0xb8, 16, 0, 0, 0];
+    const MOV_R8_R9: [u8; 6] = [0x4d, 0x89, 0xc8, 0x90, 0x90, 0x90];
+    /// mov rax,[rsp+0x20]
+    const RELOAD_FILLED: [u8; 5] = [0x48, 0x8b, 0x44, 0x24, 0x20];
+    /// movzx edx,byte ptr [rsp+0x20]; and edx,3; mov ecx,[rsp+rdx*4+0x20];
+    /// mov eax,edx
+    const INDEXED_FILLED: [u8; 14] = [
+        0x0f, 0xb6, 0x54, 0x24, 0x20, 0x83, 0xe2, 0x03, 0x8b, 0x4c, 0x94, 0x20, 0x89, 0xd0,
+    ];
+
+    #[test]
+    fn a_proved_local_fill_initializes_its_frame_bytes() {
+        // The root fills 16 bytes of a local buffer through a local byte loop
+        // and dereferences a word it reloads from them. The second pass
+        // proves the fill for the constant value and count, so the bytes are
+        // `Unrelated`. A count that is not a constant, or a loop that stores
+        // its pointer rather than the value, leaves the call unproved.
+        for (label, count, source, partial) in [
+            ("fill", MOV_R8D_16, 0x11, false),
+            ("count not constant", MOV_R8_R9, 0x11, true),
+            ("not a fill", MOV_R8D_16, 0x09, true), // mov [rcx],cl
+        ] {
+            let mut code = vec![0xcc; 0x90];
+            let root = calls_fill(&count, &[&RELOAD_FILLED[..], &[0x8b, 0x00]].concat()); // mov eax,[rax]
+            code[..root.len()].copy_from_slice(&root);
+            code[0x70..0x70 + 21].copy_from_slice(&byte_loop(source));
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{label}: {:?}",
+                analysis.frame.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_caller_trusts_only_the_clean_results_of_a_filling_callee() {
+        // F fills its own buffer and reads it through a bounded index, as
+        // musl's strcspn reads its byte set; after the fill its other
+        // volatile registers may hold addresses into its frame. Returning a
+        // value computed from a filled byte leaves RAX among its clean
+        // results, and the root, which dereferences it, stays complete.
+        // Returning the fill's destination is not clean.
+        // RCX, which F loads through the index, is not among them.
+        for (label, after, dereferenced, partial) in [
+            ("indexed word", &INDEXED_FILLED[..], 0x00, false), // mov eax,[rax]
+            ("result left in RCX", &INDEXED_FILLED[..], 0x01, true), // mov eax,[rcx]
+            ("fill destination", &[0x90; 14][..], 0x00, true),
+        ] {
+            // `calls_fill` calls 0x70 past its own start: G is at 0xb0.
+            let mut code = vec![0xcc; 0xd0];
+            code[..16].copy_from_slice(&[
+                0x48,
+                0x83,
+                0xec,
+                0x28, // sub rsp,0x28
+                0xe8,
+                0x37,
+                0,
+                0,
+                0, // call F at +0x40
+                0x8b,
+                dereferenced,
+                0x48,
+                0x83,
+                0xc4,
+                0x28,
+                0xc3, // add rsp,0x28; ret
+            ]);
+            let f = calls_fill(&MOV_R8D_16, after);
+            code[0x40..0x40 + f.len()].copy_from_slice(&f);
+            code[0xb0..0xb0 + 21].copy_from_slice(&byte_loop(0x11));
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{label}: {:?}",
+                analysis.frame.warnings
             );
         }
     }

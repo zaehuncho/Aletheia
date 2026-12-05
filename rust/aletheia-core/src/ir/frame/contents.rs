@@ -262,6 +262,63 @@ impl Contents {
         }
     }
 
+    /// The alias of `bytes` bytes loaded somewhere in `[start, end)`, the
+    /// extent an indexed range proof gave the access. By I(b) bytes no entry
+    /// or unknown region covers hold no frame-address bits; bytes an entry
+    /// covers may be part of any stored value.
+    pub(super) fn load_within(&self, start: i64, end: i64, bytes: u32) -> StackAlias {
+        if end - start == i64::from(bytes) {
+            return self.load(start, end);
+        }
+        if self.overflow
+            || self.unknown.covers(start, end)
+            || self.iter().any(|entry| entry.overlaps(start, end))
+        {
+            StackAlias::Possible
+        } else {
+            StackAlias::Unrelated
+        }
+    }
+
+    /// Store `value` to `bytes` bytes somewhere in `[start, end)`, the extent
+    /// an indexed range proof gave the access. Unlike `store_indexed`, which
+    /// knows only that the store stays in the locals, this leaves every entry
+    /// outside the extent as it was.
+    pub(super) fn store_within(&mut self, start: i64, end: i64, bytes: u32, value: StackAlias) {
+        if end - start == i64::from(bytes) {
+            // One possible position: the store is exact.
+            self.store(start, end, value);
+            return;
+        }
+        // Any entry in the extent may have lost some or all of its bytes.
+        self.retain(|entry| {
+            if entry.overlaps(start, end) {
+                entry.alias = entry.alias.overwritten();
+            }
+            true
+        });
+        match value {
+            StackAlias::Unrelated => {}
+            // As in `store_indexed`: the value's bytes may be anywhere in the
+            // extent, so no load there sees it whole.
+            StackAlias::Callee => self.insert(Content {
+                start,
+                end,
+                alias: StackAlias::Callee,
+                callee: true,
+                freed: false,
+            }),
+            _ => self.insert(Content {
+                start,
+                end,
+                alias: StackAlias::Possible,
+                callee: false,
+                freed: false,
+            }),
+        }
+        self.normalize();
+    }
+
     /// Store `value` to the fixed frame bytes `[start, end)`.
     pub(super) fn store(&mut self, start: i64, end: i64, value: StackAlias) {
         let mut upper = [None; MAX_CONTENTS];
@@ -553,6 +610,46 @@ mod tests {
         // A narrow frame-address store records a possible entry.
         contents.store(-8, -4, FRAME);
         assert!(contents.load(-8, 0) == StackAlias::Possible);
+    }
+
+    #[test]
+    fn a_proved_extent_confines_an_indexed_store() {
+        let mut contents = Contents::default();
+        contents.store(-48, -40, FRAME);
+        contents.store(-24, -16, FRAME);
+        contents.store(-8, 0, FRAME);
+        contents.store_within(-40, -8, 8, StackAlias::Possible);
+        // Slots outside the extent keep their values; inside, any byte may
+        // now hold the stored value or part of it.
+        assert!(contents.load(-48, -40) == FRAME);
+        assert!(contents.load(-8, 0) == FRAME);
+        assert!(contents.load(-24, -16) == StackAlias::Possible);
+        assert!(contents.load(-40, -32) == StackAlias::Possible);
+        assert!(contents.load_within(-40, -8, 8) == StackAlias::Possible);
+        // An unrelated value may still have overwritten part of an entry.
+        let mut clean = Contents::default();
+        clean.store(-24, -16, FRAME);
+        clean.store_within(-40, -8, 8, StackAlias::Unrelated);
+        assert!(clean.load(-24, -16) == StackAlias::Possible);
+        assert!(clean.load_within(-64, -40, 8) == StackAlias::Unrelated);
+        assert!(clean.load_within(-40, -8, 8) == StackAlias::Possible);
+        // One possible position is an exact store and load.
+        let mut exact = Contents::default();
+        exact.store_within(-16, -8, 8, FRAME);
+        assert!(exact.load(-16, -8) == FRAME);
+        assert!(exact.load_within(-16, -8, 8) == FRAME);
+        // A callee-derived value claims no whole value and no frame bits,
+        // and a later exact store carves its range.
+        let mut callee = Contents::default();
+        callee.store_within(-40, -8, 8, StackAlias::Callee);
+        assert!(callee.load(-40, -32) == StackAlias::Possible);
+        assert!(!callee.may_hold_frame_bits(None));
+        callee.store(-24, -16, StackAlias::Unrelated);
+        assert!(callee.load(-24, -16) == StackAlias::Unrelated);
+        assert!(callee.load(-16, -8) == StackAlias::Possible);
+        let mut narrow = Contents::default();
+        narrow.store_within(-16, -8, 4, StackAlias::Callee);
+        assert!(narrow.load(-16, -8) == StackAlias::Possible);
     }
 
     #[test]
