@@ -5224,12 +5224,111 @@ mod tests {
             check(&rsp_push, rsp_push_info).unwind,
             UnwindReport::Conflict { .. }
         ));
-        let mut wrong_order = info;
+        let mut wrong_order = info.clone();
         wrong_order.actions.swap(1, 2);
         assert!(matches!(
             check(&code, wrong_order).unwind,
             UnwindReport::Conflict { .. }
         ));
+
+        // Two entry stores of one register: the record cannot say which
+        // holds its entry value.
+        let mut twice = code;
+        twice[7] = 0x5c; // mov [rsp+16], rbx
+        let mut twice_info = info.clone();
+        twice_info.actions[3] = action(
+            18,
+            U::SaveInteger {
+                register: 3,
+                frame_offset: 88,
+            },
+        );
+        assert!(matches!(
+            check(&twice, twice_info).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        // A store at entry +40 is an incoming argument slot, not a home slot,
+        // even when the record agrees.
+        let mut argument = code;
+        argument[9] = 40; // mov [rsp+40], rsi
+        let mut argument_info = info.clone();
+        argument_info.actions[3] = action(
+            18,
+            U::SaveInteger {
+                register: 6,
+                frame_offset: 112,
+            },
+        );
+        assert!(matches!(
+            check(&argument, argument_info).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        // A record with a frame register is not grouped.
+        let mut framed = info;
+        framed.frame = Some(unwind::FrameRegister {
+            register: 5,
+            offset_from_rsp: 0,
+        });
+        assert!(matches!(
+            check(&code, framed).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+    }
+
+    #[test]
+    fn a_single_grouped_home_save_needs_no_push() {
+        use unwind::Operation as U;
+
+        let code = [
+            0x48, 0x89, 0x5c, 0x24, 8, // mov [rsp+8], rbx
+            0x48, 0x83, 0xec, 32, // sub rsp, 32
+            0x48, 0x8b, 0x5c, 0x24, 40, // mov rbx, [rsp+40]
+            0x48, 0x83, 0xc4, 32,   // add rsp, 32
+            0xc3, // ret
+        ];
+        let info = unwind::Info {
+            range: crate::pe::X64FunctionRange {
+                start_rva: 0x1000,
+                end_rva: 0x1000 + code.len() as u32,
+            },
+            unwind_rva: 0x3000,
+            prologue_size: 9,
+            frame: None,
+            handler_rva: None,
+            handler_data_rva: None,
+            handler_flags: 0,
+            actions: vec![
+                unwind::Action {
+                    end_offset: 9,
+                    operation: U::Allocate { bytes: 32 },
+                },
+                unwind::Action {
+                    end_offset: 9,
+                    operation: U::SaveInteger {
+                        register: 3,
+                        frame_offset: 40,
+                    },
+                },
+            ],
+            epilogs: Vec::new(),
+        };
+        let frame = recover(&lift_bytes(&code), Ok(Some(info)), Cancellation::NEVER)
+            .unwrap()
+            .0;
+        assert!(
+            matches!(frame.unwind, UnwindReport::Matched { .. }),
+            "{:?}",
+            frame.unwind
+        );
+        let saves: Vec<_> = frame
+            .stack_slots
+            .iter()
+            .filter_map(|slot| match slot.region {
+                StackRegion::SavedRegister { register } => Some((slot.entry_offset, register)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(saves, [(8, Gpr::Rbx)]);
     }
 
     #[test]
