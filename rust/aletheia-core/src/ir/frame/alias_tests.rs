@@ -67,7 +67,18 @@ fn state_with(code: &[u8], offset: u64, proved: Option<&[u64]>) -> State {
     let function = lift(code);
     let proved: Option<BTreeSet<u64>> =
         proved.map(|offsets| offsets.iter().map(|offset| ENTRY + offset).collect());
-    let proved = proved.map(|calls| move |va| calls.contains(&va).then_some(ProvedCall::ASSUMED));
+    let proved = proved.map(|calls| {
+        move |instruction: &Instruction| {
+            (matches!(
+                instruction.operation,
+                Operation::Call {
+                    target: Target::Direct { .. },
+                    ..
+                }
+            ) && calls.contains(&instruction.source.va))
+            .then_some(ProvedCall::ASSUMED)
+        }
+    });
     let flow = follow(
         &function,
         State::entry(),
@@ -76,7 +87,7 @@ fn state_with(code: &[u8], offset: u64, proved: Option<&[u64]>) -> State {
         None,
         proved
             .as_ref()
-            .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>),
+            .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>),
         Cancellation::NEVER,
     )
     .unwrap();
@@ -1589,7 +1600,7 @@ fn state_with_facts(code: &[u8], offset: u64, calls: &[(u64, ProvedCall)]) -> St
         .iter()
         .map(|&(offset, proof)| (ENTRY + offset, proof))
         .collect();
-    let proved = |va| calls.get(&va).copied();
+    let proved = |instruction: &Instruction| calls.get(&instruction.source.va).copied();
     let flow = follow(
         &function,
         State::entry(),
@@ -1629,6 +1640,7 @@ const READS_RCX: ProvedCall = ProvedCall {
     reads: Some(liveness::RegSet::gpr(Gpr::Rcx)),
     stack_reads: None,
     writes: false,
+    returns: VOLATILE_GPRS,
 };
 /// mov rcx, rbp
 const RCX_FROM_RBP: [u8; 3] = [0x48, 0x8b, 0xcd];
@@ -1792,4 +1804,42 @@ fn clean_returns_reject_stack_addresses_and_the_incoming_rbp() {
     assert!(!frame(&cleared).clean_returns);
     // A partial frame has none: jmp rax
     assert!(!frame(&[0xff, 0xe0]).clean_returns);
+}
+
+/// An import contract trusts only the declared result: after an isolated
+/// call RAX is `Unrelated`, but the import's other volatile registers may
+/// hold values derived from its stack pointer, so a store through RCX stays
+/// unresolved. A writing import is proved only through an isolated call.
+#[test]
+fn an_import_contract_trusts_only_its_declared_result() {
+    let import = ProvedCall {
+        returns: liveness::RegSet::gpr(Gpr::Rax),
+        ..READS_RCX
+    };
+    // sub rsp, 0x28; call next; mov dword [rax], 1; add rsp, 0x28; ret
+    let code = in_frame(&[], &STORE_RAX);
+    let after = state_with_facts(&code, 9, &[(4, import)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
+    assert_eq!(after.stack_alias[Gpr::Rcx as usize], StackAlias::Callee);
+    assert!(!after.unproved_call);
+    assert!(!frame_with_facts(&code, &[(4, import)]).partial);
+    // ...; call next; mov dword [rcx], 1; ...
+    let through_rcx = in_frame(&[], &[0xc7, 0x01, 0x01, 0, 0, 0]);
+    assert!(frame_with_facts(&through_rcx, &[(4, import)]).partial);
+    assert!(!frame_with_facts(&through_rcx, &[(4, READS_RCX)]).partial);
+    // A void import leaves no trusted result.
+    let void = ProvedCall {
+        returns: liveness::RegSet::EMPTY,
+        ..READS_RCX
+    };
+    assert!(frame_with_facts(&code, &[(4, void)]).partial);
+    // A writing import that receives a frame address is unproved:
+    // lea rcx, [rsp+0x30]; call next; mov dword [rax], 1
+    let writer = ProvedCall {
+        writes: true,
+        ..import
+    };
+    let escaped = in_frame(&LEA_RCX_30, &STORE_RAX);
+    assert!(state_with_facts(&escaped, 14, &[(9, writer)]).unproved_call);
+    assert!(!state_with_facts(&code, 9, &[(4, writer)]).unproved_call);
 }

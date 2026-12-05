@@ -333,6 +333,7 @@ pub(super) fn prove_body(
             &|index| constant_argument_index(layout, ssa, index),
             &private_write,
             &preserves_spills,
+            Some(&callee.frame.proved_calls),
             cancel,
         )?;
         scratch_cursors = cursors;
@@ -366,6 +367,7 @@ pub(super) fn prove_body(
             nested
                 .allow_argument_access
                 .then_some(&preserves_spills as &dyn Fn(u64) -> bool),
+            Some(&frame.proved_calls),
             cancel,
         )?
     } else {
@@ -485,6 +487,7 @@ pub(super) fn prove_body(
                 maximum_object_bytes,
                 &|index| constant_argument_index(layout, ssa, index),
                 closed_read_only_calls.then_some(&preserves_spills as &dyn Fn(u64) -> bool),
+                Some(&frame.proved_calls),
                 cancel,
             )?;
             // Guarded stores can preserve a private argument spill across

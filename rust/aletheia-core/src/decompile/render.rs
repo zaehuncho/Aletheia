@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 pub(super) mod c;
 pub(crate) use c::image::Image;
+pub(crate) use c::imports::frame_contract;
 mod condition;
 mod modeled_strings;
 mod operands;

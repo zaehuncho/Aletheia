@@ -1056,6 +1056,7 @@ impl Stack {
                                 &|index| constant_argument_index(layout, ssa, index),
                                 &private_write,
                                 &|va| calls.get(va).is_some(),
+                                Some(evidence.proved_calls),
                                 cancel,
                             )? {
                                 cancel.check()?;
@@ -1072,6 +1073,7 @@ impl Stack {
                                 guarded_arguments,
                                 include_indirect_reads,
                                 states,
+                                evidence.proved_calls,
                                 cancel,
                             )?;
                             let capture_pointees = guarded_arguments
@@ -2205,6 +2207,7 @@ fn collect_argument_fields(
     guarded_arguments: bool,
     include_indirect_reads: bool,
     states: &[StackState],
+    proved_calls: &BTreeMap<u64, crate::ir::frame::ProvedCall>,
     cancel: Cancellation<'_>,
 ) -> Result<BTreeMap<u64, ArgumentMemoryAccess>, Cancelled> {
     let guarded_view = (guarded_arguments && !std::ptr::eq(function, layout.function))
@@ -2230,6 +2233,7 @@ fn collect_argument_fields(
         guarded_layout,
         include_indirect_reads,
         guarded_arguments.then_some(&preserves_spills),
+        Some(proved_calls),
         &call_boundary,
         cancel,
     )? {

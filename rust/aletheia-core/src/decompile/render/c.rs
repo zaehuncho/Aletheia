@@ -77,6 +77,8 @@ pub(in crate::decompile) struct StackEvidence<'a> {
     pub(in crate::decompile) arguments: &'a [Incoming],
     pub(in crate::decompile) scalar_arguments: [Option<crate::ir::ScalarWidth>; 4],
     pub(in crate::decompile) calls: &'a [CallSite],
+    /// The frame's proved calls (`ir::frame::Analysis::proved_calls`).
+    pub(in crate::decompile) proved_calls: &'a BTreeMap<u64, crate::ir::frame::ProvedCall>,
     pub(in crate::decompile) imports: &'a BTreeMap<u64, ImportCall>,
     pub(in crate::decompile) import_signatures: &'a BTreeMap<u64, imports::Signature>,
     pub(in crate::decompile) tail_arguments: &'a BTreeMap<u64, RegSet>,

@@ -1044,6 +1044,49 @@ mod tests {
         }
     }
 
+    /// The frame flow proves a call through a verified ctype binding (frame
+    /// import contracts): the byte loaded after it is no possible frame
+    /// address, so atoi's multiply (`lea eax, [rax+rax*4]`) stays resolved.
+    /// A writable slot, an unknown library or a thunk that misses the slot
+    /// leaves the call unproved and the frame partial.
+    #[test]
+    fn a_ctype_contract_keeps_the_frame_complete_across_the_call() {
+        const LIBRARY: &str = "api-ms-win-crt-string-l1-1-0.dll";
+        let caller = [
+            0x53, // push rbx
+            0x48, 0x83, 0xec, 0x20, // sub rsp,32
+            0x48, 0x89, 0xcb, // mov rbx,rcx
+            0x0f, 0xbe, 0x0b, // movsx ecx,byte ptr [rbx]
+            0xe8, 0x30, 0, 0, 0, // call import thunk
+            0x0f, 0xbe, 0x43, 1, // movsx eax,byte ptr [rbx+1]
+            0x8d, 0x04, 0x80, // lea eax,[rax+rax*4]
+            0x48, 0x83, 0xc4, 0x20, // add rsp,32
+            0x5b, // pop rbx
+            0xc3,
+        ];
+        for (library, symbol, slot_delta, read_only, partial) in [
+            (LIBRARY, "isspace", 0, true, false),
+            ("UCRTBASE.dll", "toupper", 0, true, false),
+            (LIBRARY, "isspace", 0, false, true),
+            ("other.dll", "toupper", 0, true, true),
+            (LIBRARY, "isspace", 8, true, true),
+        ] {
+            let (snapshot, entry) =
+                fixture_with_caller(&caller, &WRAPPER, false, slot_delta, (library, symbol));
+            let snapshot = if read_only {
+                fixture_with_read_only_iat(&snapshot, entry)
+            } else {
+                snapshot
+            };
+            let analysis = snapshot.analyze_ir(entry.into(), 64).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{library}!{symbol} {slot_delta} {read_only}: {:?}",
+                analysis.frame.warnings
+            );
+        }
+    }
+
     #[test]
     fn read_only_crt_calls_preserve_home_saves_for_proven_input_objects() {
         const STRING: &str = "api-ms-win-crt-string-l1-1-0.dll";

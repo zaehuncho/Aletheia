@@ -1165,6 +1165,7 @@ fn project_c_ast(
             frame::confirmed_scalar_argument(frame, position).map(|argument| argument.width)
         }),
         calls: &frame.call_sites,
+        proved_calls: &frame.proved_calls,
         imports: emitter.import_calls,
         import_signatures,
         tail_arguments,

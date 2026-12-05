@@ -445,6 +445,7 @@ fn proved_calls(
                     reads: callee.entry_reads,
                     stack_reads,
                     writes,
+                    returns: crate::ir::frame::VOLATILE_GPRS,
                 },
             ))
         })
@@ -640,9 +641,7 @@ pub(super) fn summarize_callee(
     // returns, so one it leaves unchanged is read.
     let entry_reads = match layout.index(function.function.entry_va) {
         Some(entry) if !has_calls && leaf_proof.is_some() && function.frame.clean_returns => {
-            let volatile = super::INTEGER_CALL_CLOBBERS
-                .difference(liveness::RegSet::FLAGS)
-                .union(liveness::RegSet::gpr(crate::ir::Gpr::Rax));
+            let volatile = crate::ir::frame::VOLATILE_GPRS;
             let live = liveness::Liveness::compute_with_exit(&layout, volatile, cancel)?;
             (!live.budget_exhausted()).then(|| live.live_in(entry))
         }

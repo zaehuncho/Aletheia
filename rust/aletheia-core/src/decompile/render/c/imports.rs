@@ -155,6 +155,45 @@ impl Signature {
     }
 }
 
+/// The frame-flow contract of an import (`ir::frame::ProvedCall`), from the
+/// typed contract this renderer trusts. The caller must verify the binding.
+/// `None` for an opaque import or one with stack parameters: a callee owns
+/// its stack-argument slots, which the frame flow keeps for a proved call.
+pub(crate) fn frame_contract(
+    library: &str,
+    symbol: &str,
+    prototype: &Prototype,
+) -> Option<crate::ir::frame::ProvedCall> {
+    use crate::ir::{Gpr, Register, liveness::RegSet};
+    const REGISTERS: [Gpr; 4] = [Gpr::Rcx, Gpr::Rdx, Gpr::R8, Gpr::R9];
+    let signature = Signature::for_prototype(library, symbol, prototype)?;
+    let writes = match signature.memory {
+        MemoryEffect::Opaque => return None,
+        MemoryEffect::Scalar | MemoryEffect::ReadOnly { .. } => false,
+        MemoryEffect::FrameConfined { .. } | MemoryEffect::Copy | MemoryEffect::Fill => true,
+    };
+    if signature.parameters.len() > REGISTERS.len() {
+        return None;
+    }
+    let reads = signature
+        .parameters
+        .iter()
+        .zip(REGISTERS)
+        .fold(RegSet::EMPTY, |reads, (&part, parent)| {
+            reads.union(RegSet::register(Register { parent, part }))
+        });
+    Some(crate::ir::frame::ProvedCall {
+        reads: Some(reads),
+        stack_reads: None,
+        writes,
+        returns: if signature.result.is_some() {
+            RegSet::gpr(Gpr::Rax)
+        } else {
+            RegSet::EMPTY
+        },
+    })
+}
+
 fn read_only_parameters(library: &str, symbol: &str, prototype: &Prototype) -> Option<usize> {
     let pointers = match (library, symbol) {
         ("ucrtbase" | "api-ms-win-crt-string-l1-1-0", "strlen") | ("vcruntime140", "strchr") => 1,

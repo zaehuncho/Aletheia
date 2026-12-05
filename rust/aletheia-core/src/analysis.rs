@@ -1550,16 +1550,20 @@ impl AnalysisSnapshot {
             .and_then(|rva| u32::try_from(rva).ok())
             .ok_or(AnalysisError::AddressOverflow)?;
         // The second frame pass (frame track, Codex #804) recovers the root
-        // exactly as `frame_for` does, with the proved read-only call sites.
+        // exactly as `frame_for` does, with the proved local call sites added
+        // to its import contracts.
+        let contracts = self.import_contracts(function, cancel)?;
         let mut rerun = |proved: &std::collections::BTreeMap<u64, ir::frame::ProvedCall>| {
             let metadata =
                 pe::unwind::for_entry(&self.raw, &self.pe, &self.x64_function_table, entry_rva);
+            let mut calls = contracts.clone();
+            calls.extend(proved.iter().map(|(&va, &call)| (va, call)));
             ir::frame::recover_file_backed_with(
                 function,
                 metadata,
                 &self.raw,
                 &self.pe,
-                Some(proved),
+                Some(&calls),
                 cancel,
             )
         };
@@ -1814,9 +1818,80 @@ impl AnalysisSnapshot {
             .ok_or(AnalysisError::AddressOverflow)?;
         let metadata =
             pe::unwind::for_entry(&self.raw, &self.pe, &self.x64_function_table, entry_rva);
-        Ok(ir::frame::recover_file_backed(
-            ir, metadata, &self.raw, &self.pe, cancel,
+        let contracts = self.import_contracts(ir, cancel)?;
+        Ok(ir::frame::recover_file_backed_with(
+            ir,
+            metadata,
+            &self.raw,
+            &self.pe,
+            (!contracts.is_empty()).then_some(&contracts),
+            cancel,
         )?)
+    }
+
+    /// Calls through a verified import binding (a direct call to a `jmp
+    /// [slot]` thunk or a `call [slot]`, with a read-only slot the loader
+    /// fills once) whose typed contract the frame flow can use, by call site.
+    fn import_contracts(
+        &self,
+        function: &ir::Function,
+        cancel: Cancellation<'_>,
+    ) -> Result<std::collections::BTreeMap<u64, ir::frame::ProvedCall>, AnalysisError> {
+        let mut sites = Vec::new();
+        for instruction in &function.instructions {
+            cancel.check()?;
+            let slot = match instruction.operation {
+                ir::Operation::Call {
+                    target: ir::Target::Direct { va },
+                    ..
+                } => self.import_thunk(va).map(|(_, slot)| slot),
+                ir::Operation::Call {
+                    target:
+                        ir::Target::Indirect {
+                            location:
+                                ir::Location::Memory {
+                                    address,
+                                    width: ir::Width::W64,
+                                },
+                        },
+                    ..
+                } if address.base.is_none() && address.index.is_none() => address
+                    .displacement
+                    .checked_sub(self.pe.image_base)
+                    .and_then(|rva| u32::try_from(rva).ok()),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                sites.push((instruction.source.va, slot));
+            }
+        }
+        let mut contracts = std::collections::BTreeMap::new();
+        if sites.is_empty() {
+            return Ok(contracts);
+        }
+        let imports = crate::references::import_slots(
+            &self.raw,
+            &self.pe,
+            std::iter::empty(),
+            sites.iter().map(|&(_, slot)| slot),
+        );
+        for (va, slot) in sites {
+            cancel.check()?;
+            let Some((library, symbol)) = imports.get(&slot) else {
+                continue;
+            };
+            let Some(contract) = crate::win32_api::prototype(self.pe.machine, library, symbol)
+                .and_then(|prototype| {
+                    crate::decompile::render::frame_contract(library, symbol, &prototype)
+                })
+            else {
+                continue;
+            };
+            if pe::metadata::read_only_import_slot(&self.raw, &self.pe, slot, cancel)? {
+                contracts.insert(va, contract);
+            }
+        }
+        Ok(contracts)
     }
 
     fn disassemble_inner(

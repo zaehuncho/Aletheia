@@ -46,6 +46,14 @@ pub(crate) const VOLATILE_REGS: [Gpr; 7] = [
     Gpr::R10,
     Gpr::R11,
 ];
+/// `VOLATILE_REGS` as a register set.
+pub(crate) const VOLATILE_GPRS: liveness::RegSet = liveness::RegSet::gpr(Gpr::Rax)
+    .union(liveness::RegSet::gpr(Gpr::Rcx))
+    .union(liveness::RegSet::gpr(Gpr::Rdx))
+    .union(liveness::RegSet::gpr(Gpr::R8))
+    .union(liveness::RegSet::gpr(Gpr::R9))
+    .union(liveness::RegSet::gpr(Gpr::R10))
+    .union(liveness::RegSet::gpr(Gpr::R11));
 const ENCODED_REGS: [Gpr; 16] = [
     Gpr::Rax,
     Gpr::Rcx,
@@ -65,22 +73,31 @@ const ENCODED_REGS: [Gpr; 16] = [
     Gpr::R15,
 ];
 
-/// A direct call whose callee the second pass proved closed (Codex #804),
-/// with the facts `State::call` uses to decide whether the call is isolated.
+/// A proved call, with the facts `State::call` uses to decide whether it is
+/// isolated: a direct call whose callee the second pass proved closed (Codex
+/// #804), or a call to an import with a verified typed contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProvedCall {
     /// The GPRs, and the flags, whose values at the call the callee may
-    /// read: those live at its entry with every volatile GPR live at its
-    /// returns, so a volatile register it leaves unchanged counts as read.
-    /// Present only for a callee without calls whose recovered frame is
-    /// complete and whose returns are clean (`Analysis::clean_returns`).
-    /// Without it the call is never isolated.
+    /// read. For a local callee: those live at its entry with every volatile
+    /// GPR live at its returns, so a volatile register it leaves unchanged
+    /// counts as read; present only for a callee without calls whose
+    /// recovered frame is complete and whose returns are clean
+    /// (`Analysis::clean_returns`). For an import: the registers of its
+    /// declared parameters. Without it the call is never isolated.
     pub(crate) reads: Option<liveness::RegSet>,
     /// The incoming stack-argument bytes the callee reads, as one
     /// `[start, end)` range relative to its entry RSP.
     pub(crate) stack_reads: Option<(i64, i64)>,
-    /// The callee may write through a pointer or into the image.
+    /// The callee may write through a pointer, into the image, or into
+    /// state outside the process image.
     pub(crate) writes: bool,
+    /// The volatile GPRs an isolated call leaves as functions of what the
+    /// callee reads: every volatile GPR for a local closed callee (its proof
+    /// refuses RSP as an operand), only the declared result for an import,
+    /// which is not proved free of values derived from its stack pointer in
+    /// its other volatile registers.
+    pub(crate) returns: liveness::RegSet,
 }
 
 impl ProvedCall {
@@ -89,6 +106,7 @@ impl ProvedCall {
         reads: None,
         stack_reads: None,
         writes: false,
+        returns: liveness::RegSet::EMPTY,
     };
 }
 
@@ -127,6 +145,11 @@ pub struct Analysis {
     /// path. A caller uses it through `ProvedCall::reads`.
     #[serde(skip)]
     pub(crate) clean_returns: bool,
+    /// The call sites this recovery treated as proved, with their facts:
+    /// import contracts and, in the second pass, proved local callees.
+    /// Argument collection over the same function reuses them.
+    #[serde(skip)]
+    pub(crate) proved_calls: BTreeMap<u64, ProvedCall>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -784,9 +807,11 @@ impl State {
     }
 
     /// The strict call rule. Frame recovery runs before any callee proof (the
-    /// call evidence consumes its result), so every call is unproved here:
-    /// no import has a verified effect contract and no proof fact of a local
-    /// callee reaches this pass.
+    /// call evidence consumes its result), so in the first pass every call to
+    /// a local callee is unproved: no proof fact of a local callee reaches
+    /// it. A call through a verified import binding whose typed contract
+    /// confines the import's effects is proved from the first pass on (see
+    /// import contracts below).
     ///
     /// Escape: an unproved callee may read any GPR, including nonvolatile
     /// ones, any vector register and any frame slot (one may be its stack
@@ -833,8 +858,19 @@ impl State {
     /// nothing escaped, and nothing an unproved callee published while no
     /// unproved call ran. The flags and vectors keep the rule above.
     ///
-    /// A closed callee that writes through a pointer or into the image is
-    /// proved only through an isolated call. Its pointers and the values it
+    /// Import contracts: the binding is a read-only IAT slot the loader fills
+    /// once, and the import's typed contract (the same one the C renderer
+    /// trusts) names what it may touch. A scalar or read-only import (ctype,
+    /// rotates, byte swaps, strlen, strchr, strcmp, memcmp) writes nothing
+    /// the caller can observe and keeps no pointer it receives; a
+    /// frame-confined, copy or fill import may write through its pointers or
+    /// change state outside the image. Its parameters are its reads (at most
+    /// four, all in registers) and only its declared result is a function of
+    /// them: its other volatile registers may hold values derived from its
+    /// stack pointer, so they stay as for any call.
+    ///
+    /// A closed callee that writes through a pointer or into the image, and
+    /// an import that may write, is proved only through an isolated call. Its pointers and the values it
     /// stores are then `Unrelated`, so by A1 its writes outside its home area
     /// reach no frame byte and publish nothing; the closed proof refuses
     /// writes to incoming stack slots, so the slots stored for it stay.
@@ -870,13 +906,13 @@ impl State {
         } else {
             StackAlias::Possible
         };
-        let registers = if isolated {
-            StackAlias::Unrelated
-        } else {
-            result
-        };
         for register in VOLATILE_REGS {
-            self.stack_alias[register as usize] = registers;
+            self.stack_alias[register as usize] =
+                if isolated && proof.is_some_and(|proof| proof.returns.contains_gpr(register)) {
+                    StackAlias::Unrelated
+                } else {
+                    result
+                };
         }
         self.vectors.after_call(result);
         self.flags = result;
@@ -2275,7 +2311,7 @@ fn follow(
     call_result: impl Fn(u64) -> Option<ScalarWidth>,
     index_proofs: Option<IndexProofs<'_>>,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
-    proved_calls: Option<&dyn Fn(u64) -> Option<ProvedCall>>,
+    proved_calls: Option<&dyn Fn(&Instruction) -> Option<ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
@@ -2318,16 +2354,8 @@ fn follow(
         let preserves_spills = matches!(instruction.operation, Operation::Call { .. })
             && preserve_argument_spills.is_some_and(|preserves| preserves(instruction.source.va));
         let proved_call = proved_calls
-            .filter(|_| {
-                matches!(
-                    instruction.operation,
-                    Operation::Call {
-                        target: Target::Direct { .. },
-                        ..
-                    }
-                )
-            })
-            .and_then(|proved| proved(instruction.source.va));
+            .filter(|_| matches!(instruction.operation, Operation::Call { .. }))
+            .and_then(|proved| proved(instruction));
         let state = flow.before[index]
             .expect("only reached states are queued")
             .after(
@@ -2645,6 +2673,7 @@ pub(crate) fn closed_call_argument_accesses(
     resolve_index: IndexResolver<'_>,
     include_indirect_reads: bool,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<ArgumentAccess>, Cancelled> {
     let (fields, _) = collect_argument_accesses(
@@ -2655,6 +2684,7 @@ pub(crate) fn closed_call_argument_accesses(
             guarded_layout: None,
             include_indirect_reads,
             preserve_argument_spills,
+            proved_calls,
             call_boundary: None,
             varying_offsets: false,
             approved_indexed: &[],
@@ -2920,6 +2950,7 @@ pub(crate) fn c_argument_accesses(
     guarded_layout: Option<&flow::Layout<'_>>,
     include_indirect_reads: bool,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&BTreeMap<u64, ProvedCall>>,
     call_boundary: CallSpillBoundary<'_>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<ArgumentMemoryAccess>, Cancelled> {
@@ -2931,6 +2962,7 @@ pub(crate) fn c_argument_accesses(
             guarded_layout,
             include_indirect_reads,
             preserve_argument_spills,
+            proved_calls,
             call_boundary: guarded_layout.map(|_| call_boundary),
             // The renderer supplies this layout for a private frame with
             // no calls or a preservation proof for each returning call.
@@ -2956,6 +2988,7 @@ pub(crate) fn c_buffer_argument_reads(
     resolve_index: IndexResolver<'_>,
     private_writes: PrivateWriteBounds<'_>,
     preserve_argument_spills: &dyn Fn(u64) -> bool,
+    proved_calls: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<ArgumentMemoryAccess>, Cancelled> {
     let (fields, mut cursors) = guarded_buffer_argument_accesses(
@@ -2964,6 +2997,7 @@ pub(crate) fn c_buffer_argument_reads(
         resolve_index,
         private_writes,
         preserve_argument_spills,
+        proved_calls,
         cancel,
     )?;
     cursors.extend(
@@ -2983,6 +3017,7 @@ pub(crate) fn guarded_buffer_argument_accesses(
     resolve_index: IndexResolver<'_>,
     private_writes: PrivateWriteBounds<'_>,
     preserve_argument_spills: &dyn Fn(u64) -> bool,
+    proved_calls: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
     collect_argument_accesses(
@@ -2993,6 +3028,7 @@ pub(crate) fn guarded_buffer_argument_accesses(
             guarded_layout: Some(layout),
             include_indirect_reads: false,
             preserve_argument_spills: Some(preserve_argument_spills),
+            proved_calls,
             call_boundary: None,
             varying_offsets: true,
             approved_indexed,
@@ -3012,6 +3048,7 @@ pub(crate) fn closed_leaf_argument_accesses(
     maximum_object_bytes: Option<u32>,
     resolve_index: IndexResolver<'_>,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
     collect_argument_accesses(
@@ -3022,6 +3059,7 @@ pub(crate) fn closed_leaf_argument_accesses(
             guarded_layout: Some(layout),
             include_indirect_reads: false,
             preserve_argument_spills,
+            proved_calls,
             call_boundary: None,
             varying_offsets: true,
             approved_indexed: &[],
@@ -3037,6 +3075,8 @@ struct ArgumentAccessPolicy<'a> {
     guarded_layout: Option<&'a flow::Layout<'a>>,
     include_indirect_reads: bool,
     preserve_argument_spills: Option<&'a dyn Fn(u64) -> bool>,
+    /// The frame's proved calls (`Analysis::proved_calls`).
+    proved_calls: Option<&'a BTreeMap<u64, ProvedCall>>,
     call_boundary: Option<CallSpillBoundary<'a>>,
     varying_offsets: bool,
     approved_indexed: &'a [IndexedStackAccess],
@@ -3054,6 +3094,7 @@ fn collect_argument_accesses(
         guarded_layout,
         include_indirect_reads,
         preserve_argument_spills,
+        proved_calls,
         call_boundary,
         varying_offsets,
         approved_indexed,
@@ -3078,11 +3119,32 @@ fn collect_argument_accesses(
         ranges: None,
         private_writes,
     };
-    let spills_as_proved = preserve_argument_spills
-        .map(|preserves| move |va| preserves(va).then_some(ProvedCall::ASSUMED));
+    // The frame's own proved calls hold here as in the strict frame. A call
+    // the spill predicate admits is proved as before; a fact-carrying proof
+    // keeps its facts, so an isolated call still returns `Unrelated` values.
+    let spills_as_proved =
+        (preserve_argument_spills.is_some() || proved_calls.is_some()).then(|| {
+            move |instruction: &Instruction| {
+                let preserves = matches!(
+                    instruction.operation,
+                    Operation::Call {
+                        target: Target::Direct { .. },
+                        ..
+                    }
+                ) && preserve_argument_spills
+                    .is_some_and(|preserves| preserves(instruction.source.va));
+                match proved_calls.and_then(|calls| calls.get(&instruction.source.va)) {
+                    Some(&proof) => Some(ProvedCall {
+                        writes: proof.writes && !preserves,
+                        ..proof
+                    }),
+                    None => preserves.then_some(ProvedCall::ASSUMED),
+                }
+            }
+        });
     let spills_as_proved = spills_as_proved
         .as_ref()
-        .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>);
+        .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>);
     let mut flow = follow(
         function,
         entry,
@@ -4112,19 +4174,10 @@ fn same_register(destination: Location, source: Value) -> bool {
 }
 
 /// Model a file-backed compiler stack probe for frame recovery. The selected
-/// IR and its call remain the source for native analysis and replay.
-pub(crate) fn recover_file_backed(
-    function: &Function,
-    metadata: Result<Option<unwind::Info>, unwind::Error>,
-    raw: &[u8],
-    pe: &crate::pe::PeInfo,
-    cancel: Cancellation<'_>,
-) -> Result<(Analysis, Vec<StackState>), Cancelled> {
-    recover_file_backed_with(function, metadata, raw, pe, None, cancel)
-}
-
-/// [`recover_file_backed`] with the call sites in `proved` treated as calls
-/// to proved closed direct local callees (Codex #804, the second pass).
+/// IR and its call remain the source for native analysis and replay. The
+/// call sites in `proved` are proved calls: calls through verified import
+/// bindings with a typed contract, and in the second pass (Codex #804) direct
+/// calls to proved closed local callees.
 pub(crate) fn recover_file_backed_with(
     function: &Function,
     metadata: Result<Option<unwind::Info>, unwind::Error>,
@@ -4161,7 +4214,11 @@ fn recover_with(
     cancel: Cancellation<'_>,
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     cancel.check()?;
-    let proved = proved.map(|calls| move |va| calls.get(&va).copied());
+    let proved_calls = proved.cloned().unwrap_or_default();
+    // The maps hold only vetted call sites: direct calls to proved local
+    // callees and calls through verified import bindings.
+    let proved = proved
+        .map(|calls| move |instruction: &Instruction| calls.get(&instruction.source.va).copied());
     let flow = follow(
         function,
         State::entry(),
@@ -4170,7 +4227,7 @@ fn recover_with(
         None,
         proved
             .as_ref()
-            .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>),
+            .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>),
         cancel,
     )?;
     let (unwind, saves) = match metadata {
@@ -4340,6 +4397,7 @@ fn recover_with(
         partial,
         warnings,
         clean_returns,
+        proved_calls,
     };
     Ok((analysis, stack_states))
 }
@@ -4768,6 +4826,7 @@ mod tests {
                 Some(&layout),
                 false,
                 Some(&preserves_spills),
+                None,
                 &call_boundary,
                 Cancellation::NEVER,
             )
