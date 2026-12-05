@@ -1462,3 +1462,118 @@ fn a_proved_call_keeps_the_stored_arguments_for_a_later_call() {
     .0;
     assert!(frame.partial);
 }
+
+// Operations main added after the frame track's base, and the incoming frame
+// base (sixth review: these had no alias tests).
+
+/// The incoming RBP is a caller value: a pushed copy comes back as one, and
+/// it is no escape.
+#[test]
+fn the_incoming_rbp_survives_a_push_and_pop_without_an_escape() {
+    // push rbp; pop rcx; ret
+    let code = hex("55 59 c3");
+    assert_eq!(
+        state_at(&code, 0).stack_alias[Gpr::Rbp as usize],
+        StackAlias::Caller
+    );
+    let after = state_at(&code, 2);
+    assert_eq!(after.stack_alias[Gpr::Rcx as usize], StackAlias::Caller);
+    assert!(after.escaped.is_empty());
+}
+
+/// A dereference of the incoming RBP may address this frame's home area, so
+/// it is unresolved.
+#[test]
+fn a_dereference_of_the_incoming_rbp_leaves_the_frame_partial() {
+    // mov eax, [rbp+8]; ret
+    assert_partial(&hex("8b4508 c3"));
+}
+
+/// The bytes REP STOSB writes above its start hold its weakened AL.
+#[test]
+fn rep_stosb_fills_frame_slots_above_its_start() {
+    // sub rsp, 0x28; lea rax, [rsp+0x30]; lea rdi, [rsp+8]; mov ecx, 0x10;
+    // {rep stosb | nop; nop}; mov rcx, [rsp+0x10]; add rsp, 0x28; ret
+    let code = |fill: &str| {
+        hex(&format!(
+            "4883ec28 488d442430 488d7c2408 b910000000 {fill} 488b4c2410 4883c428 c3"
+        ))
+    };
+    assert_eq!(
+        state_at(&code("f3aa"), 26).stack_alias[Gpr::Rcx as usize],
+        StackAlias::Possible
+    );
+    assert_eq!(
+        state_at(&code("9090"), 26).stack_alias[Gpr::Rcx as usize],
+        StackAlias::Unrelated
+    );
+}
+
+/// After STD a REP STOSB may run downward, so a frame address stored below
+/// its start loses its claim even with a clean fill; CLD restores the upward
+/// model.
+#[test]
+fn rep_stosb_after_std_may_overwrite_frame_slots_below_its_start() {
+    // sub rsp, 0x28; lea rax, [rsp+0x20]; mov [rsp+8], rax; xor eax, eax;
+    // lea rdi, [rsp+0x18]; mov ecx, 0x10; {std | nop}; rep stosb; {cld | nop};
+    // mov rcx, [rsp+8]; add rsp, 0x28; ret
+    let code = |set: &str, clear: &str| {
+        hex(&format!(
+            "4883ec28 488d442420 4889442408 31c0 488d7c2418 b910000000 {set} f3aa {clear} 488b4c2408 4883c428 c3"
+        ))
+    };
+    let downward = code("fd", "fc");
+    assert!(state_at(&downward, 27).backwards);
+    assert!(!state_at(&downward, 30).backwards);
+    assert_eq!(
+        state_at(&downward, 35).stack_alias[Gpr::Rcx as usize],
+        StackAlias::Possible
+    );
+    assert_eq!(
+        state_at(&code("90", "90"), 35).stack_alias[Gpr::Rcx as usize],
+        StackAlias::Exact(-8)
+    );
+}
+
+/// ADC, SHLD and RCL into a frame slot combine the old bytes with the source
+/// register or the carry, so the slot may then hold frame-address bits.
+#[test]
+fn carry_and_double_shift_stores_into_a_slot_may_hold_frame_bits() {
+    // sub rsp, 0x28; lea rax, [rsp+0x30]; {op}; mov rcx, [rsp+0x10];
+    // add rsp, 0x28; ret
+    let code = |op: &str| hex(&format!("4883ec28 488d442430 {op} 488b4c2410 4883c428 c3"));
+    for (op, end) in [
+        // adc [rsp+0x10], rax
+        ("4811442410", 19),
+        // shld [rsp+0x10], rax, 1
+        ("480fa444241001", 21),
+        // cmp rax, rcx; rcl qword [rsp+0x10], 1
+        ("4839c8 48d1542410", 22),
+    ] {
+        let code = code(op);
+        assert_eq!(
+            state_at(&code, end).stack_alias[Gpr::Rcx as usize],
+            StackAlias::Possible,
+            "{op}"
+        );
+    }
+    // xor edx, edx; rcl qword [rsp+0x10], 1: flags with no frame bits.
+    assert_eq!(
+        state_at(&code("31d2 48d1542410"), 21).stack_alias[Gpr::Rcx as usize],
+        StackAlias::Unrelated
+    );
+}
+
+/// ADC computes its flags from CF, so a frame-dependent carry reaches the
+/// flags it writes and a later SBB materializes it.
+#[test]
+fn adc_keeps_frame_dependent_carry_in_the_flags_it_writes() {
+    // lea rax, [rsp+8]; cmp rax, rcx; adc edx, 0; sbb ecx, ecx; ret
+    let code = [&LEA_RAX_8[..], &hex("4839c8 83d200 19c9 c3")].concat();
+    let after = state_at(&code, 13);
+    assert_eq!(after.flags, StackAlias::Possible);
+    assert_eq!(after.stack_alias[Gpr::Rcx as usize], StackAlias::Possible);
+    // xor edx, edx; adc edx, 0; sbb ecx, ecx; ret: no frame bits.
+    let clean = state_at(&hex("31d2 83d200 19c9 c3"), 7);
+    assert_eq!(clean.stack_alias[Gpr::Rcx as usize], StackAlias::Unrelated);
+}

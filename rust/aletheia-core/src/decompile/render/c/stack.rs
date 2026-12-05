@@ -2412,9 +2412,10 @@ fn calls_confined_to_entry_objects(
     .is_some())
 }
 
-/// The RSP a proved call restores when it confines its writes to its own
-/// frame and home slots: a direct, non-imported local call, or an import with
-/// a frame-preserving contract.
+/// The RSP a proved call restores: a direct, non-imported local call, or an
+/// import with a frame-preserving contract. Such a call may still write
+/// through pointers or into the image, so the frame flow does not treat it
+/// as read-only (see `closed_call_argument_accesses`).
 ///
 /// This differs on purpose from the frame rerun's predicate
 /// (`ir/calls/graph.rs proved_read_only_calls`, Codex #867): a `Calls` entry

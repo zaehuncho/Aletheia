@@ -509,6 +509,9 @@ struct State {
     /// An unproved call may have run on some path to this point, so memory
     /// outside the frame may hold an address it published (Codex #735).
     unproved_call: bool,
+    /// STD may have run on some path to this point with no CLD after it, so
+    /// a repeated string operation may run downward.
+    backwards: bool,
 }
 
 impl State {
@@ -539,6 +542,8 @@ impl State {
             stored: Stored::default(),
             flags: StackAlias::Unrelated,
             unproved_call: false,
+            // The Win64 ABI clears DF at entry.
+            backwards: false,
         }
     }
 
@@ -571,6 +576,7 @@ impl State {
         self.stored.join(&other.stored);
         self.flags = Self::combine([self.flags, other.flags]);
         self.unproved_call |= other.unproved_call;
+        self.backwards |= other.backwards;
         old != *self
     }
 
@@ -784,7 +790,14 @@ impl State {
     /// path stays), and its clobber is its home area only. Its results and
     /// what it leaves in that area stay `Callee` or `Possible` as for any
     /// call: a closed callee may return a pointer it received.
-    fn call(&mut self, pre: State, proved: bool) {
+    ///
+    /// `preserves_spills`: the argument-collection predicate proves only
+    /// that the call restores RSP and leaves the stack arguments stored before
+    /// it at or above a boundary that the users of those spills check. It
+    /// may write through pointers or into the image (frame-preserving imports
+    /// such as memcpy, local calls with pointer writes), so it keeps the
+    /// stored slots and is otherwise an unproved call.
+    fn call(&mut self, pre: State, proved: bool, preserves_spills: bool) {
         if !proved {
             self.unproved_call = true;
         }
@@ -823,17 +836,17 @@ impl State {
             let home_end = rsp.checked_add(WIN64_HOME_BYTES)?;
             let mut ranges = [(0, 0); 3 + contents::MAX_STORED];
             ranges[0] = (rsp, home_end);
-            if !proved {
+            if !proved && !preserves_spills {
                 for (slot, (start, end)) in ranges[3..].iter_mut().zip(pre.stored.iter()) {
                     let start = start.max(home_end);
                     let low = start - (start - rsp).rem_euclid(8);
                     let high = end + (rsp - end).rem_euclid(8);
                     *slot = (low, high.min(0));
                 }
-                if receives_callee_values {
-                    ranges[1] = (rsp.min(0), 0);
-                    ranges[2] = (8, 8 + WIN64_HOME_BYTES);
-                }
+            }
+            if !proved && receives_callee_values {
+                ranges[1] = (rsp.min(0), 0);
+                ranges[2] = (8, 8 + WIN64_HOME_BYTES);
             }
             Some(ranges)
         });
@@ -844,9 +857,10 @@ impl State {
         if let Some(rsp) = pre.alias(Gpr::Rsp) {
             self.contents.free(contents::INDEXED_LOCALS_START, rsp);
         }
-        // A proved read-only call writes no stack argument, but a later
+        // A proved read-only call writes no stack argument, nor does a call
+        // that preserves the spills above its boundary, but a later
         // unproved call may (re-review 5, L5).
-        if !proved {
+        if !proved && !preserves_spills {
             self.stored = Stored::default();
         }
     }
@@ -1988,14 +2002,26 @@ impl State {
                     self.write_register(register, alias);
                 }
             }
+            Operation::SetDirection { backwards } => self.backwards = backwards,
             Operation::RepeatByte { operator } => {
                 // REP STOSB stores AL and REP MOVSB copies source bytes, from
-                // RDI upward to an end this analysis does not bound.
+                // RDI upward to an end this analysis does not bound. When DF
+                // may be set the run may go downward instead, so a frame start
+                // bounds nothing; by A1 an unrelated start still addresses no
+                // frame byte in either direction.
+                let start = |alias: StackAlias| match alias {
+                    StackAlias::Exact(_) | StackAlias::Indexed(_) if pre.backwards => {
+                        StackAlias::Possible
+                    }
+                    alias => alias,
+                };
                 let value = match operator {
                     RepeatByteOperator::Fill => pre.stack_alias[Gpr::Rax as usize].weaken(),
-                    RepeatByteOperator::Copy => pre.loaded_upward(pre.stack_alias[Gpr::Rsi as usize]),
+                    RepeatByteOperator::Copy => {
+                        pre.loaded_upward(start(pre.stack_alias[Gpr::Rsi as usize]))
+                    }
                 };
-                self.stored_upward(pre.stack_alias[Gpr::Rdi as usize], value);
+                self.stored_upward(start(pre.stack_alias[Gpr::Rdi as usize]), value);
                 for register in flow::written_registers(operation).into_iter().flatten() {
                     self.write_register(register, StackAlias::Possible);
                 }
@@ -2013,7 +2039,7 @@ impl State {
                 self.write_register(destination, value);
             }
             Operation::Call { .. } => {
-                self.call(pre, proved_call);
+                self.call(pre, proved_call, preserve_argument_spills);
                 self.must_incoming = [0; 4];
                 self.xmm_must_incoming = [0; 4];
                 self.xmm_input[..=Xmm::Xmm5 as usize].fill([None; 2]);
@@ -2067,8 +2093,7 @@ impl State {
                 destination: Location::Memory { .. },
                 ..
             }
-            // DF and CF only; `flag_effect` models CF.
-            | Operation::SetDirection { .. }
+            // CF only, which `flag_effect` models.
             | Operation::BitTest { .. }
             | Operation::CarryControl { .. } => {}
         }
@@ -2512,8 +2537,10 @@ fn scalar_result_width(writes: u8) -> Option<ScalarWidth> {
 /// to `u32::MAX`. The diagnostic layout keeps its own smaller bound.
 /// A call-site predicate can preserve argument spills above a closed local
 /// call's home area. The predicate guarantees that a returning call restores
-/// RSP and limits writes to its own frame and home slots, so the frame flow
-/// also treats those calls as proved read-only calls (Codex #804).
+/// RSP, but it also admits calls that write through pointers or into the
+/// image (frame-preserving imports such as memcpy, and local calls with
+/// pointer or image writes). The frame flow keeps the stack arguments stored
+/// before such a call and otherwise treats it as unproved (`State::call`).
 pub(crate) fn closed_call_argument_accesses(
     function: &Function,
     maximum_object_bytes: Option<u32>,
@@ -2959,7 +2986,7 @@ fn collect_argument_accesses(
         |_| None,
         Some(fixed_proofs),
         preserve_argument_spills,
-        preserve_argument_spills,
+        None,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -2988,7 +3015,7 @@ fn collect_argument_accesses(
             |_| None,
             Some(index_proofs),
             preserve_argument_spills,
-            preserve_argument_spills,
+            None,
             cancel,
         )?;
         if flow.missing_edge || flow.budget_exhausted {
