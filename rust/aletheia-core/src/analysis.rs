@@ -1544,8 +1544,35 @@ impl AnalysisSnapshot {
                 self.reduce_local_callee(callee, cancel)
             },
         };
-        let frame = graph.summarize(function, frame, &stack_states, root_image, options, cancel)?;
-        Ok((frame, stack_states))
+        let entry_rva = function
+            .entry_va
+            .checked_sub(self.pe.image_base)
+            .and_then(|rva| u32::try_from(rva).ok())
+            .ok_or(AnalysisError::AddressOverflow)?;
+        // The second frame pass (frame track, Codex #804) recovers the root
+        // exactly as `frame_for` does, with the proved read-only call sites.
+        let mut rerun = |proved: &std::collections::BTreeSet<u64>| {
+            let metadata =
+                pe::unwind::for_entry(&self.raw, &self.pe, &self.x64_function_table, entry_rva);
+            ir::frame::recover_file_backed_with(
+                function,
+                metadata,
+                &self.raw,
+                &self.pe,
+                Some(proved),
+                cancel,
+            )
+        };
+        let (frame, second_states) = graph.summarize(
+            function,
+            frame,
+            &stack_states,
+            root_image,
+            options,
+            &mut rerun,
+            cancel,
+        )?;
+        Ok((frame, second_states.unwrap_or(stack_states)))
     }
 
     fn reduce_local_callee(

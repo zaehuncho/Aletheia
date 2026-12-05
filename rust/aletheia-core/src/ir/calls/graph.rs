@@ -68,6 +68,11 @@ pub(super) struct FunctionSummaries {
     refused_recursion: bool,
 }
 
+/// Recovers the root's frame again, treating the given call sites as calls
+/// to proved read-only direct local callees, and returns its stack states.
+pub(crate) type FrameRerun<'a> =
+    dyn FnMut(&BTreeSet<u64>) -> Result<(Analysis, Vec<StackState>), Cancelled> + 'a;
+
 impl Graph {
     pub(crate) fn stack_confined(
         &self,
@@ -107,6 +112,13 @@ impl Graph {
         }
     }
 
+    /// The root's call evidence. When the first frame pass, which treats every
+    /// call as unproved, leaves the root partial and some of its direct local
+    /// callees are proved closed and read-only, `rerun` recovers the frame
+    /// again with those facts. A complete second pass replaces the frame and
+    /// its stack states (the returned states); its warnings keep the raw
+    /// first-pass diagnostics.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn summarize<E: From<Cancelled>>(
         mut self,
         root: &Function,
@@ -114,8 +126,10 @@ impl Graph {
         stack_states: &[StackState],
         root_image: ImageCallFacts,
         options: SummaryOptions<impl Fn(&LocalFunction) -> Result<Option<LocalFunction>, E>>,
+        rerun: &mut FrameRerun<'_>,
         cancel: Cancellation<'_>,
-    ) -> Result<Analysis, E> {
+    ) -> Result<(Analysis, Option<Vec<StackState>>), E> {
+        let mut second_states = None;
         let root_va = root.entry_va;
         let sites = self.sites.get(&root_va).map_or(&[][..], Vec::as_slice);
         let has_bit_copies = !frame.partial
@@ -126,7 +140,7 @@ impl Graph {
                 )
             });
         if sites.is_empty() && !has_bit_copies {
-            return Ok(frame);
+            return Ok((frame, None));
         }
         let layout = Layout::new(root, cancel)?;
         let ssa = Ssa::build(&layout, cancel)?;
@@ -134,7 +148,7 @@ impl Graph {
             frame.duplicated_scalar_arguments = super::duplicate::arguments(&layout, &ssa, cancel)?;
         }
         if sites.is_empty() {
-            return Ok(frame);
+            return Ok((frame, None));
         }
 
         let groups = groups(&self.sites, cancel)?;
@@ -174,12 +188,35 @@ impl Graph {
                 .copied()
                 .filter(|&(_, target)| !root_group.contains(&target))
                 .collect();
+            if frame.partial {
+                let proved = proved_read_only_calls(&layout, &retained, &callees);
+                if !proved.is_empty() {
+                    let (mut second, states) = rerun(&proved)?;
+                    if !second.partial {
+                        let mut warnings = std::mem::take(&mut second.warnings);
+                        warnings.push(format!(
+                            "Frame evidence treats {} call(s) to proved read-only local callees as closed; the first frame pass, which treats every call as unproved, was partial.",
+                            proved.len()
+                        ));
+                        for warning in std::mem::take(&mut frame.warnings) {
+                            if !warnings.contains(&warning) {
+                                warnings.push(warning);
+                            }
+                        }
+                        second.warnings = warnings;
+                        second.duplicated_scalar_arguments =
+                            std::mem::take(&mut frame.duplicated_scalar_arguments);
+                        frame = second;
+                        second_states = Some(states);
+                    }
+                }
+            }
             frame.call_sites = recover(
                 &layout,
                 &ssa,
                 &retained,
                 &callees,
-                stack_states,
+                second_states.as_deref().unwrap_or(stack_states),
                 &mut frame,
                 cancel,
             )?;
@@ -218,7 +255,7 @@ impl Graph {
                 })
             })
             .collect();
-        Ok(frame)
+        Ok((frame, second_states))
     }
 
     pub(super) fn summarize_functions<E: From<Cancelled>>(
@@ -349,6 +386,46 @@ fn retained_sites(
         }
     }
     Some(retained)
+}
+
+/// Direct calls to local callees whose closed proof shows no writes through
+/// their inputs or into image data, with read-only incoming stack slots: a
+/// closed leaf, or a closed summary composed through `leaf::prove_body`,
+/// which admits only reads of incoming stack arguments and writes of the
+/// callee's own home area. Image writes are excluded because a callee could
+/// publish a received frame address there. Specialized proofs, which depend
+/// on the caller's constants, are excluded.
+///
+/// This differs on purpose from the C renderer's predicate
+/// (`render/c/stack.rs return_spill_boundary`, Codex #867): a `Calls`
+/// entry there may carry a proved site-specific leaf contract, while this
+/// preliminary frame rerun runs before those specializations are proved and
+/// conservatively omits them. Both require a direct, non-imported call.
+fn proved_read_only_calls(
+    layout: &Layout<'_>,
+    sites: &[(usize, u64)],
+    callees: &BTreeMap<u64, Callee>,
+) -> BTreeSet<u64> {
+    sites
+        .iter()
+        .filter_map(|&(index, target)| {
+            let instruction = &layout.function.instructions[index];
+            let direct = matches!(
+                instruction.operation,
+                Operation::Call {
+                    target: Target::Direct { va },
+                    ..
+                } if va == target
+            );
+            let callee = callees.get(&target)?;
+            let closed = callee.closed_integer_summary || callee.leaf_proof.is_some();
+            let read_only = callee
+                .leaf_proof
+                .as_ref()
+                .is_none_or(|proof| !proof.memory.writes && !proof.image_memory.writes);
+            (direct && closed && read_only).then_some(instruction.source.va)
+        })
+        .collect()
 }
 
 fn is_recursive(group: &[u64], sites: &Sites) -> bool {

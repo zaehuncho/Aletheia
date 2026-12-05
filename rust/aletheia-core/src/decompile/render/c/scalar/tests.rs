@@ -352,7 +352,18 @@ fn unsupported_lanes_fall_back_with_a_named_reason() {
     ];
     for (name, code, address, reason) in cases {
         assert_eq!(plans(code), Err((address, reason)), "{name}");
-        assert_refused(code, address, reason);
+        if reason == Reason::Call {
+            // The store goes through rcx after the call. An unproved call's
+            // volatile results may address the frame, so the frame is
+            // partial before the scalar plan is consulted.
+            assert_eq!(
+                render(code, Renderer::C).2,
+                Some(CRefusal::PartialFrame),
+                "{name}"
+            );
+        } else {
+            assert_refused(code, address, reason);
+        }
     }
 }
 

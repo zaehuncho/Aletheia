@@ -1,15 +1,19 @@
 //! Win64 stack and register evidence from the reachable native IR.
 
 mod aggregate;
+#[cfg(test)]
+mod alias_tests;
 mod argument_bounds;
 mod argument_ranges;
 mod call_cursor;
 pub(crate) mod captured_reads;
+mod contents;
 mod copy_loops;
 mod fill_loops;
 mod length_cursor;
 mod nullable_receiver;
 mod stack_probe;
+mod vector;
 
 use super::*;
 use crate::cancellation::{Cancellation, Cancelled};
@@ -22,8 +26,9 @@ pub use aggregate::{
 use aggregate::{IndexProofs, IndexResolver, PrivateWriteBounds};
 pub(crate) mod initialization;
 pub(crate) mod private_address;
+use contents::{Contents, Regions, Stored};
 pub(crate) use copy_loops::{byte_copy_accesses, mapped_byte_copy_accesses};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) const ARG_REGS: [Gpr; 4] = [Gpr::Rcx, Gpr::Rdx, Gpr::R8, Gpr::R9];
 const XMM_LOW_32: u8 = 1;
@@ -310,21 +315,114 @@ impl UnwindReport {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a value may say about this activation's frame
+/// `F = [entry_rsp - frame_limit, entry_rsp + 40)`.
+///
+/// Model (frame track A1-A7, scoped to the conventional Win64 ABI): no value
+/// computed from the inputs alone addresses a byte of F (A1), no memory
+/// reachable at entry holds such an address (A2), and nothing outside this
+/// activation reads or writes F except through an escaped address (A6).
+/// Functions with SEH or C++ EH stay refused by their consumers.
+///
+/// A7: the alias facts follow data flow and flag selection only. A value
+/// rebuilt from frame-derived flags through branches (`test al, 1; jz L;
+/// or ecx, 1; L:`) stays `Unrelated`. That is a documented limitation of
+/// these diagnostic facts; a confinement proof built on them must treat a
+/// branch on frame-derived flags as unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum StackAlias {
+    /// No data flow from entry RSP reaches the value through this function's
+    /// dataflow, the flags it was selected or set from, or memory that may
+    /// hold such bits (subject to A7). Truncation, extension, partial writes,
+    /// non-immediate arithmetic, vector transfers and unproved call results
+    /// never produce it from a frame address.
+    #[default]
     Unrelated,
+    /// No claim.
     Possible,
+    /// The value equals entry RSP plus this offset on every execution.
     Exact(i64),
+    /// The value equals entry RSP plus `base_offset` plus the index register,
+    /// sampled at `at`, times `scale`. Its accesses are recorded for the
+    /// indexed range proof, which confines them to the active locals or
+    /// leaves the frame partial.
     Indexed(IndexedAddress),
+    /// The value is an unmodified copy of one that an unproved callee left in
+    /// a register or in memory (a result, a callee-written frame byte or a
+    /// load outside the frame after a call), and is otherwise `Unrelated`.
+    /// It may be an address the callee derived from its stack pointer, but
+    /// never an address this function created or received through an
+    /// escape. A memory operand based on it is unresolved; forming an address
+    /// from it is not. It is not an escape, but a call that can receive it
+    /// may write the whole frame (Codex #741; see `State::call`). Arithmetic,
+    /// partial copies and joins with other non-`Unrelated` values give
+    /// `Possible`.
+    Callee,
+    /// The value may be the incoming RBP or an unmodified copy of it, and is
+    /// otherwise `Unrelated`. A caller's frame pointer may sit at the
+    /// caller's RSP, so it may address this frame's home area (a carve-out
+    /// of A1 for RBP alone). This function did not create it, so it is no
+    /// escape, and a conventional callee preserves RBP without writing
+    /// through it. Any memory operand or address formed from it is
+    /// unresolved. Arithmetic, partial copies and joins with other
+    /// non-`Unrelated` values give `Possible`.
+    Caller,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct IndexedAddress {
-    // The register value was sampled here, even if the register changes before use.
+    /// The index register was sampled here, even if it changes before use.
     at: u64,
     index: Gpr,
     scale: u8,
     base_offset: i64,
+}
+
+/// How a memory operand relates to the frame.
+#[derive(Clone, Copy)]
+enum FrameAddress {
+    /// A fixed entry-relative offset.
+    Fixed(i64),
+    /// An `Exact` base plus an `Unrelated` index. The access is recorded for
+    /// the indexed range proof, which confines it to the locals or leaves the
+    /// frame partial.
+    Indexed,
+    /// No claim. The access is unresolved, so the frame is partial.
+    Unknown,
+    /// Computed only from values without frame-address bits, so by A1 it
+    /// addresses no byte of the frame.
+    Outside,
+}
+
+/// The frame-content effect of one operation, computed from its inputs.
+#[derive(Clone, Copy, Default)]
+struct FrameEffect {
+    /// The alias of the GPR or memory inputs written to a vector, mask or
+    /// MXCSR register.
+    vector: StackAlias,
+    /// The operation's memory write and the alias of the value written.
+    store: Option<(Address, u32, StackAlias)>,
+    /// A GPR written from vector state or by a conversion of memory.
+    register: Option<(Register, StackAlias)>,
+}
+
+const fn width_bytes(width: Width) -> u32 {
+    width.bits() / 8
+}
+
+const fn scalar_bytes(width: ScalarWidth) -> u32 {
+    width.bytes() as u32
+}
+
+/// The address of the eight bytes at `[rsp + displacement]`.
+const fn rsp_slot(displacement: i64) -> Address {
+    Address {
+        width: AddressWidth::W64,
+        base: Some(Gpr::Rsp),
+        index: None,
+        scale: 1,
+        displacement: displacement as u64,
+    }
 }
 
 impl StackAlias {
@@ -335,6 +433,9 @@ impl StackAlias {
         }
     }
 
+    /// The alias of the value plus a constant. Arithmetic moves a
+    /// callee-derived address out of the range that callee could write, so it
+    /// keeps no `Callee` claim (re-review H1).
     fn shift(self, offset: impl FnOnce(i64) -> Option<i64>) -> Self {
         match self {
             Self::Exact(base) => offset(base).map_or(Self::Possible, Self::Exact),
@@ -345,20 +446,39 @@ impl StackAlias {
                 }
                 None => Self::Possible,
             },
-            other => other,
+            Self::Callee | Self::Caller => Self::Possible,
+            Self::Unrelated | Self::Possible => self,
         }
     }
 
+    /// A partial copy keeps no exact frame address and no `Callee` claim.
     fn weaken(self) -> Self {
         match self {
-            Self::Unrelated => Self::Unrelated,
-            _ => Self::Possible,
+            Self::Unrelated => self,
+            Self::Possible | Self::Exact(_) | Self::Indexed(_) | Self::Callee | Self::Caller => {
+                Self::Possible
+            }
+        }
+    }
+
+    /// The alias of a value that something else may have overwritten as a
+    /// whole: it is no longer exact, but a `Callee` value stays one, since
+    /// only unrelated or callee-derived data can replace it.
+    fn overwritten(self) -> Self {
+        match self {
+            Self::Exact(_) | Self::Indexed(_) => Self::Possible,
+            Self::Unrelated | Self::Possible | Self::Callee | Self::Caller => self,
         }
     }
 
     /// The alias of a value that is one of two inputs.
     fn join(self, other: Self) -> Self {
-        if self == other { self } else { Self::Possible }
+        match (self, other) {
+            _ if self == other => self,
+            (Self::Unrelated | Self::Callee, Self::Unrelated | Self::Callee) => Self::Callee,
+            (Self::Unrelated | Self::Caller, Self::Unrelated | Self::Caller) => Self::Caller,
+            _ => Self::Possible,
+        }
     }
 }
 
@@ -373,6 +493,22 @@ struct State {
     xmm_input: [[Option<Xmm>; 2]; Xmm::ALL.len()],
     xmm0_writes: u8,
     origins: aggregate::Origins,
+    /// Frame bytes that may hold frame-address bits.
+    contents: Contents,
+    /// What each vector, mask and MXCSR register may hold.
+    vectors: vector::Vectors,
+    /// Frame regions whose address may be visible outside this activation.
+    /// While it is empty, no byte outside the frame holds frame-address bits.
+    escaped: Regions,
+    /// The frame bytes below entry RSP stored since the last call, including
+    /// pushes. The next call's callee may rewrite those above its home area.
+    stored: Stored,
+    /// What the flags may depend on, so what a value selected or set from
+    /// them may be.
+    flags: StackAlias,
+    /// An unproved call may have run on some path to this point, so memory
+    /// outside the frame may hold an address it published (Codex #735).
+    unproved_call: bool,
 }
 
 impl State {
@@ -381,7 +517,7 @@ impl State {
         stack_alias[Gpr::Rsp as usize] = StackAlias::Exact(0);
         // The incoming nonvolatile RBP may hold the caller's frame base.
         // Full definitions in this function replace that provenance.
-        stack_alias[Gpr::Rbp as usize] = StackAlias::Possible;
+        stack_alias[Gpr::Rbp as usize] = StackAlias::Caller;
         let mut xmm_input = [[None; 2]; Xmm::ALL.len()];
         for (input, register) in xmm_input.iter_mut().zip(Xmm::ALL).take(ARG_REGS.len()) {
             *input = [Some(register); 2];
@@ -395,15 +531,21 @@ impl State {
             xmm_input,
             xmm0_writes: XMM0_UNOBSERVED,
             origins: aggregate::Origins::entry(),
+            // A2: no frame byte and no vector register holds a frame address
+            // at entry, and nothing has escaped.
+            contents: Contents::default(),
+            vectors: vector::Vectors::default(),
+            escaped: Regions::default(),
+            stored: Stored::default(),
+            flags: StackAlias::Unrelated,
+            unproved_call: false,
         }
     }
 
     fn join(&mut self, other: Self) -> bool {
         let old = *self;
         for (current, incoming) in self.stack_alias.iter_mut().zip(other.stack_alias) {
-            if *current != incoming {
-                *current = StackAlias::Possible;
-            }
+            *current = current.join(incoming);
         }
         for position in 0..ARG_REGS.len() {
             self.may_incoming[position] |= other.may_incoming[position];
@@ -423,6 +565,12 @@ impl State {
         }
         self.xmm0_writes |= other.xmm0_writes;
         self.origins.join(other.origins);
+        self.contents.join(&other.contents);
+        self.vectors.join(&other.vectors);
+        self.escaped = self.escaped.union(other.escaped);
+        self.stored.join(&other.stored);
+        self.flags = Self::combine([self.flags, other.flags]);
+        self.unproved_call |= other.unproved_call;
         old != *self
     }
 
@@ -435,6 +583,9 @@ impl State {
             .base
             .map_or(StackAlias::Unrelated, |reg| self.stack_alias[reg as usize]);
         if address.width == AddressWidth::W64 && address.index.is_none() {
+            if address.displacement == 0 {
+                return base;
+            }
             return base.shift(|offset| offset.checked_add(address.displacement as i64));
         }
         if address
@@ -470,6 +621,746 @@ impl State {
             scale: address.scale,
             base_offset,
         })
+    }
+
+    /// Classify a memory operand exactly as `Evidence::memory_access` does.
+    fn frame_address(self, address: Address) -> FrameAddress {
+        let base = address.base.map_or(StackAlias::Unrelated, |base| {
+            self.stack_alias[base as usize]
+        });
+        match address.index {
+            None if address.width == AddressWidth::W64 => {
+                match base.shift(|offset| offset.checked_add(address.displacement as i64)) {
+                    StackAlias::Exact(offset) => FrameAddress::Fixed(offset),
+                    StackAlias::Indexed(_) => FrameAddress::Indexed,
+                    StackAlias::Possible | StackAlias::Callee | StackAlias::Caller => {
+                        FrameAddress::Unknown
+                    }
+                    StackAlias::Unrelated => FrameAddress::Outside,
+                }
+            }
+            Some(index) if self.stack_alias[index as usize] != StackAlias::Unrelated => {
+                FrameAddress::Unknown
+            }
+            Some(_) if address.width == AddressWidth::W64 && base.offset().is_some() => {
+                FrameAddress::Indexed
+            }
+            _ if base == StackAlias::Unrelated => FrameAddress::Outside,
+            _ => FrameAddress::Unknown,
+        }
+    }
+
+    /// The load rule: the alias of `bytes` bytes read from `address`.
+    fn loaded(self, address: Address, bytes: u32) -> StackAlias {
+        match self.frame_address(address) {
+            FrameAddress::Unknown => StackAlias::Possible,
+            // Invariant I(c): while nothing escaped on any path, no byte
+            // outside the frame holds an address this function created. After
+            // an unproved call on some path, such a byte may hold one the
+            // callee published (Codex #735). The access itself stays
+            // classified as outside the frame.
+            FrameAddress::Outside if !self.escaped.is_empty() => StackAlias::Possible,
+            FrameAddress::Outside if self.unproved_call && bytes == 8 => StackAlias::Callee,
+            FrameAddress::Outside if self.unproved_call => StackAlias::Possible,
+            FrameAddress::Outside => StackAlias::Unrelated,
+            FrameAddress::Indexed => self.contents.load_indexed(),
+            FrameAddress::Fixed(start) => {
+                // Bytes below the current RSP can be rewritten at any time,
+                // for example by exception dispatch saving a context there.
+                if !self.alias(Gpr::Rsp).is_some_and(|rsp| rsp <= start) {
+                    return StackAlias::Possible;
+                }
+                start
+                    .checked_add(i64::from(bytes))
+                    .map_or(StackAlias::Possible, |end| self.contents.load(start, end))
+            }
+        }
+    }
+
+    /// The store rule. `at` was classified, and `rsp` read, in the state
+    /// before the operation.
+    fn stored(&mut self, at: FrameAddress, bytes: u32, value: StackAlias) {
+        match at {
+            FrameAddress::Fixed(start) => match start.checked_add(i64::from(bytes)) {
+                Some(end) => {
+                    self.contents.store(start, end, value);
+                    // A store below entry RSP may set up a stack argument of
+                    // the next call, whose callee may then rewrite it. RSP may
+                    // still move before that call (a push, or a later `sub
+                    // rsp`), so the call decides at its own RSP which stored
+                    // bytes lie above its home area. This function's own home
+                    // area and incoming arguments are never another call's
+                    // arguments.
+                    self.stored.add(start, end);
+                }
+                None => self.contents.set_overflow(),
+            },
+            // The index proof confines the store to the locals but places it
+            // nowhere more exactly, so any local slot may now be a stack
+            // argument of the next call (re-review 5, H2).
+            FrameAddress::Indexed => {
+                self.contents.store_indexed(value);
+                self.stored.add(contents::INDEXED_LOCALS_START, 0);
+            }
+            // The access is unresolved and the frame partial; this keeps the
+            // state failing closed, and the value may land outside the frame.
+            FrameAddress::Unknown => {
+                self.contents.set_overflow();
+                self.escaped = self.escaped.union(Regions::escape(value));
+            }
+            FrameAddress::Outside => self.escaped = self.escaped.union(Regions::escape(value)),
+        }
+    }
+
+    /// The alias of the bytes a repeated copy reads from `source` upward, to
+    /// an end this analysis does not bound. A copy may split a stored value,
+    /// so no frame address stays exact.
+    fn loaded_upward(self, source: StackAlias) -> StackAlias {
+        match source {
+            // As a narrow load outside the frame.
+            StackAlias::Unrelated if self.escaped.is_empty() && !self.unproved_call => {
+                StackAlias::Unrelated
+            }
+            StackAlias::Exact(start) if self.alias(Gpr::Rsp).is_some_and(|rsp| rsp <= start) => {
+                self.contents.load_upward(start)
+            }
+            _ => StackAlias::Possible,
+        }
+    }
+
+    /// The store rule for a repeated store from `destination` upward, to an
+    /// end this analysis does not bound.
+    fn stored_upward(&mut self, destination: StackAlias, value: StackAlias) {
+        match destination {
+            StackAlias::Exact(start) => {
+                self.contents.store_upward(start, value);
+                self.stored.add(start, 0);
+            }
+            // By A1 a run computed from unrelated values addresses no byte of
+            // the frame.
+            StackAlias::Unrelated => {}
+            _ => self.contents.set_overflow(),
+        }
+        // The run may leave the frame above entry RSP + 40.
+        self.escaped = self.escaped.union(Regions::escape(value));
+    }
+
+    /// The strict call rule. Frame recovery runs before any callee proof (the
+    /// call evidence consumes its result), so every call is unproved here:
+    /// no import has a verified effect contract and no proof fact of a local
+    /// callee reaches this pass.
+    ///
+    /// Escape: an unproved callee may read any GPR, including nonvolatile
+    /// ones, any vector register and any frame slot (one may be its stack
+    /// parameter), so a frame address in any of them escapes. RSP itself is
+    /// not an escape: every callee receives it (A4, shared with today's call
+    /// evidence and with `calls/stack.rs call_preserves`).
+    ///
+    /// Results (A3 is not admitted for an unproved callee, Codex #694): the
+    /// callee may return an address it derived from its stack pointer, such
+    /// as `lea rax, [rsp+8]` into this function's outgoing home area, may
+    /// leave one in the bytes it can write, and may publish one in memory
+    /// outside the frame (Codex #735, `unproved_call`). So after every call
+    /// the volatile GPRs, the volatile vector and mask registers and the
+    /// flags are `Callee` (`Possible` once anything escaped). Nonvolatile
+    /// GPRs and XMM6-15 keep their aliases because the ABI preserves their
+    /// values.
+    ///
+    /// Clobber (Codex #741, rule a): a callee that can receive a `Callee`
+    /// value (in a GPR, a vector or mask register, or a frame byte) may write
+    /// through it anywhere such an address could point, so the whole tracked
+    /// frame and home area become `Callee` contents, together with the
+    /// callee's own area. Otherwise only its home area and the slots stored
+    /// for it above that area do. Memory outside the frame is a further
+    /// channel for such a value; today it is masked because the mask
+    /// registers and XMM16-31 stay `Callee` after any call, so every later
+    /// call already counts as receiving one. None of this is a confinement
+    /// proof.
+    ///
+    /// `proved` (Codex #804, the second pass): a direct local callee whose
+    /// closed proof shows no writes through its inputs and read-only incoming
+    /// stack slots publishes nothing outside its frame and writes only its
+    /// home area. It does not set `unproved_call` (a bit already set on a
+    /// path stays), and its clobber is its home area only. Its results and
+    /// what it leaves in that area stay `Callee` or `Possible` as for any
+    /// call: a closed callee may return a pointer it received.
+    fn call(&mut self, pre: State, proved: bool) {
+        if !proved {
+            self.unproved_call = true;
+        }
+        let mut escaped = pre.escaped;
+        for register in ENCODED_REGS {
+            if register != Gpr::Rsp {
+                escaped = escaped.union(Regions::escape(pre.stack_alias[register as usize]));
+            }
+        }
+        if pre.vectors.holds_frame_bits() || pre.contents.may_hold_frame_bits(pre.alias(Gpr::Rsp)) {
+            escaped = escaped.union(Regions::ANY);
+        }
+        self.escaped = escaped;
+        // With an escape the callee may also return an escaped address.
+        let result = if escaped.is_empty() {
+            StackAlias::Callee
+        } else {
+            StackAlias::Possible
+        };
+        for register in VOLATILE_REGS {
+            self.stack_alias[register as usize] = result;
+        }
+        self.vectors.after_call(result);
+        self.flags = result;
+        // The callee may overwrite any slot it can address and store frame
+        // addresses anywhere in an escaped region (A5).
+        let receives_callee_values = ENCODED_REGS.into_iter().any(|register| {
+            register != Gpr::Rsp && pre.stack_alias[register as usize] == StackAlias::Callee
+        }) || pre.vectors.holds_callee_values()
+            || pre.contents.may_hold_callee_values();
+        // The callee's own area: its home area and every eight-byte slot,
+        // aligned to the call's RSP, that a byte stored since the last call
+        // touches above it, below entry RSP (re-review 4 H, re-review 5 H1):
+        // the callee owns a whole stack-argument slot whatever width set it up.
+        let callee = pre.alias(Gpr::Rsp).and_then(|rsp| {
+            let home_end = rsp.checked_add(WIN64_HOME_BYTES)?;
+            let mut ranges = [(0, 0); 3 + contents::MAX_STORED];
+            ranges[0] = (rsp, home_end);
+            if !proved {
+                for (slot, (start, end)) in ranges[3..].iter_mut().zip(pre.stored.iter()) {
+                    let start = start.max(home_end);
+                    let low = start - (start - rsp).rem_euclid(8);
+                    let high = end + (rsp - end).rem_euclid(8);
+                    *slot = (low, high.min(0));
+                }
+                if receives_callee_values {
+                    ranges[1] = (rsp.min(0), 0);
+                    ranges[2] = (8, 8 + WIN64_HOME_BYTES);
+                }
+            }
+            Some(ranges)
+        });
+        self.contents
+            .clobber(escaped, callee.as_ref().map(|ranges| &ranges[..]));
+        // The callee's frame, its return address included, lies below the
+        // call's RSP (re-review 5, M3).
+        if let Some(rsp) = pre.alias(Gpr::Rsp) {
+            self.contents.free(contents::INDEXED_LOCALS_START, rsp);
+        }
+        // A proved read-only call writes no stack argument, but a later
+        // unproved call may (re-review 5, L5).
+        if !proved {
+            self.stored = Stored::default();
+        }
+    }
+
+    /// The alias of an operand value. A narrow register read keeps only a
+    /// possible frame address.
+    fn value_alias(self, value: Value) -> StackAlias {
+        match value {
+            Value::Immediate { .. } => StackAlias::Unrelated,
+            Value::Read { location } => self.location_alias(location),
+        }
+    }
+
+    fn location_alias(self, location: Location) -> StackAlias {
+        match location {
+            Location::Register { register } if register.part == RegisterPart::Full64 => {
+                self.stack_alias[register.parent as usize]
+            }
+            Location::Register { register } => self.stack_alias[register.parent as usize].weaken(),
+            Location::Memory { address, width } => self.loaded(address, width_bytes(width)),
+        }
+    }
+
+    /// The alias of a value computed from `inputs`: `Unrelated` only when
+    /// every input is. A computed value is never an unmodified `Callee` copy.
+    fn combine(inputs: impl IntoIterator<Item = StackAlias>) -> StackAlias {
+        if inputs
+            .into_iter()
+            .all(|alias| alias == StackAlias::Unrelated)
+        {
+            StackAlias::Unrelated
+        } else {
+            StackAlias::Possible
+        }
+    }
+
+    fn flag_bits(self) -> StackAlias {
+        self.flags.weaken()
+    }
+
+    /// The frame-address taint of the inputs of the flags an operation
+    /// writes, and whether it replaces every flag. `None` when it writes no
+    /// flag; a call taints the flags in the call rule.
+    fn flag_effect(self, operation: &Operation) -> Option<(StackAlias, bool)> {
+        let effects = liveness::effects(operation);
+        if effects
+            .defs
+            .intersection(liveness::RegSet::FLAGS)
+            .is_empty()
+        {
+            return None;
+        }
+        let replaces = liveness::RegSet::FLAGS.difference(effects.kills).is_empty();
+        let register = |register: Register| self.stack_alias[register.parent as usize];
+        let inputs = match *operation {
+            Operation::Call { .. } => return None,
+            Operation::Update {
+                destination,
+                operator: Alu::Xor | Alu::Subtract,
+                source,
+                ..
+            } if same_register(destination, source) => StackAlias::Unrelated,
+            Operation::Update {
+                destination,
+                source,
+                ..
+            } => Self::combine([self.location_alias(destination), self.value_alias(source)]),
+            Operation::Compare { left, right, .. } => {
+                Self::combine([self.value_alias(left), self.value_alias(right)])
+            }
+            Operation::Shift {
+                destination, count, ..
+            } => Self::combine([
+                self.location_alias(destination),
+                match count {
+                    ShiftCount::Immediate(_) => StackAlias::Unrelated,
+                    ShiftCount::Cl => register(ShiftCount::REGISTER),
+                },
+            ]),
+            Operation::Negate { destination } => self.location_alias(destination),
+            Operation::Multiply { left, right, .. } => {
+                Self::combine([self.value_alias(left), self.value_alias(right)])
+            }
+            Operation::WideMultiply { factor, .. } => Self::combine([
+                register(accumulator_halves(factor.width()).0),
+                self.location_alias(factor),
+            ]),
+            Operation::SignedDivide { divisor } | Operation::UnsignedDivide { divisor } => {
+                let (low, high) = accumulator_halves(divisor.width());
+                Self::combine([register(low), register(high), self.location_alias(divisor)])
+            }
+            Operation::BitComplement { destination, bit }
+            | Operation::BitReset { destination, bit }
+            | Operation::BitSet { destination, bit } => {
+                Self::combine([register(destination), self.value_alias(bit)])
+            }
+            Operation::ScalarCompare { right, width, .. } => Self::combine([
+                self.vector_source(operation),
+                match right {
+                    ScalarLocation::Xmm { .. } => StackAlias::Unrelated,
+                    ScalarLocation::Memory { address } => self.loaded(address, scalar_bytes(width)),
+                },
+            ]),
+            // Any other flag writer: every GPR it reads, its vector state,
+            // any memory it reads, and the flags it reads (ADC, SBB, RCL,
+            // RCR and CMC compute new flags from CF).
+            _ => Self::combine(
+                effects
+                    .uses
+                    .gprs()
+                    .map(|register| self.stack_alias[register as usize])
+                    .chain(effects.reads_memory.then_some(StackAlias::Possible))
+                    .chain(effects.untracked.then_some(self.vectors.strongest()))
+                    .chain(
+                        (!effects
+                            .uses
+                            .intersection(liveness::RegSet::FLAGS)
+                            .is_empty())
+                        .then_some(self.flags),
+                    ),
+            ),
+        };
+        Some((inputs, replaces))
+    }
+
+    /// The taint of what `operation` reads from the vector state.
+    fn vector_source(self, operation: &Operation) -> StackAlias {
+        self.vectors.read(vector::flow(operation))
+    }
+
+    /// The frame-content effect of every operation. The match lists every
+    /// variant with no catch-all, so a new IR operation cannot silently drop
+    /// a memory write or a vector transfer.
+    fn frame_effect(self, operation: &Operation) -> FrameEffect {
+        let taint = |alias: StackAlias| FrameEffect {
+            vector: alias,
+            ..FrameEffect::default()
+        };
+        let scalar = |location: ScalarLocation, bytes: u32| match location {
+            ScalarLocation::Xmm { .. } => StackAlias::Unrelated,
+            ScalarLocation::Memory { address } => self.loaded(address, bytes),
+        };
+        let packed = |location: PackedLocation, bytes: u32| match location {
+            PackedLocation::Register { .. } => StackAlias::Unrelated,
+            PackedLocation::Memory { address } => self.loaded(address, bytes),
+        };
+        let store = |address: Address, bytes: u32, value: StackAlias| FrameEffect {
+            store: Some((address, bytes, value)),
+            ..FrameEffect::default()
+        };
+        let none = FrameEffect::default();
+        match *operation {
+            Operation::Move {
+                destination: Location::Memory { address, width },
+                source,
+                ..
+            } => store(address, width_bytes(width), self.value_alias(source)),
+            Operation::Update {
+                destination: Location::Memory { address, width },
+                source,
+                ..
+            } => {
+                let bytes = width_bytes(width);
+                store(
+                    address,
+                    bytes,
+                    Self::combine([self.loaded(address, bytes), self.value_alias(source)]),
+                )
+            }
+            Operation::Shift {
+                destination: Location::Memory { address, width },
+                count,
+                ..
+            } => {
+                let bytes = width_bytes(width);
+                let count = match count {
+                    ShiftCount::Immediate(_) => StackAlias::Unrelated,
+                    ShiftCount::Cl => self.stack_alias[Gpr::Rcx as usize],
+                };
+                store(
+                    address,
+                    bytes,
+                    Self::combine([self.loaded(address, bytes), count]),
+                )
+            }
+            Operation::Negate {
+                destination: Location::Memory { address, width },
+            } => {
+                let bytes = width_bytes(width);
+                store(address, bytes, self.loaded(address, bytes).weaken())
+            }
+            Operation::SetCondition {
+                destination: Location::Memory { address, width },
+                ..
+            } => store(address, width_bytes(width), self.flag_bits()),
+            // ADC, SBB, SHLD, SHRD, RCL and RCR into memory combine the old
+            // bytes with the source, the carry or the count.
+            Operation::CarryArithmetic {
+                destination: Location::Memory { address, width },
+                source,
+                ..
+            } => {
+                let bytes = width_bytes(width);
+                store(
+                    address,
+                    bytes,
+                    Self::combine([self.loaded(address, bytes), self.value_alias(source), self.flags]),
+                )
+            }
+            Operation::DoubleShift {
+                destination: Location::Memory { address, width },
+                source,
+                count,
+                ..
+            } => {
+                let bytes = width_bytes(width);
+                let count = match count {
+                    ShiftCount::Immediate(_) => StackAlias::Unrelated,
+                    ShiftCount::Cl => self.stack_alias[Gpr::Rcx as usize],
+                };
+                store(
+                    address,
+                    bytes,
+                    Self::combine([
+                        self.loaded(address, bytes),
+                        self.stack_alias[source.parent as usize],
+                        count,
+                    ]),
+                )
+            }
+            Operation::CarryRotate {
+                destination: Location::Memory { address, width },
+                count,
+                ..
+            } => {
+                let bytes = width_bytes(width);
+                let count = match count {
+                    ShiftCount::Immediate(_) => StackAlias::Unrelated,
+                    ShiftCount::Cl => self.stack_alias[Gpr::Rcx as usize],
+                };
+                store(
+                    address,
+                    bytes,
+                    Self::combine([self.loaded(address, bytes), self.flags, count]),
+                )
+            }
+            Operation::Push { source } => store(
+                rsp_slot(-8),
+                8,
+                self.location_alias(Location::Register { register: source }),
+            ),
+            Operation::Move { .. }
+            | Operation::Update { .. }
+            | Operation::Shift { .. }
+            | Operation::Negate { .. }
+            | Operation::SetCondition { .. }
+            | Operation::CarryArithmetic { .. }
+            | Operation::DoubleShift { .. }
+            | Operation::CarryRotate { .. }
+            // `after` models the bytes REP STOSB and REP MOVSB write.
+            | Operation::RepeatByte { .. }
+            | Operation::SetDirection { .. }
+            | Operation::CarryControl { .. }
+            | Operation::BitTest { .. }
+            | Operation::BitScanForward { .. }
+            | Operation::BitScanReverse { .. }
+            | Operation::FlaglessShift { .. }
+            | Operation::FlaglessRotateRight { .. }
+            | Operation::ShiftXmmBytesRight { .. }
+            | Operation::Nop
+            | Operation::Compare { .. }
+            | Operation::Multiply { .. }
+            | Operation::WideMultiply { .. }
+            | Operation::SignExtendDividend { .. }
+            | Operation::SignedDivide { .. }
+            | Operation::UnsignedDivide { .. }
+            | Operation::BitComplement { .. }
+            | Operation::BitReset { .. }
+            | Operation::BitSet { .. }
+            | Operation::BitNot { .. }
+            | Operation::ConditionalMove { .. }
+            | Operation::Address { .. }
+            | Operation::Pop { .. }
+            | Operation::Jump { .. }
+            | Operation::Branch { .. }
+            | Operation::Call { .. }
+            | Operation::Return { .. }
+            | Operation::Unknown { .. }
+            | Operation::CopyXmm { .. }
+            | Operation::CopyLow64BitsXmm { .. }
+            | Operation::CopyVector { .. }
+            | Operation::MergeAvxScalar { .. }
+            | Operation::ZeroXmm { .. }
+            | Operation::ZeroVector { .. }
+            | Operation::ZeroVectorUpper
+            | Operation::ZeroVectors => none,
+            // Integer bits into vector state.
+            Operation::BitsToXmm { source, .. }
+            | Operation::SignedToScalar { source, .. }
+            | Operation::UnsignedToScalar { source, .. }
+            | Operation::IntegerToHalf { source, .. } => taint(self.location_alias(source)),
+            // Vector loads and vector arithmetic with a memory operand.
+            Operation::ScalarMove {
+                destination: ScalarLocation::Memory { address },
+                width,
+                ..
+            } => store(address, scalar_bytes(width), self.vector_source(operation)),
+            Operation::ScalarMove { source, width, .. }
+            | Operation::ScalarArithmetic { source, width, .. }
+            | Operation::ScalarSqrt { source, width, .. }
+            | Operation::AvxScalarArithmetic { source, width, .. }
+            | Operation::AvxScalarSqrt { source, width, .. }
+            | Operation::ConvertScalar {
+                source,
+                from: width,
+                ..
+            } => taint(scalar(source, scalar_bytes(width))),
+            Operation::LoadAvxScalar { address, width, .. } => {
+                taint(self.loaded(address, scalar_bytes(width)))
+            }
+            Operation::LoadXmm { address, .. } => taint(self.loaded(address, 16)),
+            Operation::PackedDword { source, .. } => taint(packed(source, 16)),
+            Operation::LoadVector { address, width, .. } => {
+                taint(self.loaded(address, u32::from(width.bytes())))
+            }
+            Operation::AvxPackedArithmetic { source, width, .. }
+            | Operation::AvxPackedSqrt { source, width, .. } => {
+                taint(packed(source, u32::from(width.bytes())))
+            }
+            Operation::FusedMultiplyAdd {
+                third,
+                element_width,
+                vector_width,
+                ..
+            } => taint(packed(
+                third,
+                vector_width.map_or(scalar_bytes(element_width), |width| {
+                    u32::from(width.bytes())
+                }),
+            )),
+            Operation::EvexFusedMultiplyAdd {
+                third,
+                element_width,
+                lanes,
+                broadcast,
+                ..
+            } => {
+                let element = scalar_bytes(element_width);
+                let bytes = if broadcast || lanes == 1 {
+                    element
+                } else {
+                    element * u32::from(lanes)
+                };
+                taint(packed(third, bytes))
+            }
+            Operation::FloatMaskCompare {
+                rhs,
+                element_width,
+                vector_width,
+                ..
+            } => taint(packed(
+                rhs,
+                vector_width.map_or(scalar_bytes(element_width), |width| {
+                    u32::from(width.bytes())
+                }),
+            )),
+            Operation::EstimateFloat {
+                source,
+                vector_width,
+                ..
+            } => taint(packed(
+                source,
+                vector_width.map_or(4, |width| u32::from(width.bytes())),
+            )),
+            Operation::PackedConvert {
+                source,
+                conversion,
+                lanes,
+                vex,
+                ..
+            } => taint(packed(
+                source,
+                conversion
+                    .byte_widths(lanes, vex)
+                    .map_or(32, |(input, _)| u32::from(input)),
+            )),
+            Operation::WidenF16 { source, width, .. } => {
+                taint(packed(source, u32::from(width.bytes()) / 2))
+            }
+            Operation::PackedHalfInteger {
+                source,
+                conversion,
+                lanes,
+                broadcast,
+                ..
+            } => {
+                let input = width_bytes(conversion.widths().0);
+                taint(packed(
+                    source,
+                    if broadcast {
+                        input
+                    } else {
+                        input * u32::from(lanes)
+                    },
+                ))
+            }
+            Operation::EvexPackedUnsigned {
+                source,
+                conversion,
+                lanes,
+                broadcast,
+                ..
+            } => {
+                let (PackedUnsignedConversion::ToFloat { input, .. }
+                | PackedUnsignedConversion::ToUnsigned { input, .. }) = conversion;
+                let input = scalar_bytes(input);
+                taint(packed(
+                    source,
+                    if broadcast {
+                        input
+                    } else {
+                        input * u32::from(lanes)
+                    },
+                ))
+            }
+            Operation::LoadMxcsr { address } => taint(self.loaded(address, 4)),
+            // Vector state into memory.
+            Operation::StoreXmm { address, .. } => {
+                store(address, 16, self.vector_source(operation))
+            }
+            Operation::StoreVector { address, width, .. } => store(
+                address,
+                u32::from(width.bytes()),
+                self.vector_source(operation),
+            ),
+            Operation::NarrowF16 {
+                destination: PackedLocation::Memory { address },
+                width,
+                ..
+            } => store(
+                address,
+                u32::from(width.bytes()) / 2,
+                self.vector_source(operation),
+            ),
+            Operation::NarrowF16 { .. } => none,
+            Operation::StoreMxcsr { address } => store(address, 4, self.vector_source(operation)),
+            Operation::ScalarCompare { .. } => none,
+            // Vector state into a GPR or memory.
+            Operation::XmmToBits {
+                destination: Location::Register { register },
+                ..
+            } => FrameEffect {
+                register: Some((register, self.vector_source(operation))),
+                ..FrameEffect::default()
+            },
+            Operation::XmmToBits {
+                destination: Location::Memory { address, width },
+                ..
+            } => store(address, width_bytes(width), self.vector_source(operation)),
+            Operation::ScalarToSigned {
+                destination,
+                source,
+                width,
+                ..
+            }
+            | Operation::ScalarToUnsigned {
+                destination,
+                source,
+                width,
+                ..
+            } => FrameEffect {
+                register: Some((
+                    destination,
+                    Self::combine([
+                        self.vector_source(operation),
+                        scalar(source, scalar_bytes(width)),
+                    ]),
+                )),
+                ..FrameEffect::default()
+            },
+            Operation::HalfToInteger {
+                destination,
+                source,
+                ..
+            } => FrameEffect {
+                register: Some((
+                    destination,
+                    Self::combine([self.vector_source(operation), scalar(source, 2)]),
+                )),
+                ..FrameEffect::default()
+            },
+            Operation::MoveMask {
+                destination,
+                source,
+                width,
+            } => {
+                let bytes = width_bytes(width);
+                let input = match source {
+                    MaskLocation::Register { .. } => self.vector_source(operation),
+                    MaskLocation::Gpr { register } => {
+                        self.location_alias(Location::Register { register })
+                    }
+                    MaskLocation::Memory { address } => self.loaded(address, bytes),
+                };
+                match destination {
+                    MaskLocation::Register { .. } => taint(input),
+                    MaskLocation::Gpr { register } => FrameEffect {
+                        register: Some((register, input)),
+                        ..FrameEffect::default()
+                    },
+                    MaskLocation::Memory { address } => store(address, bytes, input),
+                }
+            }
+        }
     }
 
     fn write_register(&mut self, register: Register, value: StackAlias) {
@@ -580,8 +1471,12 @@ impl State {
         index_proofs: Option<IndexProofs<'_>>,
         preserve_argument_spills: bool,
         defined_bit_scan: bool,
+        proved_call: bool,
     ) -> Self {
         let operation = &instruction.operation;
+        // Every input is read in the state before the operation.
+        let pre = self;
+        let effect = pre.frame_effect(operation);
         self.origins = self.origins.after(
             operation,
             instruction.source,
@@ -724,34 +1619,6 @@ impl State {
                     self.xmm0_writes |= previous_result;
                 }
             }
-            Operation::ScalarToSigned { destination, .. }
-            | Operation::ScalarToUnsigned { destination, .. }
-            | Operation::HalfToInteger { destination, .. } => {
-                self.write_register(destination, StackAlias::Unrelated);
-            }
-            Operation::XmmToBits {
-                destination: Location::Register { register },
-                ..
-            } => {
-                let alias = if register.part == RegisterPart::Full64 {
-                    StackAlias::Possible
-                } else {
-                    StackAlias::Unrelated
-                };
-                self.write_register(register, alias);
-            }
-            Operation::MoveMask {
-                destination: MaskLocation::Gpr { register },
-                width,
-                ..
-            } => {
-                let alias = if width == Width::W64 {
-                    StackAlias::Possible
-                } else {
-                    StackAlias::Unrelated
-                };
-                self.write_register(register, alias);
-            }
             Operation::FloatMaskCompare {
                 destination,
                 lhs,
@@ -839,12 +1706,15 @@ impl State {
             Operation::SetCondition {
                 destination: Location::Register { register },
                 ..
-            } => self.write_register(register, StackAlias::Unrelated),
+            } => self.write_register(register, pre.flag_bits()),
             Operation::Move {
                 destination: Location::Register { register },
                 source,
                 extend,
             } => {
+                // A full-width register copy keeps its alias. A narrowed or
+                // extended copy (CDQE after `lea eax, [rsp+n]`) and every load
+                // keep at most a possible frame address (H1, H4, H6).
                 let alias = match (source, extend) {
                     (
                         Value::Read {
@@ -852,26 +1722,23 @@ impl State {
                         },
                         Extend::None,
                     ) if source.part == RegisterPart::Full64 => {
-                        self.stack_alias[source.parent as usize]
+                        pre.stack_alias[source.parent as usize]
                     }
-                    // A narrowed or extended copy of a stack address (CDQE after
-                    // `lea eax, [rsp+n]`) may still point into the frame.
-                    (
-                        Value::Read {
-                            location: Location::Register { register: source },
-                        },
-                        _,
-                    ) => self.stack_alias[source.parent as usize].weaken(),
-                    (
-                        Value::Read {
-                            location: Location::Memory { .. },
-                        },
-                        _,
-                    ) if register.parent == Gpr::Rbp => {
-                        // A memory reload may restore the incoming frame base.
-                        StackAlias::Possible
+                    (source, Extend::None) => pre.value_alias(source),
+                    (source, Extend::Zero | Extend::Sign) => pre.value_alias(source).weaken(),
+                };
+                // A reload from memory outside the frame may restore the
+                // incoming frame base (a frame slot's contents say what it
+                // holds).
+                let alias = match source {
+                    Value::Read {
+                        location: Location::Memory { address, .. },
+                    } if register.parent == Gpr::Rbp
+                        && matches!(pre.frame_address(address), FrameAddress::Outside) =>
+                    {
+                        alias.join(StackAlias::Caller)
                     }
-                    _ => StackAlias::Unrelated,
+                    _ => alias,
                 };
                 if source
                     != (Value::Read {
@@ -893,9 +1760,9 @@ impl State {
                 destination,
                 address,
             } => {
-                let alias = self
+                let alias = pre
                     .indexed_stack(instruction.source.va, address)
-                    .map_or_else(|| self.stack_address(address), StackAlias::Indexed);
+                    .map_or_else(|| pre.stack_address(address), StackAlias::Indexed);
                 self.write_register(destination, alias);
             }
             Operation::ConditionalMove {
@@ -904,13 +1771,17 @@ impl State {
                 ..
             } => {
                 let may_incoming = self.may_incoming;
-                // Either input can survive. Two values unrelated to the stack
-                // stay unrelated; anything else may point into the frame.
-                let alias = match source {
-                    Location::Register { register } => self.stack_alias
-                        [destination.parent as usize]
-                        .join(self.stack_alias[register.parent as usize]),
-                    Location::Memory { .. } => StackAlias::Possible,
+                // Either input can survive, so the result is their join. The
+                // selection carries the flags' frame bits too, unless both
+                // inputs are the same exact frame address.
+                let (kept, moved) = (
+                    pre.stack_alias[destination.parent as usize],
+                    pre.location_alias(source),
+                );
+                let alias = match (kept, moved) {
+                    (StackAlias::Exact(left), StackAlias::Exact(right)) if left == right => kept,
+                    _ if pre.flags != StackAlias::Unrelated => StackAlias::Possible,
+                    _ => kept.join(moved),
                 };
                 self.write_register(destination, alias);
                 if let Some(index) = arg_index(destination.parent) {
@@ -944,7 +1815,7 @@ impl State {
                             bits,
                             width: Width::W64,
                         },
-                    ) => self.stack_alias[register.parent as usize].shift(|base| {
+                    ) => pre.stack_alias[register.parent as usize].shift(|base| {
                         if operator == Alu::Add {
                             base.checked_add(bits as i64)
                         } else {
@@ -956,7 +1827,11 @@ impl State {
                     {
                         StackAlias::Unrelated
                     }
-                    _ => self.stack_alias[register.parent as usize].weaken(),
+                    // The source carries frame-address bits too (H5).
+                    _ => Self::combine([
+                        pre.stack_alias[register.parent as usize],
+                        pre.value_alias(source),
+                    ]),
                 };
                 self.write_register(register, alias);
             }
@@ -965,55 +1840,65 @@ impl State {
                 operator,
                 source,
             } => {
+                // ADC and SBB add the carry: `sbb eax, eax` materializes CF
+                // alone, so the flags' frame bits reach the result.
                 let alias = if operator.operands_cancel(destination, source) {
-                    StackAlias::Unrelated
+                    pre.flag_bits()
                 } else {
-                    let rhs = match source {
-                        Value::Immediate { .. } => StackAlias::Unrelated,
-                        Value::Read {
-                            location: Location::Register { register },
-                        } => self.stack_alias[register.parent as usize],
-                        Value::Read { .. } => StackAlias::Possible,
-                    };
-                    self.stack_alias[register.parent as usize]
-                        .join(rhs)
-                        .weaken()
+                    Self::combine([
+                        pre.stack_alias[register.parent as usize],
+                        pre.value_alias(source),
+                        pre.flags,
+                    ])
                 };
                 self.write_register(register, alias);
             }
-            Operation::BitComplement { destination, bit }
-            | Operation::BitSet { destination, bit } => {
-                let index = match bit {
-                    Value::Immediate { .. } => StackAlias::Unrelated,
-                    Value::Read {
-                        location: Location::Register { register },
-                    } => self.stack_alias[register.parent as usize],
-                    Value::Read { .. } => StackAlias::Possible,
-                };
-                let original = self.stack_alias[destination.parent as usize];
-                self.write_register(destination, original.join(index).weaken());
-            }
             Operation::Shift {
                 destination: Location::Register { register },
+                count,
                 ..
+            } => {
+                let count = match count {
+                    ShiftCount::Immediate(_) => StackAlias::Unrelated,
+                    ShiftCount::Cl => pre.stack_alias[Gpr::Rcx as usize],
+                };
+                self.write_register(
+                    register,
+                    Self::combine([pre.stack_alias[register.parent as usize], count]),
+                );
             }
-            | Operation::Multiply {
+            Operation::BitComplement {
                 destination: register,
-                ..
+                bit,
             }
             | Operation::BitReset {
                 destination: register,
-                ..
+                bit,
             }
-            | Operation::Negate {
+            | Operation::BitSet {
+                destination: register,
+                bit,
+            } => self.write_register(
+                register,
+                Self::combine([
+                    pre.stack_alias[register.parent as usize],
+                    pre.value_alias(bit),
+                ]),
+            ),
+            Operation::Negate {
                 destination: Location::Register { register },
             }
             | Operation::BitNot {
                 destination: register,
                 ..
+            } => self.write_register(register, pre.stack_alias[register.parent as usize].weaken()),
+            Operation::Multiply {
+                destination,
+                left,
+                right,
             } => self.write_register(
-                register,
-                self.stack_alias[register.parent as usize].weaken(),
+                destination,
+                Self::combine([pre.value_alias(left), pre.value_alias(right)]),
             ),
             Operation::FlaglessShift {
                 destination,
@@ -1081,63 +1966,54 @@ impl State {
             }
             Operation::WideMultiply { factor, .. } => {
                 let (low, high) = accumulator_halves(factor.width());
-                let unrelated = self.stack_alias[low.parent as usize] == StackAlias::Unrelated
-                    && matches!(factor, Location::Register { register }
-                        if self.stack_alias[register.parent as usize] == StackAlias::Unrelated);
-                let alias = if unrelated {
-                    StackAlias::Unrelated
-                } else {
-                    StackAlias::Possible
-                };
+                let alias = Self::combine([
+                    pre.stack_alias[low.parent as usize],
+                    pre.location_alias(factor),
+                ]);
                 self.write_register(low, alias);
                 self.write_register(high, alias);
             }
-            Operation::UnsignedDivide {
-                divisor: Location::Register { register: divisor },
-            } if matches!(divisor.part, RegisterPart::Low32 | RegisterPart::Full64) => {
-                let (low, high) = accumulator_halves(divisor.part.width());
-                let unrelated = [low, high, divisor].into_iter().all(|register| {
-                    self.stack_alias[register.parent as usize] == StackAlias::Unrelated
-                });
-                let alias = if unrelated {
-                    StackAlias::Unrelated
-                } else {
-                    StackAlias::Possible
-                };
-                self.write_register(low, alias);
-                self.write_register(high, alias);
+            Operation::SignExtendDividend { width } => {
+                let (low, high) = accumulator_halves(width);
+                self.write_register(high, pre.stack_alias[low.parent as usize].weaken());
             }
-            Operation::SignExtendDividend { .. }
-            | Operation::SignedDivide { .. }
-            | Operation::UnsignedDivide { .. } => {
+            Operation::SignedDivide { divisor } | Operation::UnsignedDivide { divisor } => {
+                let (low, high) = accumulator_halves(divisor.width());
+                let alias = Self::combine([
+                    pre.stack_alias[low.parent as usize],
+                    pre.stack_alias[high.parent as usize],
+                    pre.location_alias(divisor),
+                ]);
+                for register in flow::written_registers(operation).into_iter().flatten() {
+                    self.write_register(register, alias);
+                }
+            }
+            Operation::RepeatByte { operator } => {
+                // REP STOSB stores AL and REP MOVSB copies source bytes, from
+                // RDI upward to an end this analysis does not bound.
+                let value = match operator {
+                    RepeatByteOperator::Fill => pre.stack_alias[Gpr::Rax as usize].weaken(),
+                    RepeatByteOperator::Copy => pre.loaded_upward(pre.stack_alias[Gpr::Rsi as usize]),
+                };
+                self.stored_upward(pre.stack_alias[Gpr::Rdi as usize], value);
                 for register in flow::written_registers(operation).into_iter().flatten() {
                     self.write_register(register, StackAlias::Possible);
                 }
             }
-            Operation::RepeatByte { .. } => {
-                for register in flow::written_registers(operation).into_iter().flatten() {
-                    self.write_register(register, StackAlias::Possible);
-                }
-            }
+            // The pushed value reaches the frame through `effect`.
             Operation::Push { .. } => {
                 let rsp = &mut self.stack_alias[Gpr::Rsp as usize];
                 *rsp = rsp.shift(|rsp| rsp.checked_sub(8));
             }
             Operation::Pop { destination } => {
+                // The popped value is a frame load (H2).
+                let value = pre.loaded(rsp_slot(0), 8);
                 let rsp = &mut self.stack_alias[Gpr::Rsp as usize];
                 *rsp = rsp.shift(|rsp| rsp.checked_add(8));
-                let alias = if destination.parent == Gpr::Rbp {
-                    StackAlias::Possible
-                } else {
-                    StackAlias::Unrelated
-                };
-                self.write_register(destination, alias);
+                self.write_register(destination, value);
             }
             Operation::Call { .. } => {
-                for register in VOLATILE_REGS {
-                    let alias = &mut self.stack_alias[register as usize];
-                    *alias = alias.weaken();
-                }
+                self.call(pre, proved_call);
                 self.must_incoming = [0; 4];
                 self.xmm_must_incoming = [0; 4];
                 self.xmm_input[..=Xmm::Xmm5 as usize].fill([None; 2]);
@@ -1148,7 +2024,76 @@ impl State {
                     None => XMM0_UNOBSERVED,
                 };
             }
-            _ => {}
+            // No GPR write besides the ones `effect` applies below, and no XMM
+            // input bookkeeping. A return or a jump leaves the function or the
+            // recovered graph, so it changes no state that flows anywhere.
+            Operation::Nop
+            | Operation::Move { .. }
+            | Operation::Update { .. }
+            | Operation::Shift { .. }
+            | Operation::Negate { .. }
+            | Operation::SetCondition { .. }
+            | Operation::ScalarMove { .. }
+            | Operation::XmmToBits { .. }
+            | Operation::CopyXmm { .. }
+            | Operation::CopyLow64BitsXmm { .. }
+            | Operation::CopyVector { .. }
+            | Operation::NarrowF16 { .. }
+            | Operation::ScalarCompare { .. }
+            | Operation::ScalarToSigned { .. }
+            | Operation::ScalarToUnsigned { .. }
+            | Operation::HalfToInteger { .. }
+            | Operation::MoveMask { .. }
+            | Operation::StoreXmm { .. }
+            | Operation::StoreVector { .. }
+            | Operation::ZeroVectorUpper
+            | Operation::LoadMxcsr { .. }
+            | Operation::StoreMxcsr { .. }
+            | Operation::Compare { .. }
+            | Operation::Jump { .. }
+            | Operation::Branch { .. }
+            | Operation::Return { .. }
+            | Operation::Unknown { .. }
+            // Memory forms: `effect` stores their result.
+            | Operation::CarryArithmetic {
+                destination: Location::Memory { .. },
+                ..
+            }
+            | Operation::DoubleShift {
+                destination: Location::Memory { .. },
+                ..
+            }
+            | Operation::CarryRotate {
+                destination: Location::Memory { .. },
+                ..
+            }
+            // DF and CF only; `flag_effect` models CF.
+            | Operation::SetDirection { .. }
+            | Operation::BitTest { .. }
+            | Operation::CarryControl { .. } => {}
+        }
+        let flow = vector::flow(operation);
+        self.vectors
+            .write(flow, pre.vectors.read(flow), effect.vector);
+        if let Some((address, bytes, value)) = effect.store {
+            self.stored(pre.frame_address(address), bytes, value);
+        }
+        if let Some((register, alias)) = effect.register {
+            self.write_register(register, alias);
+        }
+        if let Some((inputs, replaces)) = pre.flag_effect(operation) {
+            self.flags = if replaces {
+                inputs
+            } else {
+                Self::combine([inputs, pre.flags])
+            };
+        }
+        // Bytes RSP leaves may be rewritten at any time, by exception dispatch
+        // for one, so they hold anything until stored again (re-review 5, M3).
+        if let (Some(before), Some(after)) = (pre.alias(Gpr::Rsp), self.alias(Gpr::Rsp))
+            && before < after
+        {
+            self.contents.free(before, after);
         }
         self.origins.keep_live_stack(self.alias(Gpr::Rsp));
         self
@@ -1159,7 +2104,9 @@ impl State {
 pub(super) fn xmm_low_inputs(instruction: &Instruction) -> [[Option<Xmm>; 2]; Xmm::ALL.len()] {
     let mut state = State::entry();
     state.xmm_input = Xmm::ALL.map(|register| [Some(register); 2]);
-    let mut inputs = state.after(instruction, None, None, false, false).xmm_input;
+    let mut inputs = state
+        .after(instruction, None, None, false, false, false)
+        .xmm_input;
     if let Operation::ScalarMove {
         destination: ScalarLocation::Xmm {
             register: destination,
@@ -1209,6 +2156,7 @@ fn follow(
     call_result: impl Fn(u64) -> Option<ScalarWidth>,
     index_proofs: Option<IndexProofs<'_>>,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&dyn Fn(u64) -> bool>,
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
@@ -1250,6 +2198,13 @@ fn follow(
         flow.missing_edge |= targets.unresolved;
         let preserves_spills = matches!(instruction.operation, Operation::Call { .. })
             && preserve_argument_spills.is_some_and(|preserves| preserves(instruction.source.va));
+        let proved_call = matches!(
+            instruction.operation,
+            Operation::Call {
+                target: Target::Direct { .. },
+                ..
+            }
+        ) && proved_calls.is_some_and(|proved| proved(instruction.source.va));
         let state = flow.before[index]
             .expect("only reached states are queued")
             .after(
@@ -1258,6 +2213,7 @@ fn follow(
                 index_proofs,
                 preserves_spills,
                 nonzero_scans.proves_scan(index, &instruction.operation),
+                proved_call,
             );
         for target in targets.addresses() {
             let Ok(target) = find(target) else {
@@ -1301,7 +2257,7 @@ pub(crate) fn argument_address_writes(
     if layout.overlapping || function.seh.is_some() || function.cxx_eh.is_some() {
         return Ok(Vec::new());
     }
-    let flow = follow(function, State::entry(), |_| None, None, None, cancel)?;
+    let flow = follow(function, State::entry(), |_| None, None, None, None, cancel)?;
     if flow.budget_exhausted || (flow.missing_edge && !entry_prefix_only) {
         return Ok(Vec::new());
     }
@@ -1414,7 +2370,7 @@ pub(crate) fn argument_virtual_calls(
     if layout.overlapping || function.seh.is_some() || function.cxx_eh.is_some() {
         return Ok(Vec::new());
     }
-    let flow = follow(function, State::entry(), |_| None, None, None, cancel)?;
+    let flow = follow(function, State::entry(), |_| None, None, None, None, cancel)?;
     if flow.missing_edge || flow.budget_exhausted {
         return Ok(Vec::new());
     }
@@ -1502,7 +2458,7 @@ pub(crate) fn stack_flow_complete(
     function: &Function,
     cancel: Cancellation<'_>,
 ) -> Result<bool, Cancelled> {
-    let flow = follow(function, State::entry(), |_| None, None, None, cancel)?;
+    let flow = follow(function, State::entry(), |_| None, None, None, None, cancel)?;
     Ok(!flow.missing_edge && !flow.budget_exhausted)
 }
 
@@ -1515,6 +2471,7 @@ pub(super) fn scalar_result_through_calls(
         function,
         State::entry(),
         |source| call_results.get(&source).copied(),
+        None,
         None,
         None,
         cancel,
@@ -1555,7 +2512,8 @@ fn scalar_result_width(writes: u8) -> Option<ScalarWidth> {
 /// to `u32::MAX`. The diagnostic layout keeps its own smaller bound.
 /// A call-site predicate can preserve argument spills above a closed local
 /// call's home area. The predicate guarantees that a returning call restores
-/// RSP and limits writes to its own frame and home slots.
+/// RSP and limits writes to its own frame and home slots, so the frame flow
+/// also treats those calls as proved read-only calls (Codex #804).
 pub(crate) fn closed_call_argument_accesses(
     function: &Function,
     maximum_object_bytes: Option<u32>,
@@ -1603,6 +2561,7 @@ pub(crate) fn closed_call_cursor_roots(
         |_| None,
         None,
         Some(preserves_spills),
+        None,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -1671,6 +2630,7 @@ pub(crate) fn closed_call_pointer_sizes(
             private_writes: None,
         }),
         Some(preserves_spills),
+        None,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -1809,6 +2769,7 @@ pub(crate) fn guarded_entry_partition(
         layout.function,
         State::entry(),
         |_| None,
+        None,
         None,
         None,
         cancel,
@@ -1998,6 +2959,7 @@ fn collect_argument_accesses(
         |_| None,
         Some(fixed_proofs),
         preserve_argument_spills,
+        preserve_argument_spills,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -2025,6 +2987,7 @@ fn collect_argument_accesses(
             entry,
             |_| None,
             Some(index_proofs),
+            preserve_argument_spills,
             preserve_argument_spills,
             cancel,
         )?;
@@ -2305,8 +3268,17 @@ impl Evidence {
             .into_iter()
             .chain(address.index)
             .any(|register| {
+                // Forming an address from a callee-derived value accesses no
+                // memory; only a dereference of it is unresolved (Codex #741).
                 register == Gpr::Rsp
-                    || state.stack_alias[register as usize] != StackAlias::Unrelated
+                    || match state.stack_alias[register as usize] {
+                        StackAlias::Unrelated => false,
+                        StackAlias::Callee => kind != AccessKind::Address,
+                        StackAlias::Possible
+                        | StackAlias::Exact(_)
+                        | StackAlias::Indexed(_)
+                        | StackAlias::Caller => true,
+                    }
             })
         {
             let scalar_width = match width {
@@ -2959,7 +3931,7 @@ impl Evidence {
                 self.reserve_stack(slot, 8);
                 if let Some(rsp) = slot {
                     self.stack(
-                        state.after(instruction, None, None, false, false),
+                        state.after(instruction, None, None, false, false, false),
                         source,
                         rsp,
                         AccessWidth::Scalar(Width::W64),
@@ -3018,15 +3990,28 @@ pub(crate) fn recover_file_backed(
     pe: &crate::pe::PeInfo,
     cancel: Cancellation<'_>,
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
+    recover_file_backed_with(function, metadata, raw, pe, None, cancel)
+}
+
+/// [`recover_file_backed`] with the call sites in `proved` treated as calls
+/// to proved read-only direct local callees (Codex #804, the second pass).
+pub(crate) fn recover_file_backed_with(
+    function: &Function,
+    metadata: Result<Option<unwind::Info>, unwind::Error>,
+    raw: &[u8],
+    pe: &crate::pe::PeInfo,
+    proved: Option<&BTreeSet<u64>>,
+    cancel: Cancellation<'_>,
+) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     let probe = match &metadata {
         Ok(Some(info)) => stack_probe::verify(function, info, raw, pe, cancel)?,
         _ => None,
     };
     let Some((probe, view)) = probe.and_then(|proof| Some((proof, proof.frame_view(function)?)))
     else {
-        return recover(function, metadata, cancel);
+        return recover_with(function, metadata, proved, cancel);
     };
-    let (mut analysis, states) = recover(&view, metadata, cancel)?;
+    let (mut analysis, states) = recover_with(&view, metadata, proved, cancel)?;
     analysis.stack_probe = Some(probe);
     Ok((analysis, states))
 }
@@ -3036,8 +4021,26 @@ pub(crate) fn recover(
     metadata: Result<Option<unwind::Info>, unwind::Error>,
     cancel: Cancellation<'_>,
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
+    recover_with(function, metadata, None, cancel)
+}
+
+fn recover_with(
+    function: &Function,
+    metadata: Result<Option<unwind::Info>, unwind::Error>,
+    proved: Option<&BTreeSet<u64>>,
+    cancel: Cancellation<'_>,
+) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     cancel.check()?;
-    let flow = follow(function, State::entry(), |_| None, None, None, cancel)?;
+    let proved = proved.map(|calls| move |va| calls.contains(&va));
+    let flow = follow(
+        function,
+        State::entry(),
+        |_| None,
+        None,
+        None,
+        proved.as_ref().map(|proved| proved as &dyn Fn(u64) -> bool),
+        cancel,
+    )?;
     let (unwind, saves) = match metadata {
         Ok(Some(info)) => match compare_prologue(function, &info) {
             Ok(saves) => (UnwindReport::Matched { info }, saves),
@@ -3389,7 +4392,7 @@ fn compare_prologue(
             ));
         }
         let offset = (cursor - function.entry_va) as u8;
-        let after = state.after(instruction, None, None, false, false);
+        let after = state.after(instruction, None, None, false, false, false);
         trace.insert(offset, (instruction, state, after));
         state = after;
     }

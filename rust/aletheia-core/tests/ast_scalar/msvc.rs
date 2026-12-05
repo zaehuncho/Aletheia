@@ -134,7 +134,9 @@ const MASM_REFUSED: [(&str, &[u8], u64, &str); 9] = [
         0,
         "nonvolatile_write",
     ),
-    ("call_between", bytes::CALL_BETWEEN, 7, "call"),
+    // The store goes through rcx after the call: an unproved call's volatile
+    // result may address the frame, so the frame is partial first.
+    ("call_between", bytes::CALL_BETWEEN, 7, "partial_frame"),
     ("branch_around", bytes::BRANCH_AROUND, 7, "control_flow"),
     ("stack_spill", bytes::STACK_SPILL, 4, "stack_escape"),
 ];
@@ -883,8 +885,11 @@ fn win64_c_preview_recompiles_scalar_moves() {
         assert_eq!(report.dialect, Some(Dialect::Evidence), "{name}");
         let refusal = cli_refusal(&dll, rva);
         let address = snapshot.pe.image_base + rva + offset;
-        let expected =
-            serde_json::json!({"code": "scalar_move", "address": address, "reason": reason});
+        let expected = if reason == "unsupported_signature" || reason == "partial_frame" {
+            serde_json::json!({"code": reason})
+        } else {
+            serde_json::json!({"code": "scalar_move", "address": address, "reason": reason})
+        };
         assert_eq!(refusal, expected, "{name}");
         println!("REFUSED MASM {name}: {refusal}");
     }

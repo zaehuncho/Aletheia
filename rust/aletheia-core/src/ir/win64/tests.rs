@@ -543,10 +543,18 @@ fn a_conditional_move_joins_the_stack_aliases_of_both_inputs() {
     assert!(partial(&[
         0x4c, 0x8d, 0x44, 0x24, 0x08, 0x83, 0xfa, 8, 0x49, 0x0f, 0x46, 0xc0, 0x89, 0x08, 0xc3,
     ]));
-    // A memory source stays a possible stack address:
+    // A memory source is a load. Memory outside the frame holds no frame
+    // address while none has escaped:
     // cmp edx, 8; cmovbe rax, [rcx]; mov [rax], ecx; ret
-    assert!(partial(&[
+    assert!(!partial(&[
         0x83, 0xfa, 8, 0x48, 0x0f, 0x46, 0x01, 0x89, 0x08, 0xc3
+    ]));
+    // A frame slot that holds a frame address keeps the join possible:
+    // lea rdx, [rsp+8]; mov [rsp+16], rdx; cmp ecx, 8; cmovbe rax, [rsp+16];
+    // mov [rax], ecx; ret
+    assert!(partial(&[
+        0x48, 0x8d, 0x54, 0x24, 0x08, 0x48, 0x89, 0x54, 0x24, 0x10, 0x83, 0xf9, 8, 0x48, 0x0f,
+        0x46, 0x44, 0x24, 0x10, 0x89, 0x08, 0xc3,
     ]));
 }
 

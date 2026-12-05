@@ -1357,6 +1357,115 @@ fn c_refuses_stores_through_copied_stack_addresses() {
     }
 }
 
+/// The reload and push/pop cases above: the frame evidence now records the
+/// store through the copied address at the slot it writes, so the refusal no
+/// longer depends on the copy being invisible.
+#[test]
+fn stores_through_copied_stack_addresses_reach_the_frame_evidence() {
+    let lea = [0x48, 0x8d, 0x44, 0x24, 0x08]; // lea rax, [rsp+8]
+    let store_and_read = [
+        0xc7, 0x01, 1, 0, 0, 0, // mov dword ptr [rcx], 1
+        0x8b, 0x44, 0x24, 0x08, // mov eax, [rsp+8]
+        0xc3,
+    ];
+    let reload = [
+        0x48, 0x89, 0x44, 0x24, 0x10, // mov [rsp+16], rax
+        0x48, 0x8b, 0x4c, 0x24, 0x10, // mov rcx, [rsp+16]
+    ];
+    for (copy, store) in [(&reload[..], 15), (&[0x50, 0x59][..], 7)] {
+        let code = [&lea[..], copy, &store_and_read].concat();
+        let (ir, _) = lift_bytes(&code, &[ENTRY], Vec::new());
+        let (frame, _) = crate::ir::frame::recover(&ir, Ok(None), Cancellation::NEVER).unwrap();
+        assert!(!frame.partial, "{:?}", frame.warnings);
+        let slot = frame
+            .stack_slots
+            .iter()
+            .find(|slot| slot.entry_offset == 8 && slot.width == Some(Width::W32))
+            .unwrap_or_else(|| panic!("{:?}", frame.stack_slots));
+        let accesses: Vec<_> = slot
+            .accesses
+            .iter()
+            .map(|access| (access.source.va - ENTRY, access.kind))
+            .collect();
+        assert_eq!(
+            accesses,
+            [
+                (store, frame::AccessKind::Write),
+                (store + 6, frame::AccessKind::Read)
+            ],
+            "{code:02x?}"
+        );
+        assert_refused(&code);
+    }
+}
+
+/// An unproved call may return, or leave in its home area, an address it
+/// derived from its own stack pointer: a store through either may write this
+/// frame, so C must refuse each use.
+#[test]
+fn c_refuses_stores_through_unproved_call_results() {
+    let call = |using: &[u8]| {
+        [
+            &[0x48, 0x83, 0xec, 0x28][..], // sub rsp, 0x28
+            &[0xff, 0x15, 0, 0, 0, 0],     // call [rip+0]
+            using,
+            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // add rsp, 0x28; ret
+        ]
+        .concat()
+    };
+    let store_rcx = [0xc7, 0x01, 1, 0, 0, 0]; // mov dword ptr [rcx], 1
+    for using in [
+        // mov dword ptr [rax], 1
+        vec![0xc7, 0x00, 1, 0, 0, 0],
+        // mov rcx, rdi; cmp ebx, 1; cmovb rcx, rax; mov dword ptr [rcx], 1
+        [
+            &[0x48, 0x8b, 0xcf, 0x83, 0xfb, 1, 0x48, 0x0f, 0x42, 0xc8][..],
+            &store_rcx,
+        ]
+        .concat(),
+        // mov rcx, rax; mov eax, ebx; xor edx, edx; div ecx;
+        // mov dword ptr [rdi+rax*4], 1
+        vec![
+            0x48, 0x8b, 0xc8, 0x8b, 0xc3, 0x33, 0xd2, 0xf7, 0xf1, 0xc7, 0x04, 0x87, 1, 0, 0, 0,
+        ],
+        // mov rcx, [rsp]; mov dword ptr [rcx], 1
+        [&[0x48, 0x8b, 0x0c, 0x24][..], &store_rcx].concat(),
+    ] {
+        let code = call(&using);
+        let (ir, _) = lift_bytes(&code, &[ENTRY], Vec::new());
+        let (frame, _) = crate::ir::frame::recover(&ir, Ok(None), Cancellation::NEVER).unwrap();
+        assert!(frame.partial, "{code:02x?}");
+        assert_refused(&code);
+    }
+}
+
+/// An indexed buffer's address copied through push and pop and stored
+/// through: the store lands in the buffer, so C must refuse.
+#[test]
+fn c_refuses_indexed_stores_through_a_popped_buffer_address() {
+    let code = [
+        0x48, 0x83, 0xec, 0x28, // sub rsp, 0x28
+        0x83, 0xe1, 0x07, // and ecx, 7
+        0x48, 0x8d, 0x44, 0x24, 0x10, // lea rax, [rsp+0x10]
+        0x50, 0x5a, // push rax; pop rdx
+        0xc6, 0x04, 0x0a, 0x01, // mov byte ptr [rdx+rcx], 1
+        0x0f, 0xb6, 0x44, 0x24, 0x10, // movzx eax, byte ptr [rsp+0x10]
+        0x48, 0x83, 0xc4, 0x28, 0xc3, // add rsp, 0x28; ret
+    ];
+    let (ir, _) = lift_bytes(&code, &[ENTRY], Vec::new());
+    let (frame, _) = crate::ir::frame::recover(&ir, Ok(None), Cancellation::NEVER).unwrap();
+    assert!(
+        frame.partial
+            || frame
+                .indexed_stack_accesses
+                .iter()
+                .any(|access| access.kind == frame::AccessKind::Write),
+        "{:?}",
+        frame.indexed_stack_accesses
+    );
+    assert_refused(&code);
+}
+
 /// A callee-saved register read at entry for its value (not for a proved
 /// save) is a caller input the C signature cannot express. Rendering it as
 /// an uninitialized local would return garbage where the machine returns the

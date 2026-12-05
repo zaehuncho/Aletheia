@@ -2412,6 +2412,15 @@ fn calls_confined_to_entry_objects(
     .is_some())
 }
 
+/// The RSP a proved call restores when it confines its writes to its own
+/// frame and home slots: a direct, non-imported local call, or an import with
+/// a frame-preserving contract.
+///
+/// This differs on purpose from the frame rerun's predicate
+/// (`ir/calls/graph.rs proved_read_only_calls`, Codex #867): a `Calls` entry
+/// here holds only proved calls and may carry a proved site-specific leaf
+/// contract, which the preliminary frame rerun conservatively omits because
+/// it cannot prove those specializations there.
 fn return_spill_boundary(
     layout: &Layout<'_>,
     calls: &calls::Calls,

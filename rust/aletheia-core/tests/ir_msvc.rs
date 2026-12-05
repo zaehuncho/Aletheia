@@ -18,6 +18,8 @@ use std::{env, fs};
 
 #[path = "ast_calls/msvc.rs"]
 mod ast_calls;
+#[path = "ast_frame_alias/msvc.rs"]
+mod ast_frame_alias;
 #[path = "ast_lifts/msvc.rs"]
 mod ast_lifts;
 #[path = "ast_memory_loops/msvc.rs"]
@@ -11675,6 +11677,21 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         ("read_after_summary", Dialect::C),
         ("read_after_indirect", Dialect::Evidence),
     ];
+    // Frame recovery leaves these callers partial: the callee may write the
+    // reloaded slot (its home area, a stack argument, or pointer memory), or
+    // the call is not a proved read-only direct local call, so the reload may
+    // hold a callee-derived address. A partial caller carries no call proofs.
+    const PARTIAL: &[&str] = &[
+        "read_clobbered_home",
+        "read_overlapping_home",
+        "read_after_writer",
+        "read_after_unproved_call",
+        "read_with_rbx_after_writer",
+        "write_fifth_in_spill",
+        "clobber_after_stack_shift",
+        "read_after_stack_purge",
+        "read_after_indirect",
+    ];
     let names: Vec<_> = EXPORTS
         .iter()
         .copied()
@@ -11723,8 +11740,12 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
             continue;
         }
         let call = &analysis.frame.call_sites[0];
-        if name == "read_after_unproved_call" {
+        assert_eq!(analysis.frame.partial, PARTIAL.contains(&name), "{name}");
+        // The writer and unproved-call rows are partial callers, so they
+        // carry no call proofs.
+        if analysis.frame.partial {
             assert!(!call.closed_integer_leaf && !call.closed_integer_summary);
+            assert!(call.pointer_memory.is_none(), "{name}");
         } else {
             assert!(call.closed_integer_leaf, "{name}");
             assert_eq!(
@@ -11741,18 +11762,20 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         assert_eq!(view.dialect, Some(expected), "{name}\n{}", view.source);
         let analysis = snapshot.analyze_ir(rva, 128).unwrap();
         let call = &analysis.frame.call_sites[0];
+        assert_eq!(analysis.frame.partial, PARTIAL.contains(&name), "{name}");
+        // The writer, stack-purge and indirect rows are partial callers, so
+        // they carry no call proofs.
+        if analysis.frame.partial {
+            assert!(!call.closed_integer_leaf && !call.closed_integer_summary);
+            assert!(call.pointer_memory.is_none(), "{name}");
+            continue;
+        }
         assert_eq!(call.closed_integer_summary, name == "read_after_summary");
         assert_eq!(
             call.closed_integer_leaf,
-            !matches!(
-                name,
-                "read_after_summary" | "write_fifth_in_spill" | "read_after_stack_purge"
-            ),
+            name != "read_after_summary",
             "{name}"
         );
-        if name == "read_with_rbx_after_writer" {
-            assert!(call.pointer_memory.unwrap().writes);
-        }
         if name == "read_fifth_in_spill" {
             assert_eq!(call.stack_arguments[0].caller_rsp_offset, 32);
         }
