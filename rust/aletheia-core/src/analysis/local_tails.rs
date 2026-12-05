@@ -521,6 +521,7 @@ impl AnalysisSnapshot {
                 &targets,
                 graph,
                 SummaryOptions {
+                    rerun_callee: None,
                     limited,
                     reduce_callee: |callee: &LocalFunction| {
                         self.reduce_local_callee(callee, cancel)
@@ -641,13 +642,7 @@ impl AnalysisSnapshot {
                 && matches!(instruction.operation, Operation::Call { .. })
         }) {
             let (graph, limited) = self.local_call_graph(frame_input, cancel)?;
-            if !limited {
-                confined = graph.stack_confined(
-                    |callee| self.has_independent_local_scope(callee, frame_input, &graph),
-                    cancel,
-                )?;
-            }
-            self.summarize_call_graph(frame_input, graph, limited, cancel)?
+            self.summarize_call_graph(frame_input, graph, limited, Some(&mut confined), cancel)?
         } else {
             self.frame_for(frame_input, cancel)?
         };

@@ -2305,13 +2305,16 @@ fn private_slot(state: State, address: Address, width: Width) -> Option<i64> {
         .then_some(offset)
 }
 
+/// The proof, if any, for a call instruction (`follow`).
+type CallProofs<'a> = dyn Fn(&Instruction) -> Option<ProvedCall> + 'a;
+
 fn follow(
     function: &Function,
     entry_state: State,
     call_result: impl Fn(u64) -> Option<ScalarWidth>,
     index_proofs: Option<IndexProofs<'_>>,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
-    proved_calls: Option<&dyn Fn(&Instruction) -> Option<ProvedCall>>,
+    proved_calls: Option<&CallProofs<'_>>,
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
@@ -2944,6 +2947,7 @@ pub(crate) fn guarded_entry_partition(
 
 /// C keeps the original operand, so an argument cursor can remain usable
 /// without the exact field offset required by layout and call summaries.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn c_argument_accesses(
     function: &Function,
     resolve_index: IndexResolver<'_>,
@@ -3122,29 +3126,27 @@ fn collect_argument_accesses(
     // The frame's own proved calls hold here as in the strict frame. A call
     // the spill predicate admits is proved as before; a fact-carrying proof
     // keeps its facts, so an isolated call still returns `Unrelated` values.
-    let spills_as_proved =
-        (preserve_argument_spills.is_some() || proved_calls.is_some()).then(|| {
-            move |instruction: &Instruction| {
-                let preserves = matches!(
-                    instruction.operation,
-                    Operation::Call {
-                        target: Target::Direct { .. },
-                        ..
-                    }
-                ) && preserve_argument_spills
-                    .is_some_and(|preserves| preserves(instruction.source.va));
-                match proved_calls.and_then(|calls| calls.get(&instruction.source.va)) {
-                    Some(&proof) => Some(ProvedCall {
-                        writes: proof.writes && !preserves,
-                        ..proof
-                    }),
-                    None => preserves.then_some(ProvedCall::ASSUMED),
+    let spills_as_proved = (preserve_argument_spills.is_some() || proved_calls.is_some())
+        .then_some(move |instruction: &Instruction| {
+            let preserves = matches!(
+                instruction.operation,
+                Operation::Call {
+                    target: Target::Direct { .. },
+                    ..
                 }
+            ) && preserve_argument_spills
+                .is_some_and(|preserves| preserves(instruction.source.va));
+            match proved_calls.and_then(|calls| calls.get(&instruction.source.va)) {
+                Some(&proof) => Some(ProvedCall {
+                    writes: proof.writes && !preserves,
+                    ..proof
+                }),
+                None => preserves.then_some(ProvedCall::ASSUMED),
             }
         });
     let spills_as_proved = spills_as_proved
         .as_ref()
-        .map(|proved| proved as &dyn Fn(&Instruction) -> Option<ProvedCall>);
+        .map(|proved| proved as &CallProofs<'_>);
     let mut flow = follow(
         function,
         entry,

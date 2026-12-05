@@ -1156,7 +1156,7 @@ impl AnalysisSnapshot {
                         .then(|| self.recover_modeled_strings(&ir, &graph, cancel))
                         .transpose()?;
                     let frame = if original_frame {
-                        self.summarize_call_graph(frame_input, graph, limited, cancel)?
+                        self.summarize_call_graph(frame_input, graph, limited, None, cancel)?
                     } else {
                         self.frame_with_calls(frame_input, cancel)?
                     };
@@ -1434,7 +1434,7 @@ impl AnalysisSnapshot {
         cancel: Cancellation<'_>,
     ) -> Result<(ir::frame::Analysis, Vec<ir::frame::StackState>), AnalysisError> {
         let (graph, limited) = self.local_call_graph(function, cancel)?;
-        self.summarize_call_graph(function, graph, limited, cancel)
+        self.summarize_call_graph(function, graph, limited, None, cancel)
     }
 
     fn local_call_graph(
@@ -1498,7 +1498,7 @@ impl AnalysisSnapshot {
                     continue;
                 }
             }
-            let Some(callee) = self.local_callee(va, cancel)? else {
+            let Some(callee) = self.local_callee_with(va, true, cancel)? else {
                 continue;
             };
             let sites = self.local_call_sites(
@@ -1509,16 +1509,25 @@ impl AnalysisSnapshot {
             )?;
             pending.extend(sites.iter().map(|&(_, target)| target));
             graph.sites.insert(va, sites);
-            graph.functions.insert(va, callee);
+            if callee.frame.partial {
+                graph.partial.insert(va, callee);
+            } else {
+                graph.functions.insert(va, callee);
+            }
         }
         Ok((graph, limited))
     }
 
-    fn summarize_call_graph(
+    /// The root's frame with its local call evidence. With `confined`, it
+    /// also proves which callees are transitively stack-confined (unless the
+    /// graph is limited), after partial callees are promoted by their second
+    /// pass.
+    pub(super) fn summarize_call_graph(
         &self,
         function: &ir::Function,
         mut graph: ir::calls::graph::Graph,
         limited: bool,
+        confined: Option<&mut std::collections::BTreeSet<u64>>,
         cancel: Cancellation<'_>,
     ) -> Result<(ir::frame::Analysis, Vec<ir::frame::StackState>), AnalysisError> {
         let (mut frame, stack_states) = self.frame_for(function, cancel)?;
@@ -1538,12 +1547,44 @@ impl AnalysisSnapshot {
         } else {
             Default::default()
         };
-        let options = ir::calls::graph::SummaryOptions {
+        // A callee's second frame pass recovers it as `frame_for` does, with
+        // its proved local call sites added to its import contracts.
+        let rerun_callee =
+            |callee: &ir::calls::graph::LocalFunction,
+             proved: &std::collections::BTreeMap<u64, ir::frame::ProvedCall>| {
+                let metadata = pe::unwind::for_entry(
+                    &self.raw,
+                    &self.pe,
+                    &self.x64_function_table,
+                    callee.rva,
+                );
+                let mut calls = self.import_contracts(&callee.function, cancel)?;
+                calls.extend(proved.iter().map(|(&va, &call)| (va, call)));
+                ir::frame::recover_file_backed_with(
+                    &callee.function,
+                    metadata,
+                    &self.raw,
+                    &self.pe,
+                    Some(&calls),
+                    cancel,
+                )
+            };
+        let options = || ir::calls::graph::SummaryOptions {
             limited,
             reduce_callee: |callee: &ir::calls::graph::LocalFunction| {
                 self.reduce_local_callee(callee, cancel)
             },
+            rerun_callee: Some(&rerun_callee),
         };
+        if let Some(confined) = confined
+            && !limited
+        {
+            graph.promote_partial(options(), cancel)?;
+            *confined = graph.stack_confined(
+                |callee| self.has_independent_local_scope(callee, function, &graph),
+                cancel,
+            )?;
+        }
         let entry_rva = function
             .entry_va
             .checked_sub(self.pe.image_base)
@@ -1572,7 +1613,7 @@ impl AnalysisSnapshot {
             frame,
             &stack_states,
             root_image,
-            options,
+            options(),
             &mut rerun,
             cancel,
         )?;
@@ -1729,17 +1770,29 @@ impl AnalysisSnapshot {
         va: u64,
         cancel: Cancellation<'_>,
     ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
+        self.local_callee_with(va, false, cancel)
+    }
+
+    /// `local_callee`, also returning a callee whose frame is partial when
+    /// `allow_partial` is set (graph discovery, `Graph::partial`).
+    fn local_callee_with(
+        &self,
+        va: u64,
+        allow_partial: bool,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
         let view = match self.disassemble_inner(va, ir::calls::CALLEE_INSTRUCTIONS, false, cancel) {
             Ok(view) => view,
             Err(e @ AnalysisError::Cancelled(_)) => return Err(e),
             Err(_) => return Ok(None),
         };
-        self.local_callee_view(view, cancel)
+        self.local_callee_view(view, allow_partial, cancel)
     }
 
     fn local_callee_view(
         &self,
         view: DisasmView,
+        allow_partial: bool,
         cancel: Cancellation<'_>,
     ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
         if !view.diagnostics.complete
@@ -1748,13 +1801,28 @@ impl AnalysisSnapshot {
         {
             return Ok(None);
         }
-        self.local_callee_ir(view.base_rva, self.lift_view(&view, cancel)?, cancel)
+        self.local_callee_ir_with(
+            view.base_rva,
+            self.lift_view(&view, cancel)?,
+            allow_partial,
+            cancel,
+        )
     }
 
     fn local_callee_ir(
         &self,
         rva: u32,
         callee: ir::Function,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
+        self.local_callee_ir_with(rva, callee, false, cancel)
+    }
+
+    fn local_callee_ir_with(
+        &self,
+        rva: u32,
+        callee: ir::Function,
+        allow_partial: bool,
         cancel: Cancellation<'_>,
     ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
         if callee.instructions.windows(2).any(|pair| {
@@ -1770,7 +1838,7 @@ impl AnalysisSnapshot {
             return Ok(None);
         }
         let (frame, stack_states) = self.frame_for(&callee, cancel)?;
-        if frame.partial {
+        if frame.partial && !allow_partial {
             return Ok(None);
         }
         let mut image =
@@ -1836,7 +1904,7 @@ impl AnalysisSnapshot {
         &self,
         function: &ir::Function,
         cancel: Cancellation<'_>,
-    ) -> Result<std::collections::BTreeMap<u64, ir::frame::ProvedCall>, AnalysisError> {
+    ) -> Result<std::collections::BTreeMap<u64, ir::frame::ProvedCall>, Cancelled> {
         let mut sites = Vec::new();
         for instruction in &function.instructions {
             cancel.check()?;
@@ -5191,6 +5259,118 @@ mod tests {
                 analysis.frame.partial, partial,
                 "{source:#x}: {:?}",
                 analysis.frame.warnings
+            );
+        }
+    }
+
+    /// A closed leaf G at +0x70: an identity, or one that returns a stack
+    /// address and so has no closed proof.
+    const IDENTITY_LEAF: &[u8] = &[0x48, 0x89, 0xc8, 0xc3]; // mov rax,rcx; ret
+    const STACK_LEAF: &[u8] = &[0x48, 0x8d, 0x44, 0x24, 0x08, 0xc3]; // lea rax,[rsp+8]; ret
+
+    /// Root at +0, F at +0x40 (calls G, then `after`), G at +0x70.
+    fn three_level_image(
+        root_after_call: &[u8],
+        f_after_call: &[u8],
+        leaf: &[u8],
+    ) -> AnalysisSnapshot {
+        three_level_image_with(&[], root_after_call, f_after_call, leaf)
+    }
+
+    fn three_level_image_with(
+        root_before_call: &[u8],
+        root_after_call: &[u8],
+        f_after_call: &[u8],
+        leaf: &[u8],
+    ) -> AnalysisSnapshot {
+        let mut code = vec![0xcc; 0x80];
+        let call = 0x40 - (4 + root_before_call.len() as u8 + 5);
+        let root = [
+            &[0x48, 0x83, 0xec, 0x28][..], // sub rsp,0x28
+            root_before_call,
+            &[0xe8, call, 0, 0, 0], // call F
+            root_after_call,
+            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // add rsp,0x28; ret
+        ]
+        .concat();
+        code[..root.len()].copy_from_slice(&root);
+        let f = [
+            &[0x48, 0x83, 0xec, 0x28, 0xe8, 0x27, 0, 0, 0][..], // sub rsp,0x28; call G
+            f_after_call,
+            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // add rsp,0x28; ret
+        ]
+        .concat();
+        code[0x40..0x40 + f.len()].copy_from_slice(&f);
+        code[0x70..0x70 + leaf.len()].copy_from_slice(leaf);
+        snapshot(&[section(0x1000, &code)], 0x1000)
+    }
+
+    #[test]
+    fn a_callee_second_pass_lets_its_caller_isolate_it() {
+        // F returns rcx + 8 through G and the root dereferences it. F's
+        // first pass treats its call to G as unproved, so its returns are
+        // not clean. Its own second pass isolates G, F gets entry reads
+        // through G's, and the root's call to F is isolated. Without a
+        // closed G nothing is proved and the root stays partial.
+        for (leaf, partial) in [(IDENTITY_LEAF, false), (STACK_LEAF, true)] {
+            let image = three_level_image(
+                &[0x8b, 0x00],             // mov eax,[rax]
+                &[0x48, 0x83, 0xc0, 0x08], // add rax,8
+                leaf,
+            );
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{leaf:x?}: {:?}",
+                analysis.frame.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_callee_reads_what_its_nested_callee_reads() {
+        // G returns RDX and F returns G's result plus 8, so F reads RDX only
+        // through G. A root that passes a frame address in RDX gets it back
+        // and dereferences it: that call is not isolated and the access is
+        // unresolved. A constant RDX keeps the root complete.
+        const RDX_LEAF: &[u8] = &[0x48, 0x89, 0xd0, 0xc3]; // mov rax,rdx; ret
+        for (before, partial) in [
+            (&[0x48, 0x8d, 0x54, 0x24, 0x10][..], true), // lea rdx,[rsp+16]
+            (&[0xba, 1, 0, 0, 0][..], false),            // mov edx,1
+        ] {
+            let image = three_level_image_with(
+                before,
+                &[0x8b, 0x00],             // mov eax,[rax]
+                &[0x48, 0x83, 0xc0, 0x08], // add rax,8
+                RDX_LEAF,
+            );
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{before:x?}: {:?}",
+                analysis.frame.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_partial_callee_is_kept_when_its_second_pass_is_complete() {
+        // F dereferences G's result, so its first pass is partial and graph
+        // discovery used to drop it. Its second pass isolates G and is
+        // complete, so F stays in the root's call evidence.
+        for (leaf, kept) in [(IDENTITY_LEAF, true), (STACK_LEAF, false)] {
+            let image = three_level_image(&[], &[0x8b, 0x00], leaf); // F: mov eax,[rax]
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert!(!analysis.frame.partial, "{:?}", analysis.frame.warnings);
+            assert_eq!(
+                analysis
+                    .frame
+                    .call_functions
+                    .iter()
+                    .any(|function| function.entry_rva == 0x1040),
+                kept,
+                "{leaf:x?}: {:?}",
+                analysis.frame.call_functions
             );
         }
     }

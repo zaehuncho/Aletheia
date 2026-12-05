@@ -47,15 +47,27 @@ pub(crate) enum ThunkEffect {
     ReadOnlyIatCopy,
 }
 
-pub(crate) struct SummaryOptions<F> {
+pub(crate) struct SummaryOptions<'a, F> {
     pub limited: bool,
     pub reduce_callee: F,
+    /// Recovers a callee's frame again with proved calls (`CalleeRerun`).
+    pub rerun_callee: Option<&'a CalleeRerun<'a>>,
 }
+
+/// Recovers a callee's frame again, treating the given call sites as proved
+/// calls (with its import contracts), and returns its stack states.
+pub(crate) type CalleeRerun<'a> = dyn Fn(&LocalFunction, &BTreeMap<u64, ProvedCall>) -> Result<(Analysis, Vec<StackState>), Cancelled>
+    + 'a;
 
 #[derive(Default)]
 pub(crate) struct Graph {
     pub sites: Sites,
     pub functions: BTreeMap<u64, LocalFunction>,
+    /// Callees whose first frame pass, which treats every local call as
+    /// unproved, is partial. `summarize_functions` recovers their frames
+    /// again once their callees are summarized and keeps those that become
+    /// complete; the other graph passes see only `functions`.
+    pub partial: BTreeMap<u64, LocalFunction>,
     pub linear_procedures: BTreeSet<u64>,
     pub copy_targets: BTreeSet<u64>,
     pub mapped_copies: BTreeMap<u64, BTreeMap<usize, MappedCopy>>,
@@ -66,6 +78,9 @@ pub(super) struct FunctionSummaries {
     pub(super) callees: BTreeMap<u64, Callee>,
     pub(super) original_sites: BTreeMap<u64, Vec<super::CallSite>>,
     refused_recursion: bool,
+    /// The frames and stack states of partial callees whose second pass is
+    /// complete (`Graph::promote_partial`).
+    promoted: BTreeMap<u64, (Analysis, Vec<StackState>)>,
 }
 
 /// Recovers the root's frame again, treating the given call sites as calls
@@ -74,6 +89,39 @@ pub(crate) type FrameRerun<'a> =
     dyn FnMut(&BTreeMap<u64, ProvedCall>) -> Result<(Analysis, Vec<StackState>), Cancelled> + 'a;
 
 impl Graph {
+    /// Moves the partial callees whose own second frame pass is complete
+    /// into `functions`, with that pass's frame and stack states, so passes
+    /// that see only `functions` (`stack_confined`) include them. This
+    /// summarizes a copy of the graph; `summarize` repeats the work.
+    pub(crate) fn promote_partial<E: From<Cancelled>>(
+        &mut self,
+        options: SummaryOptions<'_, impl Fn(&LocalFunction) -> Result<Option<LocalFunction>, E>>,
+        cancel: Cancellation<'_>,
+    ) -> Result<(), E> {
+        if self.partial.is_empty() || options.rerun_callee.is_none() {
+            return Ok(());
+        }
+        let mut copy = Graph {
+            sites: self.sites.clone(),
+            functions: self.functions.clone(),
+            partial: self.partial.clone(),
+            linear_procedures: self.linear_procedures.clone(),
+            copy_targets: self.copy_targets.clone(),
+            mapped_copies: self.mapped_copies.clone(),
+            imported_thunks: self.imported_thunks.clone(),
+        };
+        let groups = groups(&copy.sites, cancel)?;
+        let summaries = copy.summarize_functions(groups, options, cancel)?;
+        for (va, (frame, stack_states)) in summaries.promoted {
+            if let Some(mut function) = self.partial.remove(&va) {
+                function.frame = frame;
+                function.stack_states = stack_states;
+                self.functions.insert(va, function);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn stack_confined(
         &self,
         eligible: impl Fn(&LocalFunction) -> bool,
@@ -178,6 +226,7 @@ impl Graph {
             mut callees,
             mut original_sites,
             refused_recursion,
+            ..
         } = self.summarize_functions(groups, options, cancel)?;
         let sites = &self.sites[&root_va];
         if let Some(callee) = callees.remove(&root_va) {
@@ -267,11 +316,13 @@ impl Graph {
         let SummaryOptions {
             limited,
             reduce_callee,
+            rerun_callee,
         } = options;
         let mut resolved = BTreeSet::new();
         let mut callees = BTreeMap::new();
         let mut original_sites = BTreeMap::new();
         let mut refused_recursion = false;
+        let mut promoted = BTreeMap::new();
         while !groups.is_empty() {
             cancel.check()?;
             let next = groups
@@ -294,7 +345,11 @@ impl Graph {
             refused_recursion |= recursive && !proved;
             for &va in &group {
                 resolved.insert(va);
-                let Some(function) = self.functions.remove(&va) else {
+                let Some(mut function) = self
+                    .functions
+                    .remove(&va)
+                    .or_else(|| self.partial.remove(&va))
+                else {
                     continue;
                 };
                 if !proved {
@@ -303,6 +358,29 @@ impl Graph {
                         .copied()
                         .filter(|&(_, target)| !recursive || !group.contains(&target))
                         .collect();
+                    // The callee's own second pass (frame track): with its
+                    // callees' facts its frame may become complete, or its
+                    // returns clean, as for the root (`summarize`).
+                    if !recursive
+                        && let Some(rerun) = rerun_callee
+                        && (function.frame.partial || !function.frame.clean_returns)
+                    {
+                        let layout = Layout::new(&function.function, cancel)?;
+                        let calls = proved_calls(&layout, &sites, &callees);
+                        if !calls.is_empty() {
+                            let (frame, states) = rerun(&function, &calls)?;
+                            if !frame.partial {
+                                if function.frame.partial {
+                                    promoted.insert(va, (frame.clone(), states.clone()));
+                                }
+                                function.frame = frame;
+                                function.stack_states = states;
+                            }
+                        }
+                    }
+                    if function.frame.partial {
+                        continue;
+                    }
                     let mut callee = summarize_callee(
                         function,
                         &sites,
@@ -363,6 +441,7 @@ impl Graph {
             callees,
             original_sites,
             refused_recursion,
+            promoted,
         })
     }
 }
@@ -450,6 +529,36 @@ fn proved_calls(
             ))
         })
         .collect()
+}
+
+/// The entry reads of each call's callee, by call site: `None` unless every
+/// call in the function is a direct call to a callee with entry reads.
+fn nested_entry_reads(
+    layout: &Layout<'_>,
+    sites: &[(usize, u64)],
+    callees: &BTreeMap<u64, Callee>,
+) -> Option<BTreeMap<u64, liveness::RegSet>> {
+    let mut nested = BTreeMap::new();
+    for &(index, target) in sites {
+        let instruction = &layout.function.instructions[index];
+        if !matches!(
+            instruction.operation,
+            Operation::Call {
+                target: Target::Direct { va },
+                ..
+            } if va == target
+        ) {
+            return None;
+        }
+        nested.insert(instruction.source.va, callees.get(&target)?.entry_reads?);
+    }
+    let calls = layout
+        .function
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.operation, Operation::Call { .. }))
+        .count();
+    (calls == nested.len()).then_some(nested)
 }
 
 fn is_recursive(group: &[u64], sites: &Sites) -> bool {
@@ -636,13 +745,41 @@ pub(super) fn summarize_callee(
     if leaf_proof.is_none() && !closed_integer_summary {
         projected_result = None;
     }
-    // The registers a closed callee without calls may read, for an isolated
+    // The registers a closed callee (a leaf proof, or a closed integer
+    // summary composed from its callees' proofs) may read, for an isolated
     // call (`frame::ProvedCall::reads`): every volatile GPR is live at its
-    // returns, so one it leaves unchanged is read.
-    let entry_reads = match layout.index(function.function.entry_va) {
-        Some(entry) if !has_calls && leaf_proof.is_some() && function.frame.clean_returns => {
-            let volatile = crate::ir::frame::VOLATILE_GPRS;
-            let live = liveness::Liveness::compute_with_exit(&layout, volatile, cancel)?;
+    // returns, so one it leaves unchanged is read. A nested call uses the
+    // registers its own callee reads and RSP, replaces the volatile GPRs, and
+    // may write the flags; its callee's entry reads say nothing about the
+    // flags, so the call does not kill them. A call without those facts
+    // leaves no entry reads.
+    let nested_reads = if has_calls {
+        nested_entry_reads(&layout, sites, callees)
+    } else {
+        Some(BTreeMap::new())
+    };
+    let entry_reads = match (layout.index(function.function.entry_va), nested_reads) {
+        (Some(entry), Some(nested))
+            if (leaf_proof.is_some() || closed_integer_summary) && function.frame.clean_returns =>
+        {
+            let replaced = crate::ir::frame::VOLATILE_GPRS;
+            let live = liveness::Liveness::compute_with_effects(
+                &layout,
+                crate::ir::frame::VOLATILE_GPRS,
+                |instruction| {
+                    let &reads = nested.get(&instruction.source.va)?;
+                    Some(liveness::Effects {
+                        uses: reads.union(liveness::RegSet::gpr(crate::ir::Gpr::Rsp)),
+                        defs: replaced.union(liveness::RegSet::FLAGS),
+                        kills: replaced,
+                        reads_memory: true,
+                        writes_memory: true,
+                        untracked: true,
+                        control: liveness::Control::Next,
+                    })
+                },
+                cancel,
+            )?;
             (!live.budget_exhausted()).then(|| live.live_in(entry))
         }
         _ => None,

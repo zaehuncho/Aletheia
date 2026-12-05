@@ -2200,6 +2200,7 @@ fn saved_register_move(
     .then_some(frame_op)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_argument_fields(
     (layout, function): (&Layout<'_>, &Function),
     ssa: &Ssa,
