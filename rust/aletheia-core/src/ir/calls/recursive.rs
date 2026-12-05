@@ -77,6 +77,7 @@ pub(super) fn prove(
                 leaf_proof: None,
                 closed_integer_summary: true,
                 reads_incoming_volatile: false,
+                entry_reads: None,
             },
         );
     }

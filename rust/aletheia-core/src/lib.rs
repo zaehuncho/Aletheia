@@ -106,6 +106,27 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The stack reserved for a thread that runs analysis. The Windows main
+/// thread has 1 MiB, which a debug build of the frame flow exceeds on a
+/// two-function input that fits in 2 MiB (each flow state is about 5 KiB
+/// and unoptimized frames keep many copies). Windows reserves the size and
+/// commits pages on use.
+pub const ANALYSIS_STACK_BYTES: usize = 16 << 20;
+
+/// Runs `work` on a scoped thread with [`ANALYSIS_STACK_BYTES`] of stack and
+/// returns its result, resuming any panic on the calling thread.
+pub fn on_analysis_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("aletheia-analysis".into())
+            .stack_size(ANALYSIS_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .expect("the analysis thread starts")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 /// Convenience: parse a PE + compute its packer verdict in one call.
 ///
 /// Reads the file so it can pass the raw bytes to `detect::analyze` (Lethe's

@@ -11679,14 +11679,14 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
     ];
     // Frame recovery leaves these callers partial: the callee may write the
     // reloaded slot (its home area, a stack argument, or pointer memory), or
-    // the call is not a proved read-only direct local call, so the reload may
-    // hold a callee-derived address. A partial caller carries no call proofs.
+    // the call is not a proved direct local call, so the reload may hold a
+    // callee-derived address. The writer callers are complete: the closed
+    // writer receives only `Unrelated` values, so its call is isolated and
+    // publishes nothing. A partial caller carries no call proofs.
     const PARTIAL: &[&str] = &[
         "read_clobbered_home",
         "read_overlapping_home",
-        "read_after_writer",
         "read_after_unproved_call",
-        "read_with_rbx_after_writer",
         "write_fifth_in_spill",
         "clobber_after_stack_shift",
         "read_after_stack_purge",
@@ -11741,8 +11741,8 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         }
         let call = &analysis.frame.call_sites[0];
         assert_eq!(analysis.frame.partial, PARTIAL.contains(&name), "{name}");
-        // The writer and unproved-call rows are partial callers, so they
-        // carry no call proofs.
+        // The unproved-call rows are partial callers, so they carry no call
+        // proofs.
         if analysis.frame.partial {
             assert!(!call.closed_integer_leaf && !call.closed_integer_summary);
             assert!(call.pointer_memory.is_none(), "{name}");
@@ -11763,8 +11763,8 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         let analysis = snapshot.analyze_ir(rva, 128).unwrap();
         let call = &analysis.frame.call_sites[0];
         assert_eq!(analysis.frame.partial, PARTIAL.contains(&name), "{name}");
-        // The writer, stack-purge and indirect rows are partial callers, so
-        // they carry no call proofs.
+        // The stack-purge and indirect rows are partial callers, so they
+        // carry no call proofs.
         if analysis.frame.partial {
             assert!(!call.closed_integer_leaf && !call.closed_integer_summary);
             assert!(call.pointer_memory.is_none(), "{name}");

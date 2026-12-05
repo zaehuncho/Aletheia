@@ -480,15 +480,17 @@ pub fn run_static_worker() -> i32 {
         },
         None => None,
     };
-    let signalled = || handle.is_some_and(windows::event_signalled);
-    match serve(
-        io::stdin().lock(),
-        io::stdout().lock(),
-        Cancellation::new(&signalled),
-    ) {
-        Ok(()) => 0,
-        Err(_) => 1,
-    }
+    aletheia_core::on_analysis_stack(move || {
+        let signalled = || handle.is_some_and(windows::event_signalled);
+        match serve(
+            io::stdin().lock(),
+            io::stdout().lock(),
+            Cancellation::new(&signalled),
+        ) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        }
+    })
 }
 
 fn serve(mut input: impl Read, output: impl Write, cancel: Cancellation<'_>) -> io::Result<()> {

@@ -38,7 +38,7 @@ pub(crate) struct CliError {
 /// Run the command line of the current process. `program` is the name shown
 /// in usage text.
 pub fn main(program: &str) -> ExitCode {
-    match run(program, std::env::args_os().skip(1)) {
+    crate::on_analysis_stack(|| match run(program, std::env::args_os().skip(1)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("{}", error.message);
@@ -47,7 +47,7 @@ pub fn main(program: &str) -> ExitCode {
             }
             ExitCode::from(error.code)
         }
-    }
+    })
 }
 
 fn run(program: &str, args: impl IntoIterator<Item = OsString>) -> Result<u8, CliError> {

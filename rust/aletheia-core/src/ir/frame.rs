@@ -28,7 +28,7 @@ pub(crate) mod initialization;
 pub(crate) mod private_address;
 use contents::{Contents, Regions, Stored};
 pub(crate) use copy_loops::{byte_copy_accesses, mapped_byte_copy_accesses};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const ARG_REGS: [Gpr; 4] = [Gpr::Rcx, Gpr::Rdx, Gpr::R8, Gpr::R9];
 const XMM_LOW_32: u8 = 1;
@@ -65,6 +65,33 @@ const ENCODED_REGS: [Gpr; 16] = [
     Gpr::R15,
 ];
 
+/// A direct call whose callee the second pass proved closed (Codex #804),
+/// with the facts `State::call` uses to decide whether the call is isolated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProvedCall {
+    /// The GPRs, and the flags, whose values at the call the callee may
+    /// read: those live at its entry with every volatile GPR live at its
+    /// returns, so a volatile register it leaves unchanged counts as read.
+    /// Present only for a callee without calls whose recovered frame is
+    /// complete and whose returns are clean (`Analysis::clean_returns`).
+    /// Without it the call is never isolated.
+    pub(crate) reads: Option<liveness::RegSet>,
+    /// The incoming stack-argument bytes the callee reads, as one
+    /// `[start, end)` range relative to its entry RSP.
+    pub(crate) stack_reads: Option<(i64, i64)>,
+    /// The callee may write through a pointer or into the image.
+    pub(crate) writes: bool,
+}
+
+impl ProvedCall {
+    /// A call proved by a predicate that carries no callee facts.
+    pub(crate) const ASSUMED: Self = Self {
+        reads: None,
+        stack_reads: None,
+        writes: false,
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Analysis {
     pub arguments: Vec<RegisterArgument>,
@@ -95,6 +122,11 @@ pub struct Analysis {
     /// Edge and instruction coverage for this pass. Arguments remain candidates.
     pub partial: bool,
     pub warnings: Vec<String>,
+    /// The frame is complete, and at every reached return the volatile GPRs
+    /// are `Unrelated`, nothing has escaped and no unproved call ran on any
+    /// path. A caller uses it through `ProvedCall::reads`.
+    #[serde(skip)]
+    pub(crate) clean_returns: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,7 +815,7 @@ impl State {
     /// call already counts as receiving one. None of this is a confinement
     /// proof.
     ///
-    /// `proved` (Codex #804, the second pass): a direct local callee whose
+    /// `proof` (Codex #804, the second pass): a direct local callee whose
     /// closed proof shows no writes through its inputs and read-only incoming
     /// stack slots publishes nothing outside its frame and writes only its
     /// home area. It does not set `unproved_call` (a bit already set on a
@@ -791,16 +823,32 @@ impl State {
     /// what it leaves in that area stay `Callee` or `Possible` as for any
     /// call: a closed callee may return a pointer it received.
     ///
-    /// `preserves_spills`: the argument-collection predicate proves only
-    /// that the call restores RSP and leaves the stack arguments stored before
-    /// it at or above a boundary that the users of those spills check. It
-    /// may write through pointers or into the image (frame-preserving imports
-    /// such as memcpy, local calls with pointer writes), so it keeps the
-    /// stored slots and is otherwise an unproved call.
-    fn call(&mut self, pre: State, proved: bool, preserves_spills: bool) {
-        if !proved {
-            self.unproved_call = true;
-        }
+    /// Isolated calls (`State::isolates`): a closed proof refuses RSP as an
+    /// operand, initializes every private stack byte it reads, and admits no
+    /// stack read in this frame other than its incoming stack arguments, so
+    /// a callee with clean returns leaves in each volatile GPR a function of
+    /// the registers it reads, those argument bytes, memory outside the frame
+    /// and constants. When all of them are `Unrelated` here, so are its
+    /// results. Outside memory holds no frame address of this function while
+    /// nothing escaped, and nothing an unproved callee published while no
+    /// unproved call ran. The flags and vectors keep the rule above.
+    ///
+    /// A closed callee that writes through a pointer or into the image is
+    /// proved only through an isolated call. Its pointers and the values it
+    /// stores are then `Unrelated`, so by A1 its writes outside its home area
+    /// reach no frame byte and publish nothing; the closed proof refuses
+    /// writes to incoming stack slots, so the slots stored for it stay.
+    /// Otherwise it is unproved.
+    ///
+    /// Argument collection passes its spill predicate as `ProvedCall::ASSUMED`.
+    /// That predicate also admits calls that write through pointers or into
+    /// the image (frame-preserving imports such as memcpy, local calls with
+    /// pointer writes), so there `proof` is not a read-only proof. It stays
+    /// sound because argument collection runs only on a function whose strict
+    /// frame, with every call unproved or proved, is complete: its flow can
+    /// only be more precise where the strict flow already resolved an access,
+    /// or partial (sixth review, finding 1).
+    fn call(&mut self, pre: State, proof: Option<ProvedCall>) {
         let mut escaped = pre.escaped;
         for register in ENCODED_REGS {
             if register != Gpr::Rsp {
@@ -810,6 +858,11 @@ impl State {
         if pre.vectors.holds_frame_bits() || pre.contents.may_hold_frame_bits(pre.alias(Gpr::Rsp)) {
             escaped = escaped.union(Regions::ANY);
         }
+        let isolated = proof.is_some_and(|proof| pre.isolates(proof, escaped));
+        let proved = proof.is_some_and(|proof| isolated || !proof.writes);
+        if !proved {
+            self.unproved_call = true;
+        }
         self.escaped = escaped;
         // With an escape the callee may also return an escaped address.
         let result = if escaped.is_empty() {
@@ -817,8 +870,13 @@ impl State {
         } else {
             StackAlias::Possible
         };
+        let registers = if isolated {
+            StackAlias::Unrelated
+        } else {
+            result
+        };
         for register in VOLATILE_REGS {
-            self.stack_alias[register as usize] = result;
+            self.stack_alias[register as usize] = registers;
         }
         self.vectors.after_call(result);
         self.flags = result;
@@ -836,17 +894,17 @@ impl State {
             let home_end = rsp.checked_add(WIN64_HOME_BYTES)?;
             let mut ranges = [(0, 0); 3 + contents::MAX_STORED];
             ranges[0] = (rsp, home_end);
-            if !proved && !preserves_spills {
+            if !proved {
                 for (slot, (start, end)) in ranges[3..].iter_mut().zip(pre.stored.iter()) {
                     let start = start.max(home_end);
                     let low = start - (start - rsp).rem_euclid(8);
                     let high = end + (rsp - end).rem_euclid(8);
                     *slot = (low, high.min(0));
                 }
-            }
-            if !proved && receives_callee_values {
-                ranges[1] = (rsp.min(0), 0);
-                ranges[2] = (8, 8 + WIN64_HOME_BYTES);
+                if receives_callee_values {
+                    ranges[1] = (rsp.min(0), 0);
+                    ranges[2] = (8, 8 + WIN64_HOME_BYTES);
+                }
             }
             Some(ranges)
         });
@@ -857,12 +915,48 @@ impl State {
         if let Some(rsp) = pre.alias(Gpr::Rsp) {
             self.contents.free(contents::INDEXED_LOCALS_START, rsp);
         }
-        // A proved read-only call writes no stack argument, nor does a call
-        // that preserves the spills above its boundary, but a later
+        // A proved read-only call writes no stack argument, but a later
         // unproved call may (re-review 5, L5).
-        if !proved && !preserves_spills {
+        if !proved {
             self.stored = Stored::default();
         }
+    }
+
+    /// Whether a call with `proof` is isolated (see `State::call`): nothing
+    /// escaped by the call (`escaped`, computed for it), no unproved call ran
+    /// on any path, and every register, flag and incoming stack-argument
+    /// byte the callee reads is `Unrelated`.
+    fn isolates(self, proof: ProvedCall, escaped: Regions) -> bool {
+        let (Some(reads), Some(rsp)) = (proof.reads, self.alias(Gpr::Rsp)) else {
+            return false;
+        };
+        escaped.is_empty()
+            && !self.unproved_call
+            && reads.gprs().all(|register| {
+                register == Gpr::Rsp || self.stack_alias[register as usize] == StackAlias::Unrelated
+            })
+            && (!reads.has_flags() || self.flags == StackAlias::Unrelated)
+            && proof.stack_reads.is_none_or(|(start, end)| {
+                // The callee's entry RSP is the call's RSP less the return
+                // address.
+                let range = rsp
+                    .checked_sub(8)
+                    .and_then(|base| Some((base.checked_add(start)?, base.checked_add(end)?)));
+                range.is_some_and(|(start, end)| {
+                    rsp <= start
+                        && start < end
+                        && self.contents.load(start, end) == StackAlias::Unrelated
+                })
+            })
+    }
+
+    /// Whether a return in this state is clean (`Analysis::clean_returns`).
+    fn returns_clean(self) -> bool {
+        self.escaped.is_empty()
+            && !self.unproved_call
+            && VOLATILE_REGS
+                .iter()
+                .all(|&register| self.stack_alias[register as usize] == StackAlias::Unrelated)
     }
 
     /// The alias of an operand value. A narrow register read keeps only a
@@ -1485,7 +1579,7 @@ impl State {
         index_proofs: Option<IndexProofs<'_>>,
         preserve_argument_spills: bool,
         defined_bit_scan: bool,
-        proved_call: bool,
+        proved_call: Option<ProvedCall>,
     ) -> Self {
         let operation = &instruction.operation;
         // Every input is read in the state before the operation.
@@ -2039,7 +2133,7 @@ impl State {
                 self.write_register(destination, value);
             }
             Operation::Call { .. } => {
-                self.call(pre, proved_call, preserve_argument_spills);
+                self.call(pre, proved_call);
                 self.must_incoming = [0; 4];
                 self.xmm_must_incoming = [0; 4];
                 self.xmm_input[..=Xmm::Xmm5 as usize].fill([None; 2]);
@@ -2130,7 +2224,7 @@ pub(super) fn xmm_low_inputs(instruction: &Instruction) -> [[Option<Xmm>; 2]; Xm
     let mut state = State::entry();
     state.xmm_input = Xmm::ALL.map(|register| [Some(register); 2]);
     let mut inputs = state
-        .after(instruction, None, None, false, false, false)
+        .after(instruction, None, None, false, false, None)
         .xmm_input;
     if let Operation::ScalarMove {
         destination: ScalarLocation::Xmm {
@@ -2181,7 +2275,7 @@ fn follow(
     call_result: impl Fn(u64) -> Option<ScalarWidth>,
     index_proofs: Option<IndexProofs<'_>>,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
-    proved_calls: Option<&dyn Fn(u64) -> bool>,
+    proved_calls: Option<&dyn Fn(u64) -> Option<ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
@@ -2223,13 +2317,17 @@ fn follow(
         flow.missing_edge |= targets.unresolved;
         let preserves_spills = matches!(instruction.operation, Operation::Call { .. })
             && preserve_argument_spills.is_some_and(|preserves| preserves(instruction.source.va));
-        let proved_call = matches!(
-            instruction.operation,
-            Operation::Call {
-                target: Target::Direct { .. },
-                ..
-            }
-        ) && proved_calls.is_some_and(|proved| proved(instruction.source.va));
+        let proved_call = proved_calls
+            .filter(|_| {
+                matches!(
+                    instruction.operation,
+                    Operation::Call {
+                        target: Target::Direct { .. },
+                        ..
+                    }
+                )
+            })
+            .and_then(|proved| proved(instruction.source.va));
         let state = flow.before[index]
             .expect("only reached states are queued")
             .after(
@@ -2539,8 +2637,8 @@ fn scalar_result_width(writes: u8) -> Option<ScalarWidth> {
 /// call's home area. The predicate guarantees that a returning call restores
 /// RSP, but it also admits calls that write through pointers or into the
 /// image (frame-preserving imports such as memcpy, and local calls with
-/// pointer or image writes). The frame flow keeps the stack arguments stored
-/// before such a call and otherwise treats it as unproved (`State::call`).
+/// pointer or image writes). The frame flow treats those calls as proved;
+/// `State::call` says why that is sound only here.
 pub(crate) fn closed_call_argument_accesses(
     function: &Function,
     maximum_object_bytes: Option<u32>,
@@ -2980,13 +3078,18 @@ fn collect_argument_accesses(
         ranges: None,
         private_writes,
     };
+    let spills_as_proved = preserve_argument_spills
+        .map(|preserves| move |va| preserves(va).then_some(ProvedCall::ASSUMED));
+    let spills_as_proved = spills_as_proved
+        .as_ref()
+        .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>);
     let mut flow = follow(
         function,
         entry,
         |_| None,
         Some(fixed_proofs),
         preserve_argument_spills,
-        None,
+        spills_as_proved,
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
@@ -3015,7 +3118,7 @@ fn collect_argument_accesses(
             |_| None,
             Some(index_proofs),
             preserve_argument_spills,
-            None,
+            spills_as_proved,
             cancel,
         )?;
         if flow.missing_edge || flow.budget_exhausted {
@@ -3958,7 +4061,7 @@ impl Evidence {
                 self.reserve_stack(slot, 8);
                 if let Some(rsp) = slot {
                     self.stack(
-                        state.after(instruction, None, None, false, false, false),
+                        state.after(instruction, None, None, false, false, None),
                         source,
                         rsp,
                         AccessWidth::Scalar(Width::W64),
@@ -4021,13 +4124,13 @@ pub(crate) fn recover_file_backed(
 }
 
 /// [`recover_file_backed`] with the call sites in `proved` treated as calls
-/// to proved read-only direct local callees (Codex #804, the second pass).
+/// to proved closed direct local callees (Codex #804, the second pass).
 pub(crate) fn recover_file_backed_with(
     function: &Function,
     metadata: Result<Option<unwind::Info>, unwind::Error>,
     raw: &[u8],
     pe: &crate::pe::PeInfo,
-    proved: Option<&BTreeSet<u64>>,
+    proved: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     let probe = match &metadata {
@@ -4054,18 +4157,20 @@ pub(crate) fn recover(
 fn recover_with(
     function: &Function,
     metadata: Result<Option<unwind::Info>, unwind::Error>,
-    proved: Option<&BTreeSet<u64>>,
+    proved: Option<&BTreeMap<u64, ProvedCall>>,
     cancel: Cancellation<'_>,
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     cancel.check()?;
-    let proved = proved.map(|calls| move |va| calls.contains(&va));
+    let proved = proved.map(|calls| move |va| calls.get(&va).copied());
     let flow = follow(
         function,
         State::entry(),
         |_| None,
         None,
         None,
-        proved.as_ref().map(|proved| proved as &dyn Fn(u64) -> bool),
+        proved
+            .as_ref()
+            .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>),
         cancel,
     )?;
     let (unwind, saves) = match metadata {
@@ -4202,6 +4307,15 @@ fn recover_with(
         )
     };
     let partial = flow.missing_edge || flow.budget_exhausted || evidence.unresolved_stack_operand;
+    let clean_returns = !partial
+        && flow
+            .before
+            .iter()
+            .zip(&function.instructions)
+            .all(|(state, instruction)| {
+                !matches!(instruction.operation, Operation::Return { .. })
+                    || state.is_none_or(State::returns_clean)
+            });
     if !partial && !layouts.indexed.is_empty() {
         argument_bounds::recover(function, &flow.before, &mut layouts.indexed, cancel)?;
     }
@@ -4225,6 +4339,7 @@ fn recover_with(
         stack_probe: None,
         partial,
         warnings,
+        clean_returns,
     };
     Ok((analysis, stack_states))
 }
@@ -4419,7 +4534,7 @@ fn compare_prologue(
             ));
         }
         let offset = (cursor - function.entry_va) as u8;
-        let after = state.after(instruction, None, None, false, false, false);
+        let after = state.after(instruction, None, None, false, false, None);
         trace.insert(offset, (instruction, state, after));
         state = after;
     }

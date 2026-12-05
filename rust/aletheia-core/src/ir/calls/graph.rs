@@ -11,7 +11,7 @@ use super::{
 };
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::flow::{Layout, Ssa};
-use crate::ir::frame::{Analysis, StackState};
+use crate::ir::frame::{Analysis, ProvedCall, StackState};
 use crate::ir::liveness;
 use crate::ir::{Address, Function, Operation, Target, Width};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,9 +69,9 @@ pub(super) struct FunctionSummaries {
 }
 
 /// Recovers the root's frame again, treating the given call sites as calls
-/// to proved read-only direct local callees, and returns its stack states.
+/// to proved closed direct local callees, and returns its stack states.
 pub(crate) type FrameRerun<'a> =
-    dyn FnMut(&BTreeSet<u64>) -> Result<(Analysis, Vec<StackState>), Cancelled> + 'a;
+    dyn FnMut(&BTreeMap<u64, ProvedCall>) -> Result<(Analysis, Vec<StackState>), Cancelled> + 'a;
 
 impl Graph {
     pub(crate) fn stack_confined(
@@ -189,13 +189,13 @@ impl Graph {
                 .filter(|&(_, target)| !root_group.contains(&target))
                 .collect();
             if frame.partial {
-                let proved = proved_read_only_calls(&layout, &retained, &callees);
+                let proved = proved_calls(&layout, &retained, &callees);
                 if !proved.is_empty() {
                     let (mut second, states) = rerun(&proved)?;
                     if !second.partial {
                         let mut warnings = std::mem::take(&mut second.warnings);
                         warnings.push(format!(
-                            "Frame evidence treats {} call(s) to proved read-only local callees as closed; the first frame pass, which treats every call as unproved, was partial.",
+                            "Frame evidence treats {} call(s) to proved closed local callees as closed; the first frame pass, which treats every call as unproved, was partial.",
                             proved.len()
                         ));
                         for warning in std::mem::take(&mut frame.warnings) {
@@ -388,24 +388,25 @@ fn retained_sites(
     Some(retained)
 }
 
-/// Direct calls to local callees whose closed proof shows no writes through
-/// their inputs or into image data, with read-only incoming stack slots: a
-/// closed leaf, or a closed summary composed through `leaf::prove_body`,
-/// which admits only reads of incoming stack arguments and writes of the
-/// callee's own home area. Image writes are excluded because a callee could
-/// publish a received frame address there. Specialized proofs, which depend
-/// on the caller's constants, are excluded.
+/// Direct calls to local callees with a closed proof and read-only incoming
+/// stack slots: a closed leaf, or a closed summary composed through
+/// `leaf::prove_body`, which admits only reads of incoming stack arguments
+/// and writes of the callee's own home area. A callee that writes through a
+/// pointer or into image data could publish a received frame address, so it
+/// is admitted only with the facts for an isolated call, and the frame flow
+/// treats it as proved only where the call is isolated (`State::call`).
+/// Specialized proofs, which depend on the caller's constants, are excluded.
 ///
 /// This differs on purpose from the C renderer's predicate
 /// (`render/c/stack.rs return_spill_boundary`, Codex #867): a `Calls`
 /// entry there may carry a proved site-specific leaf contract, while this
 /// preliminary frame rerun runs before those specializations are proved and
 /// conservatively omits them. Both require a direct, non-imported call.
-fn proved_read_only_calls(
+fn proved_calls(
     layout: &Layout<'_>,
     sites: &[(usize, u64)],
     callees: &BTreeMap<u64, Callee>,
-) -> BTreeSet<u64> {
+) -> BTreeMap<u64, ProvedCall> {
     sites
         .iter()
         .filter_map(|&(index, target)| {
@@ -419,11 +420,33 @@ fn proved_read_only_calls(
             );
             let callee = callees.get(&target)?;
             let closed = callee.closed_integer_summary || callee.leaf_proof.is_some();
-            let read_only = callee
+            let writes = callee
                 .leaf_proof
                 .as_ref()
-                .is_none_or(|proof| !proof.memory.writes && !proof.image_memory.writes);
-            (direct && closed && read_only).then_some(instruction.source.va)
+                .is_some_and(|proof| proof.memory.writes || proof.image_memory.writes);
+            if !direct || !closed || writes && callee.entry_reads.is_none() {
+                return None;
+            }
+            let stack_reads = callee
+                .stack_inputs
+                .iter()
+                .map(|input| {
+                    (
+                        input.offset,
+                        input.offset + i64::from(input.width.bits() / 8),
+                    )
+                })
+                .reduce(|(start, end), (other_start, other_end)| {
+                    (start.min(other_start), end.max(other_end))
+                });
+            Some((
+                instruction.source.va,
+                ProvedCall {
+                    reads: callee.entry_reads,
+                    stack_reads,
+                    writes,
+                },
+            ))
         })
         .collect()
 }
@@ -567,13 +590,13 @@ pub(super) fn summarize_callee(
     )?;
     let mut leaf_proof = None;
     let mut closed_integer_summary = false;
+    let has_calls = function
+        .function
+        .instructions
+        .iter()
+        .any(|instruction| matches!(instruction.operation, Operation::Call { .. }));
     if result.is_some() || projected_result.is_some() {
-        if function
-            .function
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.operation, Operation::Call { .. }))
-        {
+        if has_calls {
             let pointer_effects = |target| {
                 callees
                     .get(&target)
@@ -612,6 +635,19 @@ pub(super) fn summarize_callee(
     if leaf_proof.is_none() && !closed_integer_summary {
         projected_result = None;
     }
+    // The registers a closed callee without calls may read, for an isolated
+    // call (`frame::ProvedCall::reads`): every volatile GPR is live at its
+    // returns, so one it leaves unchanged is read.
+    let entry_reads = match layout.index(function.function.entry_va) {
+        Some(entry) if !has_calls && leaf_proof.is_some() && function.frame.clean_returns => {
+            let volatile = super::INTEGER_CALL_CLOBBERS
+                .difference(liveness::RegSet::FLAGS)
+                .union(liveness::RegSet::gpr(crate::ir::Gpr::Rax));
+            let live = liveness::Liveness::compute_with_exit(&layout, volatile, cancel)?;
+            (!live.budget_exhausted()).then(|| live.live_in(entry))
+        }
+        _ => None,
+    };
     // Only callees that failed both proofs can reach the unproven-call
     // fallback, so only they pay for the entry-liveness pass. Calls get
     // precise Win64 effects here: the generic barrier would mark every
@@ -662,5 +698,6 @@ pub(super) fn summarize_callee(
         leaf_proof,
         closed_integer_summary,
         reads_incoming_volatile,
+        entry_reads,
     })
 }

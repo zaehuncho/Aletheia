@@ -5,6 +5,7 @@
 //! the frame partial. Each positive keeps the evidence precise.
 
 use super::*;
+use std::collections::BTreeSet;
 
 const ENTRY: u64 = 0x1400_01000;
 /// lea rax, [rsp+8]
@@ -66,14 +67,16 @@ fn state_with(code: &[u8], offset: u64, proved: Option<&[u64]>) -> State {
     let function = lift(code);
     let proved: Option<BTreeSet<u64>> =
         proved.map(|offsets| offsets.iter().map(|offset| ENTRY + offset).collect());
-    let proved = proved.map(|calls| move |va| calls.contains(&va));
+    let proved = proved.map(|calls| move |va| calls.contains(&va).then_some(ProvedCall::ASSUMED));
     let flow = follow(
         &function,
         State::entry(),
         |_| None,
         None,
         None,
-        proved.as_ref().map(|proved| proved as &dyn Fn(u64) -> bool),
+        proved
+            .as_ref()
+            .map(|proved| proved as &dyn Fn(u64) -> Option<ProvedCall>),
         Cancellation::NEVER,
     )
     .unwrap();
@@ -1099,7 +1102,7 @@ fn a_proved_read_only_call_publishes_nothing_but_its_result_stays_conservative()
     assert_eq!(proved.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
     assert!(!proved.unproved_call);
     let function = lift(&code);
-    let proved_calls = BTreeSet::from([ENTRY + 8]);
+    let proved_calls = BTreeMap::from([(ENTRY + 8, ProvedCall::ASSUMED)]);
     let frame = recover_with(
         &function,
         Ok(None),
@@ -1267,7 +1270,7 @@ fn a_proved_read_only_call_leaves_its_stack_arguments() {
     assert_partial(&code);
     let proved = state_with(&code, 19, Some(&[9]));
     assert_eq!(proved.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
-    let proved_calls = BTreeSet::from([ENTRY + 9]);
+    let proved_calls = BTreeMap::from([(ENTRY + 9, ProvedCall::ASSUMED)]);
     let frame = recover_with(
         &lift(&code),
         Ok(None),
@@ -1451,7 +1454,7 @@ fn a_proved_call_keeps_the_stored_arguments_for_a_later_call() {
     .concat();
     let after = state_with(&code, 25, Some(&[9]));
     assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Possible);
-    let proved_calls = BTreeSet::from([ENTRY + 9]);
+    let proved_calls = BTreeMap::from([(ENTRY + 9, ProvedCall::ASSUMED)]);
     let frame = recover_with(
         &lift(&code),
         Ok(None),
@@ -1576,4 +1579,217 @@ fn adc_keeps_frame_dependent_carry_in_the_flags_it_writes() {
     // xor edx, edx; adc edx, 0; sbb ecx, ecx; ret: no frame bits.
     let clean = state_at(&hex("31d2 83d200 19c9 c3"), 7);
     assert_eq!(clean.stack_alias[Gpr::Rcx as usize], StackAlias::Unrelated);
+}
+
+/// The state before the instruction `offset` bytes after the entry, with
+/// the second pass's facts for the calls at the given entry offsets.
+fn state_with_facts(code: &[u8], offset: u64, calls: &[(u64, ProvedCall)]) -> State {
+    let function = lift(code);
+    let calls: BTreeMap<u64, ProvedCall> = calls
+        .iter()
+        .map(|&(offset, proof)| (ENTRY + offset, proof))
+        .collect();
+    let proved = |va| calls.get(&va).copied();
+    let flow = follow(
+        &function,
+        State::entry(),
+        |_| None,
+        None,
+        None,
+        Some(&proved),
+        Cancellation::NEVER,
+    )
+    .unwrap();
+    let index = function
+        .instructions
+        .iter()
+        .position(|instruction| instruction.source.va == ENTRY + offset)
+        .unwrap_or_else(|| panic!("no instruction at +{offset:#x}"));
+    flow.before[index].unwrap_or_else(|| panic!("+{offset:#x} is unreached"))
+}
+
+/// The second pass's frame with facts for the calls at the given offsets.
+fn frame_with_facts(code: &[u8], calls: &[(u64, ProvedCall)]) -> Analysis {
+    let calls: BTreeMap<u64, ProvedCall> = calls
+        .iter()
+        .map(|&(offset, proof)| (ENTRY + offset, proof))
+        .collect();
+    recover_with(&lift(code), Ok(None), Some(&calls), Cancellation::NEVER)
+        .unwrap()
+        .0
+}
+
+/// sub rsp, 0x28; <before>; call next; <after>; add rsp, 0x28; ret
+fn in_frame(before: &[u8], after: &[u8]) -> Vec<u8> {
+    [&SUB_28[..], before, &CALL, after, &ADD_28, &[0xc3]].concat()
+}
+
+/// A callee without calls that reads only RCX.
+const READS_RCX: ProvedCall = ProvedCall {
+    reads: Some(liveness::RegSet::gpr(Gpr::Rcx)),
+    stack_reads: None,
+    writes: false,
+};
+/// mov rcx, rbp
+const RCX_FROM_RBP: [u8; 3] = [0x48, 0x8b, 0xcd];
+/// mov [rsp+0x20], rcx: the first stack argument slot after `sub rsp, 0x28`
+const ARGUMENT_FROM_RCX: [u8; 5] = [0x48, 0x89, 0x4c, 0x24, 0x20];
+/// mov [rsp+0x20], rbp
+const ARGUMENT_FROM_RBP: [u8; 5] = [0x48, 0x89, 0x6c, 0x24, 0x20];
+/// mov rax, [rsp+0x20]
+const RAX_FROM_ARGUMENT: [u8; 5] = [0x48, 0x8b, 0x44, 0x24, 0x20];
+
+/// A closed callee without calls, with clean returns, that reads only
+/// `Unrelated` values returns `Unrelated` values: its result may be
+/// dereferenced. The rule needs the callee's facts; a proved call without
+/// them keeps the conservative `Callee` result.
+#[test]
+fn an_isolated_closed_call_returns_unrelated_values() {
+    // sub rsp, 0x28; call next; mov dword [rax], 1; add rsp, 0x28; ret
+    let code = in_frame(&[], &STORE_RAX);
+    assert_partial(&code);
+    let isolated = state_with_facts(&code, 9, &[(4, READS_RCX)]);
+    for register in VOLATILE_REGS {
+        assert_eq!(
+            isolated.stack_alias[register as usize],
+            StackAlias::Unrelated
+        );
+    }
+    assert!(!isolated.unproved_call);
+    let frame = frame_with_facts(&code, &[(4, READS_RCX)]);
+    assert!(!frame.partial, "{:?}", frame.warnings);
+    let assumed = state_with_facts(&code, 9, &[(4, ProvedCall::ASSUMED)]);
+    assert_eq!(assumed.stack_alias[Gpr::Rax as usize], StackAlias::Callee);
+    assert!(frame_with_facts(&code, &[(4, ProvedCall::ASSUMED)]).partial);
+}
+
+/// Every input the callee reads must be `Unrelated` here: an incoming RBP
+/// copy, a frame address (an escape), an earlier unproved call, frame-
+/// dependent flags or a stack argument holding the incoming RBP keeps the
+/// conservative result.
+#[test]
+fn a_closed_call_with_a_frame_dependent_input_is_not_isolated() {
+    // mov rcx, rbp; call next; mov dword [rax], 1
+    let caller = in_frame(&RCX_FROM_RBP, &STORE_RAX);
+    let after = state_with_facts(&caller, 12, &[(7, READS_RCX)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Callee);
+    // The same copy in a register the callee does not read changes nothing.
+    // mov rdx, rbp; call next; mov dword [rax], 1
+    let unread = in_frame(&[0x48, 0x8b, 0xd5], &STORE_RAX);
+    let after = state_with_facts(&unread, 12, &[(7, READS_RCX)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
+    // lea rcx, [rsp+0x30]; call next; mov dword [rax], 1
+    let escaped = in_frame(&LEA_RCX_30, &STORE_RAX);
+    let after = state_with_facts(&escaped, 14, &[(9, READS_RCX)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Possible);
+    // After an unproved call even an `Unrelated` argument is not enough:
+    // memory outside the frame may hold an address it published.
+    // call [imp]; mov ecx, 1; call next; mov dword [rax], 1
+    let unproved = in_frame(&[&IMPORT[..], &MOV_ECX_1].concat(), &STORE_RAX);
+    let after = state_with_facts(&unproved, 20, &[(15, READS_RCX)]);
+    assert!(after.unproved_call);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Callee);
+    // The flags after `sub rsp, 0x28` depend on RSP; `test ecx, ecx`
+    // replaces them with flags of an `Unrelated` value.
+    let reads_flags = ProvedCall {
+        reads: Some(liveness::RegSet::gpr(Gpr::Rcx).union(liveness::RegSet::FLAGS)),
+        ..READS_RCX
+    };
+    let flags = in_frame(&[], &STORE_RAX);
+    let after = state_with_facts(&flags, 9, &[(4, reads_flags)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Callee);
+    let tested = in_frame(&[0x85, 0xc9], &STORE_RAX);
+    let after = state_with_facts(&tested, 11, &[(6, reads_flags)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
+    // A stack argument the callee reads: its entry-relative bytes
+    // [0x28, 0x30) are the caller's [rsp+0x20, rsp+0x28).
+    let reads_argument = ProvedCall {
+        stack_reads: Some((0x28, 0x30)),
+        ..READS_RCX
+    };
+    let from_rbp = in_frame(&ARGUMENT_FROM_RBP, &STORE_RAX);
+    let after = state_with_facts(&from_rbp, 14, &[(9, reads_argument)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Callee);
+    let after = state_with_facts(&from_rbp, 14, &[(9, READS_RCX)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
+    let from_rcx = in_frame(&ARGUMENT_FROM_RCX, &STORE_RAX);
+    let after = state_with_facts(&from_rcx, 14, &[(9, reads_argument)]);
+    assert_eq!(after.stack_alias[Gpr::Rax as usize], StackAlias::Unrelated);
+}
+
+/// A closed writer is proved only through an isolated call: it then
+/// publishes nothing and leaves the stack-argument slots stored for it, so
+/// a pointer reloaded from one is `Unrelated`. Without the facts, or with a
+/// frame-dependent input, it is an unproved call.
+#[test]
+fn a_closed_writer_is_proved_only_through_an_isolated_call() {
+    // mov [rsp+0x20], rcx; call next; mov rax, [rsp+0x20]; mov dword [rax], 1
+    let code = in_frame(
+        &ARGUMENT_FROM_RCX,
+        &[&RAX_FROM_ARGUMENT[..], &STORE_RAX].concat(),
+    );
+    let writer = ProvedCall {
+        writes: true,
+        ..READS_RCX
+    };
+    let isolated = state_with_facts(&code, 19, &[(9, writer)]);
+    assert!(!isolated.unproved_call);
+    assert_eq!(
+        isolated.stack_alias[Gpr::Rax as usize],
+        StackAlias::Unrelated
+    );
+    let frame = frame_with_facts(&code, &[(9, writer)]);
+    assert!(!frame.partial, "{:?}", frame.warnings);
+    let without_facts = ProvedCall {
+        reads: None,
+        ..writer
+    };
+    let unproved = state_with_facts(&code, 19, &[(9, without_facts)]);
+    assert!(unproved.unproved_call);
+    assert_ne!(
+        unproved.stack_alias[Gpr::Rax as usize],
+        StackAlias::Unrelated
+    );
+    assert!(frame_with_facts(&code, &[(9, without_facts)]).partial);
+    // The same writer receiving the incoming RBP:
+    // mov [rsp+0x20], rcx; mov rcx, rbp; call next; ...
+    let tainted = in_frame(
+        &[&ARGUMENT_FROM_RCX[..], &RCX_FROM_RBP].concat(),
+        &[&RAX_FROM_ARGUMENT[..], &STORE_RAX].concat(),
+    );
+    let after = state_with_facts(&tainted, 22, &[(12, writer)]);
+    assert!(after.unproved_call);
+    // A read-only callee in the same position stays proved.
+    let after = state_with_facts(&tainted, 22, &[(12, READS_RCX)]);
+    assert!(!after.unproved_call);
+}
+
+/// `Analysis::clean_returns`: no volatile GPR at a return holds a stack
+/// address of the callee or the incoming RBP, and nothing escaped.
+#[test]
+fn clean_returns_reject_stack_addresses_and_the_incoming_rbp() {
+    // mov rax, rcx; ret
+    assert!(frame(&[0x48, 0x8b, 0xc1, 0xc3]).clean_returns);
+    // lea rax, [rsp+8]; ret
+    assert!(!frame(&[&LEA_RAX_8[..], &[0xc3]].concat()).clean_returns);
+    // mov rax, rbp; ret
+    assert!(!frame(&[0x48, 0x8b, 0xc5, 0xc3]).clean_returns);
+    // mov r11, rsp; xor eax, eax; ret
+    assert!(!frame(&[0x49, 0x89, 0xe3, 0x31, 0xc0, 0xc3]).clean_returns);
+    // mov [rcx], rsp; xor eax, eax; ret
+    assert!(!frame(&[0x48, 0x89, 0x21, 0x31, 0xc0, 0xc3]).clean_returns);
+    // An unproved call, then every volatile GPR cleared:
+    // call [imp]; xor eax, eax; xor ecx, ecx; xor edx, edx;
+    // xor r8d, r8d; xor r9d, r9d; xor r10d, r10d; xor r11d, r11d; ret
+    let cleared = [
+        &IMPORT[..],
+        &[0x31, 0xc0, 0x31, 0xc9, 0x31, 0xd2],
+        &[
+            0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9, 0x45, 0x31, 0xd2, 0x45, 0x31, 0xdb, 0xc3,
+        ],
+    ]
+    .concat();
+    assert!(!frame(&cleared).clean_returns);
+    // A partial frame has none: jmp rax
+    assert!(!frame(&[0xff, 0xe0]).clean_returns);
 }

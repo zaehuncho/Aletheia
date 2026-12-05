@@ -62,7 +62,7 @@ fn win64_the_second_frame_pass_uses_only_proved_read_only_callees() {
         proved
             .warnings
             .iter()
-            .any(|warning| warning.contains("proved read-only local callees")),
+            .any(|warning| warning.contains("proved closed local callees")),
         "{:?}",
         proved.warnings
     );

@@ -1551,7 +1551,7 @@ impl AnalysisSnapshot {
             .ok_or(AnalysisError::AddressOverflow)?;
         // The second frame pass (frame track, Codex #804) recovers the root
         // exactly as `frame_for` does, with the proved read-only call sites.
-        let mut rerun = |proved: &std::collections::BTreeSet<u64>| {
+        let mut rerun = |proved: &std::collections::BTreeMap<u64, ir::frame::ProvedCall>| {
             let metadata =
                 pe::unwind::for_entry(&self.raw, &self.pe, &self.x64_function_table, entry_rva);
             ir::frame::recover_file_backed_with(
@@ -5091,6 +5091,32 @@ mod tests {
             assert_eq!(wrapper.call_sites[0].source.rva, Some(0x1048));
             assert_eq!(wrapper.call_sites[0].target_rva, 0x1080);
             assert!(!wrapper.call_sites[0].has_closed_integer_proof());
+        }
+    }
+
+    #[test]
+    fn an_isolated_call_keeps_a_volatile_register_its_callee_passes_through() {
+        // A closed identity callee leaves RDX unchanged, so RDX after the
+        // call is what it was before: the incoming RBP stays unresolved,
+        // while an incoming argument copy is `Unrelated`.
+        for (source, partial) in [(0xd1, false), (0xd5, true)] {
+            let mut code = [0xcc; 0x74];
+            code[..17].copy_from_slice(&[
+                0x48, 0x83, 0xec, 0x28, // sub rsp,0x28
+                0x48, 0x8b, source, // mov rdx,rcx or mov rdx,rbp
+                0xe8, 0x64, 0, 0, 0, // call identity at +0x70
+                0x8b, 0x02, // mov eax,[rdx]
+                0x48, 0x83, 0xc4, // add rsp,
+            ]);
+            code[17..19].copy_from_slice(&[0x28, 0xc3]); // 0x28; ret
+            code[0x70..0x74].copy_from_slice(&[0x48, 0x89, 0xc8, 0xc3]); // mov rax,rcx; ret
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let analysis = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{source:#x}: {:?}",
+                analysis.frame.warnings
+            );
         }
     }
 
