@@ -96,7 +96,8 @@ pub(crate) struct ProvedCall {
     /// callee those `Unrelated` at every return of its own complete frame
     /// (`Analysis::clean_return_registers`); for an import only the declared
     /// result, since it is not proved free of values derived from its stack
-    /// pointer in its other volatile registers; for a byte fill RAX, which
+    /// pointer in its other volatile registers (the contract trusts all of
+    /// RAX for a narrower result, `frame_contract`); for a byte fill RAX, which
     /// it returns its destination in.
     pub(crate) returns: liveness::RegSet,
     /// The call is a proved byte fill (`calls::leaf::prove_byte_fill`) of
@@ -158,6 +159,10 @@ pub struct Analysis {
     /// `Unrelated` (`ProvedCall::returns`).
     #[serde(skip)]
     pub(crate) clean_return_registers: liveness::RegSet,
+    /// The frame is complete and at every reached return nothing has escaped
+    /// and no unproved call ran on any path, whatever its clean registers.
+    #[serde(skip)]
+    pub(crate) isolated_returns: bool,
     /// The call sites this recovery treated as proved, with their facts:
     /// import contracts and, in the second pass, proved local callees.
     /// Argument collection over the same function reuses them.
@@ -1064,11 +1069,17 @@ impl State {
             })
     }
 
+    /// Nothing has escaped and no unproved call ran on any path to this
+    /// state (`Analysis::isolated_returns`).
+    fn isolated(self) -> bool {
+        self.escaped.is_empty() && !self.unproved_call
+    }
+
     /// The volatile GPRs `Unrelated` at a return in this state: none once
     /// something escaped or an unproved call ran
     /// (`Analysis::clean_return_registers`).
     fn clean_return_registers(self) -> liveness::RegSet {
-        if !self.escaped.is_empty() || self.unproved_call {
+        if !self.isolated() {
             return liveness::RegSet::EMPTY;
         }
         VOLATILE_REGS
@@ -4352,7 +4363,7 @@ pub(crate) fn recover(
     recover_with(function, metadata, None, cancel)
 }
 
-fn recover_with(
+pub(crate) fn recover_with(
     function: &Function,
     metadata: Result<Option<unwind::Info>, unwind::Error>,
     proved: Option<&BTreeMap<u64, ProvedCall>>,
@@ -4532,18 +4543,21 @@ fn recover_with(
         )
     };
     let partial = flow.missing_edge || flow.budget_exhausted || evidence.unresolved_stack_operand;
-    let clean_return_registers = if partial {
-        liveness::RegSet::EMPTY
-    } else {
+    let returns = || {
         flow.before
             .iter()
             .zip(&function.instructions)
             .filter(|(_, instruction)| matches!(instruction.operation, Operation::Return { .. }))
             .filter_map(|(state, _)| *state)
-            .fold(VOLATILE_GPRS, |clean, state| {
-                clean.intersection(state.clean_return_registers())
-            })
     };
+    let clean_return_registers = if partial {
+        liveness::RegSet::EMPTY
+    } else {
+        returns().fold(VOLATILE_GPRS, |clean, state| {
+            clean.intersection(state.clean_return_registers())
+        })
+    };
+    let isolated_returns = !partial && returns().all(State::isolated);
     let clean_returns = !partial && clean_return_registers == VOLATILE_GPRS;
     if !partial && !layouts.indexed.is_empty() {
         argument_bounds::recover(function, &flow.before, &mut layouts.indexed, cancel)?;
@@ -4570,6 +4584,7 @@ fn recover_with(
         warnings,
         clean_returns,
         clean_return_registers,
+        isolated_returns,
         proved_calls,
     };
     Ok((analysis, stack_states))

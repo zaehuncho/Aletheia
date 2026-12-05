@@ -123,26 +123,24 @@ impl Graph {
     }
 
     /// Recovers the frame of `va`, whose only recursion is calling itself,
-    /// again with its self-calls proved by induction on recursion depth
-    /// (`prove_self_recursion`) when its frame is partial, and keeps the
-    /// result in `functions` if it is complete, so `recursive::prove` can
-    /// prove its interface from it. Both proofs are inductions on the depth
-    /// of the same calls, so their conjunction is one. A callee kept this
-    /// way from `partial` is also `promoted`.
+    /// again with its self-calls assumed proved (`prove_self_recursion`)
+    /// when its frame is partial, and stages the result in `functions` if it
+    /// is complete, so `recursive::prove` can prove the function closed from
+    /// it. Returns the function it replaced, which `summarize_functions`
+    /// restores unless that proof succeeds.
     fn prove_self_calls(
         &mut self,
         va: u64,
         rerun: &CalleeRerun<'_>,
         callees: &BTreeMap<u64, Callee>,
-        promoted: &mut BTreeMap<u64, (Analysis, Vec<StackState>)>,
         cancel: Cancellation<'_>,
-    ) -> Result<(), Cancelled> {
+    ) -> Result<Option<Staged>, Cancelled> {
         let from_partial = !self.functions.contains_key(&va);
         let Some(function) = self.functions.get(&va).or_else(|| self.partial.get(&va)) else {
-            return Ok(());
+            return Ok(None);
         };
         if !function.frame.partial {
-            return Ok(());
+            return Ok(None);
         }
         let layout = Layout::new(&function.function, cancel)?;
         let ssa = Ssa::build(&layout, cancel)?;
@@ -154,24 +152,25 @@ impl Graph {
             cancel,
         )?
         else {
-            return Ok(());
+            return Ok(None);
         };
         let mut function = self
             .functions
             .remove(&va)
             .or_else(|| self.partial.remove(&va))
             .expect("the function was present");
+        let original = function.clone();
         adopt_second_pass(
             &mut function.frame,
             second,
-            "Frame evidence proves the function's calls to itself by induction on recursion depth; the first frame pass, which treats every call as unproved, was partial.".into(),
+            "Frame evidence proves the function's calls to itself by induction on recursion depth, with the function proved closed; the first frame pass, which treats every call as unproved, was partial.".into(),
         );
         function.stack_states = states;
-        if from_partial {
-            promoted.insert(va, (function.frame.clone(), function.stack_states.clone()));
-        }
         self.functions.insert(va, function);
-        Ok(())
+        Ok(Some(Staged {
+            original,
+            from_partial,
+        }))
     }
 
     pub(crate) fn stack_confined(
@@ -282,7 +281,11 @@ impl Graph {
         } = self.summarize_functions(groups, options, cancel)?;
         let sites = &self.sites[&root_va];
         if let Some(callee) = callees.remove(&root_va) {
+            // A recursive root keeps the stack states of the frame its
+            // summary came from: the induction's when `recursive::prove`
+            // kept that frame, otherwise its own.
             frame = callee.local.frame;
+            second_states = Some(callee.local.stack_states);
         } else {
             let retained: Vec<_> = sites
                 .iter()
@@ -385,17 +388,42 @@ impl Graph {
                 .expect("components form an acyclic graph");
             let group = groups.remove(next);
             let recursive = is_recursive(&group, &self.sites);
-            if recursive
+            let staged = if recursive
                 && !limited
                 && let &[va] = group.as_slice()
                 && let Some(rerun) = rerun_callee
             {
-                self.prove_self_calls(va, rerun, &callees, &mut promoted, cancel)?;
-            }
+                self.prove_self_calls(va, rerun, &callees, cancel)?
+                    .map(|staged| (va, staged))
+            } else {
+                None
+            };
             let proved = recursive
                 && !limited
                 && recursive::prove(&group, &self.sites, &self.functions, &mut callees, cancel)?;
             refused_recursion |= recursive && !proved;
+            // The induction assumes each self-call is closed: it forms no
+            // address from its stack pointer outside its own frame, reads
+            // only private bytes it wrote, and publishes nothing. The
+            // recovered frame cannot show that (`prove_self_recursion`);
+            // `recursive::prove` does, through the closed-body proof of every
+            // member. Without it the staged frame is not evidence.
+            if let Some((va, staged)) = staged {
+                if proved {
+                    if staged.from_partial {
+                        let function = &self.functions[&va];
+                        promoted
+                            .insert(va, (function.frame.clone(), function.stack_states.clone()));
+                    }
+                } else {
+                    self.functions.remove(&va);
+                    if staged.from_partial {
+                        self.partial.insert(va, staged.original);
+                    } else {
+                        self.functions.insert(va, staged.original);
+                    }
+                }
+            }
             for &va in &group {
                 resolved.insert(va);
                 let Some(mut function) = self
@@ -424,10 +452,20 @@ impl Graph {
                         if !calls.is_empty() {
                             let (frame, states) = rerun(&function, &calls)?;
                             if !frame.partial {
-                                if function.frame.partial {
+                                let first = if function.frame.partial {
                                     promoted.insert(va, (frame.clone(), states.clone()));
-                                }
-                                function.frame = frame;
+                                    "was partial"
+                                } else {
+                                    "left some volatile register unclean at a return"
+                                };
+                                adopt_second_pass(
+                                    &mut function.frame,
+                                    frame,
+                                    format!(
+                                        "Frame evidence treats {} call(s) to proved closed local callees as closed; the first frame pass, which treats every call as unproved, {first}.",
+                                        calls.len()
+                                    ),
+                                );
                                 function.stack_states = states;
                             }
                         }
@@ -681,23 +719,37 @@ fn entry_reads_with(
 }
 
 /// The frame of a function whose only recursive calls are direct calls to
-/// itself, with those calls proved by induction on recursion depth.
+/// itself, with those calls assumed proved, for `recursive::prove` to
+/// confirm.
 ///
 /// Each self-call is assumed to be a call that may write memory, reads at
 /// most the registers `reads` and no incoming stack argument, and leaves the
 /// volatile GPRs `returns` `Unrelated` (a `ProvedCall`). The frame is
 /// recovered under that assumption, with the facts of the function's other
-/// calls; the assumption holds when the frame is complete, every call has
-/// facts, the function has no incoming stack argument, its entry reads (the
+/// calls. The frame checks that it is complete, every call has facts, every
+/// stack slot is private or a saved register (no incoming argument and no
+/// unclassified access that may straddle into the caller's frame), nothing
+/// escapes and no unproved call runs before a return, its entry reads (the
 /// self-calls using `reads`) are within `reads`, and `returns` is within its
-/// clean returns. A call that returned did so at a finite depth. If every
-/// deeper call met the assumption, the recovered frame and its facts hold for
-/// this one, so by induction every call that returns meets it; the code after
-/// a call that never returns is never reached. Any such assumption is sound,
-/// so `reads` grows from none to the least fixed point and `returns` shrinks
-/// from every volatile GPR to the greatest: assuming fewer reads keeps more
-/// calls isolated, and an untouched incoming RBP would block every isolation
-/// if it were assumed read.
+/// clean returns.
+///
+/// Those checks are not enough. `Unrelated` in the function's own frame
+/// means "not an address in this activation's frame", but the isolation
+/// rule (`State::call`) needs the callee not to hold an address in its
+/// caller's frame: a callee that forms one from its own RSP, or reads one a
+/// sibling activation left in an uninitialized local, returns it as
+/// `Unrelated` (third frame-track review, finding 1). A closed callee does
+/// neither, so the result is evidence only together with
+/// `recursive::prove`'s closed-body proof of the same function
+/// (`Graph::summarize_functions`). With it, a call that returned did so at
+/// a finite depth; if every deeper call met the assumption, the recovered
+/// frame and its facts hold for this one, so by induction every call that
+/// returns meets it, and the code after a call that never returns is never
+/// reached. Any such assumption is sound, so `reads` grows from none to the
+/// least fixed point and `returns` shrinks from every volatile GPR to the
+/// greatest: assuming fewer reads keeps more calls isolated, and an
+/// untouched incoming RBP would block every isolation if it were assumed
+/// read.
 fn prove_self_recursion(
     (layout, ssa): (&Layout<'_>, &Ssa),
     sites: &[(usize, u64)],
@@ -742,10 +794,12 @@ fn prove_self_recursion(
         calls.extend(own.iter().map(|&va| (va, assumed)));
         let (frame, states) = rerun(&calls)?;
         if frame.partial
+            || !frame.isolated_returns
             || frame.stack_slots.iter().any(|slot| {
                 matches!(
                     slot.region,
                     crate::ir::frame::StackRegion::IncomingArgument { .. }
+                        | crate::ir::frame::StackRegion::Unclassified
                 )
             })
         {
@@ -777,6 +831,13 @@ fn prove_self_recursion(
         assumed.returns = assumed.returns.intersection(frame.clean_return_registers);
     }
     Ok(None)
+}
+
+/// A function whose frame `Graph::prove_self_calls` replaced: the function
+/// before, and whether it came from `partial`.
+struct Staged {
+    original: LocalFunction,
+    from_partial: bool,
 }
 
 /// The second frame pass replaces the first: its warnings, then `note`, then
@@ -1076,4 +1137,215 @@ pub(super) fn summarize_callee(
         reads_incoming_volatile,
         entry_reads,
     })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    const ENTRY: u64 = 0x1000;
+
+    /// A function that reads through its second argument, then, unless its
+    /// first is zero, calls itself with the first decremented and `setup`
+    /// choosing the second and runs `after`; at zero it runs `base` instead.
+    /// Each part is 5 bytes.
+    pub(crate) fn self_recursive_code(setup: &[u8; 5], after: &[u8; 5], base: &[u8; 5]) -> Vec<u8> {
+        [
+            &[0x48, 0x83, 0xec, 0x28][..], // sub rsp,0x28
+            &[0x8b, 0x02],                 // mov eax,[rdx]
+            &[0x85, 0xc9],                 // test ecx,ecx
+            &[0x74, 0x13],                 // je base
+            &[0xff, 0xc9],                 // dec ecx
+            setup,
+            &[0xe8, 0xea, 0xff, 0xff, 0xff], // call itself
+            after,
+            &[0xeb, 0x05], // jmp out
+            base,
+            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // out: add rsp,0x28; ret
+        ]
+        .concat()
+    }
+
+    pub(crate) const UNRELATED: [u8; 5] = [0x48, 0x89, 0xfa, 0x90, 0x90]; // mov rdx,rdi
+    pub(crate) const DEREFERENCE: [u8; 5] = [0x8b, 0x00, 0x90, 0x90, 0x90]; // mov eax,[rax]
+    pub(crate) const ZERO: [u8; 5] = [0x31, 0xc0, 0x90, 0x90, 0x90]; // xor eax,eax
+
+    /// Third frame-track review, finding 1a. f(2) stores 5 in a local, calls
+    /// f(0) (B), then f(1) (C), and writes 0 through C's result. B forms the
+    /// address of f(2)'s local from its own RSP and leaves it in its own
+    /// local at [rsp+20h]; C, at the same RSP, returns that slot without
+    /// writing it. Read in one activation's frame, both values are
+    /// `Unrelated`.
+    pub(crate) const SIBLING_LEAK: [u8; 0x4a] = [
+        0x48, 0x83, 0xec, 0x38, // sub rsp,38h
+        0x83, 0xf9, 0x01, // cmp ecx,1
+        0x72, 0x27, // jb 30h
+        0x74, 0x35, // je 40h
+        0xc7, 0x44, 0x24, 0x30, 0x05, 0x00, 0x00, 0x00, // mov dword [rsp+30h],5
+        0x31, 0xc9, // xor ecx,ecx
+        0xe8, 0xe6, 0xff, 0xff, 0xff, // call f
+        0xb9, 0x01, 0x00, 0x00, 0x00, // mov ecx,1
+        0xe8, 0xdc, 0xff, 0xff, 0xff, // call f
+        0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, // mov dword [rax],0
+        0x8b, 0x44, 0x24, 0x30, // mov eax,[rsp+30h]
+        0xeb, 0x15, // jmp 45h
+        0x48, 0x89, 0xe0, // 30: mov rax,rsp
+        0x48, 0x83, 0xc0, 0x70, // add rax,70h: the caller's [rsp+30h]
+        0x48, 0x89, 0x44, 0x24, 0x20, // mov [rsp+20h],rax
+        0x31, 0xc0, // xor eax,eax
+        0xeb, 0x05, // jmp 45h
+        0x48, 0x8b, 0x44, 0x24, 0x20, // 40: mov rax,[rsp+20h], never written here
+        0x48, 0x83, 0xc4, 0x38, // 45: add rsp,38h
+        0xc3, // ret
+    ];
+
+    /// Third review, finding 1b: the base case publishes an address in its
+    /// caller's frame, and the recursive case writes through the global
+    /// after the call.
+    pub(crate) const PUBLISHED: [u8; 0x37] = [
+        0x48, 0x83, 0xec, 0x38, // sub rsp,38h
+        0x85, 0xc9, // test ecx,ecx
+        0x74, 0x18, // je 20h
+        0xff, 0xc9, // dec ecx
+        0xe8, 0xf1, 0xff, 0xff, 0xff, // call f
+        0x48, 0x8b, 0x05, 0xea, 0x0f, 0x00, 0x00, // mov rax,[rip+0feah]: [2000h]
+        0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, // mov dword [rax],0
+        0x31, 0xc0, // xor eax,eax
+        0xeb, 0x12, // jmp 32h
+        0x48, 0x89, 0xe0, // 20: mov rax,rsp
+        0x48, 0x05, 0x80, 0x00, 0x00, 0x00, // add rax,80h
+        0x48, 0x89, 0x05, 0xd0, 0x0f, 0x00, 0x00, // mov [rip+0fd0h],rax: [2000h]
+        0x31, 0xc0, // xor eax,eax
+        0x48, 0x83, 0xc4, 0x38, // 32: add rsp,38h
+        0xc3, // ret
+    ];
+
+    /// Third review, finding 1c: the base case writes a qword that
+    /// straddles the home area and the incoming arguments, which the frame
+    /// classifies as `Unclassified`.
+    pub(crate) const STRADDLE: [u8; 0x23] = [
+        0x48, 0x83, 0xec, 0x38, // sub rsp,38h
+        0x85, 0xc9, // test ecx,ecx
+        0x74, 0x0b, // je 13h
+        0xff, 0xc9, // dec ecx
+        0xe8, 0xf1, 0xff, 0xff, 0xff, // call f
+        0x8b, 0x00, // mov eax,[rax]
+        0xeb, 0x0b, // jmp 1eh
+        0x48, 0xc7, 0x44, 0x24, 0x5c, 0x00, 0x00, 0x00, 0x00, // 13: mov qword [rsp+5ch],0
+        0x31, 0xc0, // xor eax,eax
+        0x48, 0x83, 0xc4, 0x38, // 1e: add rsp,38h
+        0xc3, // ret
+    ];
+
+    /// The base case reads its fifth argument.
+    const INCOMING: [u8; 0x1c] = [
+        0x48, 0x83, 0xec, 0x28, // sub rsp,28h
+        0x85, 0xc9, // test ecx,ecx
+        0x74, 0x0b, // je 13h
+        0xff, 0xc9, // dec ecx
+        0xe8, 0xf1, 0xff, 0xff, 0xff, // call f
+        0x8b, 0x00, // mov eax,[rax]
+        0xeb, 0x04, // jmp 17h
+        0x8b, 0x44, 0x24, 0x50, // 13: mov eax,[rsp+50h]
+        0x48, 0x83, 0xc4, 0x28, // 17: add rsp,28h
+        0xc3, // ret
+    ];
+
+    /// `prove_self_recursion` on `code` at `ENTRY`, with no other local
+    /// callee and no import contract, after checking the first pass is
+    /// partial.
+    fn self_recursion(code: &[u8]) -> Option<Analysis> {
+        let cancel = Cancellation::NEVER;
+        let decoded = crate::disasm::disassemble_linear(code, ENTRY, 64);
+        let function = crate::ir::lift_function(None, ENTRY, &decoded, Vec::new(), cancel).unwrap();
+        let first = crate::ir::frame::recover(&function, Ok(None), cancel)
+            .unwrap()
+            .0;
+        assert!(first.partial, "{:?}", first.warnings);
+        let layout = Layout::new(&function, cancel).unwrap();
+        let ssa = Ssa::build(&layout, cancel).unwrap();
+        let sites: Vec<_> = function
+            .instructions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, instruction)| match instruction.operation {
+                Operation::Call {
+                    target: Target::Direct { va },
+                    ..
+                } => Some((index, va)),
+                _ => None,
+            })
+            .collect();
+        assert!(!sites.is_empty());
+        let mut rerun = |calls: &BTreeMap<u64, ProvedCall>| {
+            crate::ir::frame::recover_with(&function, Ok(None), Some(calls), cancel)
+        };
+        prove_self_recursion(
+            (&layout, &ssa),
+            &sites,
+            &BTreeMap::new(),
+            &mut rerun,
+            cancel,
+        )
+        .unwrap()
+        .map(|(frame, _)| frame)
+    }
+
+    #[test]
+    fn self_call_assumptions_hold_only_against_the_recovered_frame() {
+        // Assumed isolated with clean results, the self-call leaves the
+        // dereference of its result resolved and the assumption holds. An
+        // argument the function reads must be unrelated once the assumed
+        // reads include it: a frame address escapes at any call, and an
+        // incoming RBP fails isolation. A base case that returns a frame
+        // address in RAX leaves RAX out of the results the calls may assume;
+        // one that returns it in RCX, which the recursive path returns in
+        // RAX, does so a round later. A published frame address, a straddling
+        // store, and an incoming stack argument are refused outright.
+        const FRAME: [u8; 5] = [0x48, 0x8d, 0x54, 0x24, 0x20]; // lea rdx,[rsp+0x20]
+        const RBP: [u8; 5] = [0x48, 0x89, 0xea, 0x90, 0x90]; // mov rdx,rbp
+        // mov edx,[rax]; mov rax,rcx
+        const RESULT_FROM_RCX: [u8; 5] = [0x8b, 0x10, 0x48, 0x89, 0xc8];
+        const RAX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x44, 0x24, 0x20]; // lea rax,[rsp+0x20]
+        const RCX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x4c, 0x24, 0x20]; // lea rcx,[rsp+0x20]
+        for (label, code, accepted) in [
+            (
+                "unrelated argument",
+                self_recursive_code(&UNRELATED, &DEREFERENCE, &ZERO),
+                true,
+            ),
+            (
+                "frame address argument",
+                self_recursive_code(&FRAME, &DEREFERENCE, &ZERO),
+                false,
+            ),
+            (
+                "incoming RBP argument",
+                self_recursive_code(&RBP, &DEREFERENCE, &ZERO),
+                false,
+            ),
+            (
+                "frame address result",
+                self_recursive_code(&UNRELATED, &DEREFERENCE, &RAX_LOCAL),
+                false,
+            ),
+            (
+                "frame address through RCX",
+                self_recursive_code(&UNRELATED, &RESULT_FROM_RCX, &RCX_LOCAL),
+                false,
+            ),
+            ("published frame address", PUBLISHED.to_vec(), false),
+            ("straddling store", STRADDLE.to_vec(), false),
+            ("incoming stack argument", INCOMING.to_vec(), false),
+            // The frame cannot tell (see `prove_self_recursion`): only
+            // `recursive::prove` refuses this one.
+            ("sibling leak", SIBLING_LEAK.to_vec(), true),
+        ] {
+            let frame = self_recursion(&code);
+            assert_eq!(frame.is_some(), accepted, "{label}: {frame:?}");
+            if let Some(frame) = frame {
+                assert!(!frame.partial && frame.isolated_returns, "{label}");
+            }
+        }
+    }
 }

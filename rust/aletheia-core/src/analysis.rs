@@ -5327,82 +5327,42 @@ mod tests {
         }
     }
 
-    /// A root that reads through its second argument, then, unless its first
-    /// is zero, calls itself with the first decremented and `setup` choosing
-    /// the second and runs `after`; at zero it runs `base` instead. Each part
-    /// is 5 bytes.
-    fn self_recursive_image(setup: &[u8; 5], after: &[u8; 5], base: &[u8; 5]) -> AnalysisSnapshot {
-        let code = [
-            &[0x48, 0x83, 0xec, 0x28][..], // sub rsp,0x28
-            &[0x8b, 0x02],                 // mov eax,[rdx]
-            &[0x85, 0xc9],                 // test ecx,ecx
-            &[0x74, 0x13],                 // je base
-            &[0xff, 0xc9],                 // dec ecx
-            setup,
-            &[0xe8, 0xea, 0xff, 0xff, 0xff], // call the root
-            after,
-            &[0xeb, 0x05], // jmp out
-            base,
-            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // out: add rsp,0x28; ret
-        ]
-        .concat();
-        snapshot(&[section(0x1000, &code)], 0x1000)
-    }
-
     #[test]
-    fn a_root_proves_its_calls_to_itself_by_induction() {
-        // The self-call is unproved in the first pass, so the dereference of
-        // its result is unresolved. Assumed isolated with clean results, the
-        // frame is complete and the assumption holds. An argument the root
-        // reads must be unrelated once the assumed reads include it: a frame
-        // address escapes at any call, and an incoming RBP fails isolation.
-        // A base case that returns a frame address in RAX leaves RAX out of
-        // the results the calls may assume; one that returns it in RCX, which
-        // the recursive path returns in RAX, does so a round later.
-        const UNRELATED: [u8; 5] = [0x48, 0x89, 0xfa, 0x90, 0x90]; // mov rdx,rdi
-        const FRAME: [u8; 5] = [0x48, 0x8d, 0x54, 0x24, 0x20]; // lea rdx,[rsp+0x20]
-        const RBP: [u8; 5] = [0x48, 0x89, 0xea, 0x90, 0x90]; // mov rdx,rbp
-        const DEREFERENCE: [u8; 5] = [0x8b, 0x00, 0x90, 0x90, 0x90]; // mov eax,[rax]
-        // mov edx,[rax]; mov rax,rcx
-        const RESULT_FROM_RCX: [u8; 5] = [0x8b, 0x10, 0x48, 0x89, 0xc8];
-        const ZERO: [u8; 5] = [0x31, 0xc0, 0x90, 0x90, 0x90]; // xor eax,eax
-        const RAX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x44, 0x24, 0x20]; // lea rax,[rsp+0x20]
-        const RCX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x4c, 0x24, 0x20]; // lea rcx,[rsp+0x20]
-        for (label, setup, after, base, partial) in [
-            ("unrelated argument", UNRELATED, DEREFERENCE, ZERO, false),
-            ("frame address argument", FRAME, DEREFERENCE, ZERO, true),
-            ("incoming RBP argument", RBP, DEREFERENCE, ZERO, true),
+    fn a_self_recursive_frame_needs_a_closed_recursive_proof() {
+        // Each frame is complete with its self-calls assumed proved, and the
+        // first passes its induction checks, but only a closed body
+        // justifies the assumption (`recursive::prove`), so each root keeps
+        // its partial first pass. The first reads memory through an
+        // argument; the others are the third frame-track review's
+        // counterexamples: a caller-frame address formed from RSP that a
+        // sibling activation leaves in an uninitialized local, one published
+        // in a global, and a store straddling into the incoming arguments.
+        use crate::ir::calls::graph::tests::{
+            DEREFERENCE, PUBLISHED, SIBLING_LEAK, STRADDLE, UNRELATED, ZERO, self_recursive_code,
+        };
+        for (label, code) in [
             (
-                "frame address result",
-                UNRELATED,
-                DEREFERENCE,
-                RAX_LOCAL,
-                true,
+                "argument memory",
+                self_recursive_code(&UNRELATED, &DEREFERENCE, &ZERO),
             ),
-            (
-                "frame address through RCX",
-                UNRELATED,
-                RESULT_FROM_RCX,
-                RCX_LOCAL,
-                true,
-            ),
+            ("sibling leak", SIBLING_LEAK.to_vec()),
+            ("published frame address", PUBLISHED.to_vec()),
+            ("straddling store", STRADDLE.to_vec()),
         ] {
-            let analysis = self_recursive_image(&setup, &after, &base)
+            let analysis = snapshot(&[section(0x1000, &code)], 0x1000)
                 .analyze_ir(0, 100)
                 .unwrap();
-            assert_eq!(
-                analysis.frame.partial, partial,
+            assert!(
+                analysis.frame.partial,
                 "{label}: {:?}",
                 analysis.frame.warnings
             );
-            // A refused induction leaves the first pass.
-            assert_eq!(
-                analysis
+            assert!(
+                !analysis
                     .frame
                     .warnings
                     .iter()
                     .any(|warning| warning.contains("induction")),
-                !partial,
                 "{label}: {:?}",
                 analysis.frame.warnings
             );
@@ -5436,6 +5396,15 @@ mod tests {
         let image = snapshot(&[section(0x1000, &code)], 0x1000);
         let analysis = image.analyze_ir(0, 100).unwrap();
         assert!(!analysis.frame.partial, "{:?}", analysis.frame.warnings);
+        assert!(
+            analysis
+                .frame
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("induction")),
+            "{:?}",
+            analysis.frame.warnings
+        );
         assert!(
             analysis
                 .frame
