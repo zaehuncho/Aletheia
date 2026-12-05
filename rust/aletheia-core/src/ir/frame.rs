@@ -402,6 +402,11 @@ impl UnwindReport {
 /// or ecx, 1; L:`) stays `Unrelated`. That is a documented limitation of
 /// these diagnostic facts; a confinement proof built on them must treat a
 /// branch on frame-derived flags as unknown.
+///
+/// A8: a typed import contract (`render::frame_contract`) is trusted as
+/// declared, including the upper bits of RAX that the Win64 ABI leaves
+/// undefined for a narrower declared result: after an isolated call they hold
+/// no address in F. Every import added to the curated contracts inherits this.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum StackAlias {
     /// No data flow from entry RSP reaches the value through this function's

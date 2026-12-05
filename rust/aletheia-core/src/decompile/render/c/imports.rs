@@ -187,9 +187,10 @@ pub(crate) fn frame_contract(
         stack_reads: None,
         writes,
         fill: None,
-        // Trusted like the rest of the typed contract: the declared result,
-        // including the upper bits the Win64 ABI leaves undefined for a
-        // narrower one, holds no address in the caller's frame. Tracking
+        // Trusted like the rest of the typed contract (frame model A8): the
+        // declared result, including the upper bits the Win64 ABI leaves
+        // undefined for a narrower one, holds no address in the caller's
+        // frame. Tracking
         // RAX's low lanes apart from its upper bits would drop that
         // assumption (third frame-track review; deferred, since the frame
         // flow keeps one alias per register and a narrow read of a

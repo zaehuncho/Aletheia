@@ -5369,6 +5369,24 @@ mod tests {
         }
     }
 
+    /// ackermann_bounded -O2 in miniature (see the test below).
+    const BOUNDED_ACKERMANN: [u8; 33] = [
+        0x53, // push rbx
+        0x48, 0x83, 0xec, 0x20, // sub rsp,0x20
+        0x89, 0xcb, // mov ebx,ecx
+        0x85, 0xdb, // loop: test ebx,ebx
+        0x74, 0x0d, // je out
+        0xff, 0xcb, // dec ebx
+        0x89, 0xd9, // mov ecx,ebx
+        0xe8, 0xec, 0xff, 0xff, 0xff, // call itself
+        0x89, 0xc2, // mov edx,eax
+        0xeb, 0xef, // jmp loop
+        0x8d, 0x42, 0x01, // out: lea eax,[rdx+1]
+        0x48, 0x83, 0xc4, 0x20, // add rsp,0x20
+        0x5b, // pop rbx
+        0xc3, // ret
+    ];
+
     #[test]
     fn a_self_call_proved_by_induction_gets_a_c_interface() {
         // ackermann_bounded -O2 in miniature: a loop passes each self-call's
@@ -5377,22 +5395,7 @@ mod tests {
         // on the last result is unresolved. With the self-calls proved by
         // induction the frame is complete, and `recursive::prove` gives the
         // self-call its closed integer interface, so C renders it.
-        let code = [
-            0x53, // push rbx
-            0x48, 0x83, 0xec, 0x20, // sub rsp,0x20
-            0x89, 0xcb, // mov ebx,ecx
-            0x85, 0xdb, // loop: test ebx,ebx
-            0x74, 0x0d, // je out
-            0xff, 0xcb, // dec ebx
-            0x89, 0xd9, // mov ecx,ebx
-            0xe8, 0xec, 0xff, 0xff, 0xff, // call the root
-            0x89, 0xc2, // mov edx,eax
-            0xeb, 0xef, // jmp loop
-            0x8d, 0x42, 0x01, // out: lea eax,[rdx+1]
-            0x48, 0x83, 0xc4, 0x20, // add rsp,0x20
-            0x5b, // pop rbx
-            0xc3, // ret
-        ];
+        let code = BOUNDED_ACKERMANN;
         let image = snapshot(&[section(0x1000, &code)], 0x1000);
         let analysis = image.analyze_ir(0, 100).unwrap();
         assert!(!analysis.frame.partial, "{:?}", analysis.frame.warnings);
@@ -5412,6 +5415,53 @@ mod tests {
                 .iter()
                 .any(|site| site.target_rva == 0x1000 && site.has_closed_integer_proof()),
             "{:?}",
+            analysis.frame.call_sites
+        );
+        let c = image
+            .decompile_with_renderer(
+                0,
+                100,
+                Default::default(),
+                decompile::Renderer::C,
+                Cancellation::NEVER,
+            )
+            .unwrap();
+        assert_eq!(
+            c.dialect,
+            Some(decompile::render::Dialect::C),
+            "{:?}
+{}",
+            c.warnings,
+            c.source
+        );
+        assert!(c.source.contains("aletheia_call_1000("), "{}", c.source);
+    }
+
+    #[test]
+    fn a_self_recursive_callee_proved_by_induction_gives_its_caller_c() {
+        // The same function as a callee: its first frame pass is partial, so
+        // it starts among the partial callees, and only the induction,
+        // confirmed by `recursive::prove`, gives the root's call to it a
+        // closed integer interface.
+        let root = [
+            0x48, 0x83, 0xec, 0x28, // sub rsp,0x28
+            0xb9, 0x05, 0x00, 0x00, 0x00, // mov ecx,5
+            0xe8, 0xd1, 0xff, 0xff, 0xff, // call the callee at 0x1000
+            0x83, 0xc0, 0x01, // add eax,1
+            0x48, 0x83, 0xc4, 0x28, // add rsp,0x28
+            0xc3, // ret
+        ];
+        let code = [&BOUNDED_ACKERMANN[..], &root].concat();
+        let image = snapshot(&[section(0x1000, &code)], 0x1021);
+        let analysis = image.analyze_ir(0, 100).unwrap();
+        assert!(
+            analysis
+                .frame
+                .call_sites
+                .iter()
+                .any(|site| site.target_rva == 0x1000 && site.has_closed_integer_proof()),
+            "{:?} {:?}",
+            analysis.frame.warnings,
             analysis.frame.call_sites
         );
         let c = image

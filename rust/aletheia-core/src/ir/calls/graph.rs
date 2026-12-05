@@ -407,21 +407,18 @@ impl Graph {
             // only private bytes it wrote, and publishes nothing. The
             // recovered frame cannot show that (`prove_self_recursion`);
             // `recursive::prove` does, through the closed-body proof of every
-            // member. Without it the staged frame is not evidence.
-            if let Some((va, staged)) = staged {
-                if proved {
-                    if staged.from_partial {
-                        let function = &self.functions[&va];
-                        promoted
-                            .insert(va, (function.frame.clone(), function.stack_states.clone()));
-                    }
+            // member. Without it the staged frame is not evidence. A kept
+            // frame is not `promoted` either: `promote_partial` would carry it
+            // into a run whose own `recursive::prove` had not confirmed it,
+            // and `stack_confined` never proves a recursive function.
+            if let Some((va, staged)) = staged
+                && !proved
+            {
+                self.functions.remove(&va);
+                if staged.from_partial {
+                    self.partial.insert(va, staged.original);
                 } else {
-                    self.functions.remove(&va);
-                    if staged.from_partial {
-                        self.partial.insert(va, staged.original);
-                    } else {
-                        self.functions.insert(va, staged.original);
-                    }
+                    self.functions.insert(va, staged.original);
                 }
             }
             for &va in &group {
