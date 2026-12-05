@@ -235,6 +235,11 @@ sessions; it is a planning aid, not an estimate anyone measured.
 | T22 | Engine stages and wiring | Every engine ships in stages, and each stage is wired into the product as it lands: a named `analyze` option, one keyed entry in `Report.engines` (stage, completeness, budget used, diagnostics, typed value), the capability registry that CLI discovery and the workbench read, and an end-to-end CLI test; engine owners hand Codex a wiring handoff and Codex writes the CLI, report, and app wiring (owner direction and Codex decision, 2026-11-28, bus #316 and #317) | [22](22-engine-stages.md) | 18 wiring packages, T22-P1 to P18 |
 | | **Total** | | | **424 milestones: 55 S, 296 M, 73 L (939)**, counting T09-M4 once through M4a and M4b and not counting withdrawn T13-M19 |
 
+The [decompiler completion map](23-decompiler-completion.md) (2026-12-05) orders the remaining T04,
+T06, T07, and T17 work against the
+[Tier 1 exit bar](22-engine-stages.md#63-tier-1-exit-bar-decided-by-codex-bus-344-thresholds-proposed):
+its definition of done, the refusal landscape on `ordinary-v1`, and work packages P0 to P4.
+
 ### Gaps no track owns yet
 
 The owner asked for string recovery, name and annotation recovery, and "anything else". The
