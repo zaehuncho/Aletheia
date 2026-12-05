@@ -122,6 +122,58 @@ impl Graph {
         Ok(())
     }
 
+    /// Recovers the frame of `va`, whose only recursion is calling itself,
+    /// again with its self-calls proved by induction on recursion depth
+    /// (`prove_self_recursion`) when its frame is partial, and keeps the
+    /// result in `functions` if it is complete, so `recursive::prove` can
+    /// prove its interface from it. Both proofs are inductions on the depth
+    /// of the same calls, so their conjunction is one. A callee kept this
+    /// way from `partial` is also `promoted`.
+    fn prove_self_calls(
+        &mut self,
+        va: u64,
+        rerun: &CalleeRerun<'_>,
+        callees: &BTreeMap<u64, Callee>,
+        promoted: &mut BTreeMap<u64, (Analysis, Vec<StackState>)>,
+        cancel: Cancellation<'_>,
+    ) -> Result<(), Cancelled> {
+        let from_partial = !self.functions.contains_key(&va);
+        let Some(function) = self.functions.get(&va).or_else(|| self.partial.get(&va)) else {
+            return Ok(());
+        };
+        if !function.frame.partial {
+            return Ok(());
+        }
+        let layout = Layout::new(&function.function, cancel)?;
+        let ssa = Ssa::build(&layout, cancel)?;
+        let Some((second, states)) = prove_self_recursion(
+            (&layout, &ssa),
+            &self.sites[&va],
+            callees,
+            &mut |calls| rerun(function, calls),
+            cancel,
+        )?
+        else {
+            return Ok(());
+        };
+        let mut function = self
+            .functions
+            .remove(&va)
+            .or_else(|| self.partial.remove(&va))
+            .expect("the function was present");
+        adopt_second_pass(
+            &mut function.frame,
+            second,
+            "Frame evidence proves the function's calls to itself by induction on recursion depth; the first frame pass, which treats every call as unproved, was partial.".into(),
+        );
+        function.stack_states = states;
+        if from_partial {
+            promoted.insert(va, (function.frame.clone(), function.stack_states.clone()));
+        }
+        self.functions.insert(va, function);
+        Ok(())
+    }
+
     pub(crate) fn stack_confined(
         &self,
         eligible: impl Fn(&LocalFunction) -> bool,
@@ -240,22 +292,16 @@ impl Graph {
             if frame.partial {
                 let proved = proved_calls((&layout, &ssa), &retained, &callees, cancel)?;
                 if !proved.is_empty() {
-                    let (mut second, states) = rerun(&proved)?;
+                    let (second, states) = rerun(&proved)?;
                     if !second.partial {
-                        let mut warnings = std::mem::take(&mut second.warnings);
-                        warnings.push(format!(
-                            "Frame evidence treats {} call(s) to proved closed local callees as closed; the first frame pass, which treats every call as unproved, was partial.",
-                            proved.len()
-                        ));
-                        for warning in std::mem::take(&mut frame.warnings) {
-                            if !warnings.contains(&warning) {
-                                warnings.push(warning);
-                            }
-                        }
-                        second.warnings = warnings;
-                        second.duplicated_scalar_arguments =
-                            std::mem::take(&mut frame.duplicated_scalar_arguments);
-                        frame = second;
+                        adopt_second_pass(
+                            &mut frame,
+                            second,
+                            format!(
+                                "Frame evidence treats {} call(s) to proved closed local callees as closed; the first frame pass, which treats every call as unproved, was partial.",
+                                proved.len()
+                            ),
+                        );
                         second_states = Some(states);
                     }
                 }
@@ -339,6 +385,13 @@ impl Graph {
                 .expect("components form an acyclic graph");
             let group = groups.remove(next);
             let recursive = is_recursive(&group, &self.sites);
+            if recursive
+                && !limited
+                && let &[va] = group.as_slice()
+                && let Some(rerun) = rerun_callee
+            {
+                self.prove_self_calls(va, rerun, &callees, &mut promoted, cancel)?;
+            }
             let proved = recursive
                 && !limited
                 && recursive::prove(&group, &self.sites, &self.functions, &mut callees, cancel)?;
@@ -594,6 +647,153 @@ fn byte_fill(
 /// calls the frame was recovered with (local callees, fills, import
 /// contracts), or else from the entry reads of a direct local callee.
 /// `None` unless every call has them.
+/// The registers live at a function's entry when every volatile GPR is live
+/// at its returns and each call in `nested` uses the registers listed for it
+/// and RSP, replaces the volatile GPRs, and may write the flags
+/// (`summarize_callee`). `None` if the liveness budget ran out.
+fn entry_reads_with(
+    layout: &Layout<'_>,
+    nested: &BTreeMap<u64, liveness::RegSet>,
+    cancel: Cancellation<'_>,
+) -> Result<Option<liveness::RegSet>, Cancelled> {
+    let Some(entry) = layout.index(layout.function.entry_va) else {
+        return Ok(None);
+    };
+    let replaced = crate::ir::frame::VOLATILE_GPRS;
+    let live = liveness::Liveness::compute_with_effects(
+        layout,
+        crate::ir::frame::VOLATILE_GPRS,
+        |instruction| {
+            let &reads = nested.get(&instruction.source.va)?;
+            Some(liveness::Effects {
+                uses: reads.union(liveness::RegSet::gpr(crate::ir::Gpr::Rsp)),
+                defs: replaced.union(liveness::RegSet::FLAGS),
+                kills: replaced,
+                reads_memory: true,
+                writes_memory: true,
+                untracked: true,
+                control: liveness::Control::Next,
+            })
+        },
+        cancel,
+    )?;
+    Ok((!live.budget_exhausted()).then(|| live.live_in(entry)))
+}
+
+/// The frame of a function whose only recursive calls are direct calls to
+/// itself, with those calls proved by induction on recursion depth.
+///
+/// Each self-call is assumed to be a call that may write memory, reads at
+/// most the registers `reads` and no incoming stack argument, and leaves the
+/// volatile GPRs `returns` `Unrelated` (a `ProvedCall`). The frame is
+/// recovered under that assumption, with the facts of the function's other
+/// calls; the assumption holds when the frame is complete, every call has
+/// facts, the function has no incoming stack argument, its entry reads (the
+/// self-calls using `reads`) are within `reads`, and `returns` is within its
+/// clean returns. A call that returned did so at a finite depth. If every
+/// deeper call met the assumption, the recovered frame and its facts hold for
+/// this one, so by induction every call that returns meets it; the code after
+/// a call that never returns is never reached. Any such assumption is sound,
+/// so `reads` grows from none to the least fixed point and `returns` shrinks
+/// from every volatile GPR to the greatest: assuming fewer reads keeps more
+/// calls isolated, and an untouched incoming RBP would block every isolation
+/// if it were assumed read.
+fn prove_self_recursion(
+    (layout, ssa): (&Layout<'_>, &Ssa),
+    sites: &[(usize, u64)],
+    callees: &BTreeMap<u64, Callee>,
+    rerun: &mut FrameRerun<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<Option<(Analysis, Vec<StackState>)>, Cancelled> {
+    const MAX_ROUNDS: usize = 8;
+    let entry_va = layout.function.entry_va;
+    let mut own = Vec::new();
+    let mut others = Vec::new();
+    for &(index, target) in sites {
+        let instruction = &layout.function.instructions[index];
+        if target != entry_va {
+            others.push((index, target));
+        } else if matches!(
+            instruction.operation,
+            Operation::Call {
+                target: Target::Direct { va },
+                ..
+            } if va == entry_va
+        ) {
+            own.push(instruction.source.va);
+        } else {
+            return Ok(None);
+        }
+    }
+    if own.is_empty() {
+        return Ok(None);
+    }
+    let base = proved_calls((layout, ssa), &others, callees, cancel)?;
+    let mut assumed = ProvedCall {
+        reads: Some(liveness::RegSet::EMPTY),
+        stack_reads: None,
+        writes: true,
+        returns: crate::ir::frame::VOLATILE_GPRS,
+        fill: None,
+    };
+    for _ in 0..MAX_ROUNDS {
+        cancel.check()?;
+        let mut calls = base.clone();
+        calls.extend(own.iter().map(|&va| (va, assumed)));
+        let (frame, states) = rerun(&calls)?;
+        if frame.partial
+            || frame.stack_slots.iter().any(|slot| {
+                matches!(
+                    slot.region,
+                    crate::ir::frame::StackRegion::IncomingArgument { .. }
+                )
+            })
+        {
+            return Ok(None);
+        }
+        // The rerun adds import contracts: take every call's facts from the
+        // frame's own map.
+        let mut nested = BTreeMap::new();
+        for instruction in &layout.function.instructions {
+            if matches!(instruction.operation, Operation::Call { .. }) {
+                let Some(reads) = frame
+                    .proved_calls
+                    .get(&instruction.source.va)
+                    .and_then(|proof| proof.reads)
+                else {
+                    return Ok(None);
+                };
+                nested.insert(instruction.source.va, reads);
+            }
+        }
+        let Some(reads) = entry_reads_with(layout, &nested, cancel)? else {
+            return Ok(None);
+        };
+        let assumed_reads = assumed.reads.unwrap_or(liveness::RegSet::ALL);
+        if assumed_reads.contains(reads) && frame.clean_return_registers.contains(assumed.returns) {
+            return Ok(Some((frame, states)));
+        }
+        assumed.reads = Some(assumed_reads.union(reads));
+        assumed.returns = assumed.returns.intersection(frame.clean_return_registers);
+    }
+    Ok(None)
+}
+
+/// The second frame pass replaces the first: its warnings, then `note`, then
+/// the first pass's other warnings.
+fn adopt_second_pass(frame: &mut Analysis, mut second: Analysis, note: String) {
+    let mut warnings = std::mem::take(&mut second.warnings);
+    warnings.push(note);
+    for warning in std::mem::take(&mut frame.warnings) {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    second.warnings = warnings;
+    second.duplicated_scalar_arguments = std::mem::take(&mut frame.duplicated_scalar_arguments);
+    *frame = second;
+}
+
 fn nested_entry_reads(
     layout: &Layout<'_>,
     sites: &[(usize, u64)],
@@ -818,27 +1018,9 @@ pub(super) fn summarize_callee(
     } else {
         Some(BTreeMap::new())
     };
-    let entry_reads = match (layout.index(function.function.entry_va), nested_reads) {
-        (Some(entry), Some(nested)) if leaf_proof.is_some() || closed_integer_summary => {
-            let replaced = crate::ir::frame::VOLATILE_GPRS;
-            let live = liveness::Liveness::compute_with_effects(
-                &layout,
-                crate::ir::frame::VOLATILE_GPRS,
-                |instruction| {
-                    let &reads = nested.get(&instruction.source.va)?;
-                    Some(liveness::Effects {
-                        uses: reads.union(liveness::RegSet::gpr(crate::ir::Gpr::Rsp)),
-                        defs: replaced.union(liveness::RegSet::FLAGS),
-                        kills: replaced,
-                        reads_memory: true,
-                        writes_memory: true,
-                        untracked: true,
-                        control: liveness::Control::Next,
-                    })
-                },
-                cancel,
-            )?;
-            (!live.budget_exhausted()).then(|| live.live_in(entry))
+    let entry_reads = match nested_reads {
+        Some(nested) if leaf_proof.is_some() || closed_integer_summary => {
+            entry_reads_with(&layout, &nested, cancel)?
         }
         _ => None,
     };

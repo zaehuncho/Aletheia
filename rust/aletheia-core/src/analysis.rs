@@ -5327,6 +5327,144 @@ mod tests {
         }
     }
 
+    /// A root that reads through its second argument, then, unless its first
+    /// is zero, calls itself with the first decremented and `setup` choosing
+    /// the second and runs `after`; at zero it runs `base` instead. Each part
+    /// is 5 bytes.
+    fn self_recursive_image(setup: &[u8; 5], after: &[u8; 5], base: &[u8; 5]) -> AnalysisSnapshot {
+        let code = [
+            &[0x48, 0x83, 0xec, 0x28][..], // sub rsp,0x28
+            &[0x8b, 0x02],                 // mov eax,[rdx]
+            &[0x85, 0xc9],                 // test ecx,ecx
+            &[0x74, 0x13],                 // je base
+            &[0xff, 0xc9],                 // dec ecx
+            setup,
+            &[0xe8, 0xea, 0xff, 0xff, 0xff], // call the root
+            after,
+            &[0xeb, 0x05], // jmp out
+            base,
+            &[0x48, 0x83, 0xc4, 0x28, 0xc3], // out: add rsp,0x28; ret
+        ]
+        .concat();
+        snapshot(&[section(0x1000, &code)], 0x1000)
+    }
+
+    #[test]
+    fn a_root_proves_its_calls_to_itself_by_induction() {
+        // The self-call is unproved in the first pass, so the dereference of
+        // its result is unresolved. Assumed isolated with clean results, the
+        // frame is complete and the assumption holds. An argument the root
+        // reads must be unrelated once the assumed reads include it: a frame
+        // address escapes at any call, and an incoming RBP fails isolation.
+        // A base case that returns a frame address in RAX leaves RAX out of
+        // the results the calls may assume; one that returns it in RCX, which
+        // the recursive path returns in RAX, does so a round later.
+        const UNRELATED: [u8; 5] = [0x48, 0x89, 0xfa, 0x90, 0x90]; // mov rdx,rdi
+        const FRAME: [u8; 5] = [0x48, 0x8d, 0x54, 0x24, 0x20]; // lea rdx,[rsp+0x20]
+        const RBP: [u8; 5] = [0x48, 0x89, 0xea, 0x90, 0x90]; // mov rdx,rbp
+        const DEREFERENCE: [u8; 5] = [0x8b, 0x00, 0x90, 0x90, 0x90]; // mov eax,[rax]
+        // mov edx,[rax]; mov rax,rcx
+        const RESULT_FROM_RCX: [u8; 5] = [0x8b, 0x10, 0x48, 0x89, 0xc8];
+        const ZERO: [u8; 5] = [0x31, 0xc0, 0x90, 0x90, 0x90]; // xor eax,eax
+        const RAX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x44, 0x24, 0x20]; // lea rax,[rsp+0x20]
+        const RCX_LOCAL: [u8; 5] = [0x48, 0x8d, 0x4c, 0x24, 0x20]; // lea rcx,[rsp+0x20]
+        for (label, setup, after, base, partial) in [
+            ("unrelated argument", UNRELATED, DEREFERENCE, ZERO, false),
+            ("frame address argument", FRAME, DEREFERENCE, ZERO, true),
+            ("incoming RBP argument", RBP, DEREFERENCE, ZERO, true),
+            (
+                "frame address result",
+                UNRELATED,
+                DEREFERENCE,
+                RAX_LOCAL,
+                true,
+            ),
+            (
+                "frame address through RCX",
+                UNRELATED,
+                RESULT_FROM_RCX,
+                RCX_LOCAL,
+                true,
+            ),
+        ] {
+            let analysis = self_recursive_image(&setup, &after, &base)
+                .analyze_ir(0, 100)
+                .unwrap();
+            assert_eq!(
+                analysis.frame.partial, partial,
+                "{label}: {:?}",
+                analysis.frame.warnings
+            );
+            // A refused induction leaves the first pass.
+            assert_eq!(
+                analysis
+                    .frame
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("induction")),
+                !partial,
+                "{label}: {:?}",
+                analysis.frame.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_self_call_proved_by_induction_gets_a_c_interface() {
+        // ackermann_bounded -O2 in miniature: a loop passes each self-call's
+        // result to the next. In the first pass the second call receives a
+        // callee value, so its result may be a frame address and the `lea`
+        // on the last result is unresolved. With the self-calls proved by
+        // induction the frame is complete, and `recursive::prove` gives the
+        // self-call its closed integer interface, so C renders it.
+        let code = [
+            0x53, // push rbx
+            0x48, 0x83, 0xec, 0x20, // sub rsp,0x20
+            0x89, 0xcb, // mov ebx,ecx
+            0x85, 0xdb, // loop: test ebx,ebx
+            0x74, 0x0d, // je out
+            0xff, 0xcb, // dec ebx
+            0x89, 0xd9, // mov ecx,ebx
+            0xe8, 0xec, 0xff, 0xff, 0xff, // call the root
+            0x89, 0xc2, // mov edx,eax
+            0xeb, 0xef, // jmp loop
+            0x8d, 0x42, 0x01, // out: lea eax,[rdx+1]
+            0x48, 0x83, 0xc4, 0x20, // add rsp,0x20
+            0x5b, // pop rbx
+            0xc3, // ret
+        ];
+        let image = snapshot(&[section(0x1000, &code)], 0x1000);
+        let analysis = image.analyze_ir(0, 100).unwrap();
+        assert!(!analysis.frame.partial, "{:?}", analysis.frame.warnings);
+        assert!(
+            analysis
+                .frame
+                .call_sites
+                .iter()
+                .any(|site| site.target_rva == 0x1000 && site.has_closed_integer_proof()),
+            "{:?}",
+            analysis.frame.call_sites
+        );
+        let c = image
+            .decompile_with_renderer(
+                0,
+                100,
+                Default::default(),
+                decompile::Renderer::C,
+                Cancellation::NEVER,
+            )
+            .unwrap();
+        assert_eq!(
+            c.dialect,
+            Some(decompile::render::Dialect::C),
+            "{:?}
+{}",
+            c.warnings,
+            c.source
+        );
+        assert!(c.source.contains("aletheia_call_1000("), "{}", c.source);
+    }
+
     #[test]
     fn a_callee_reads_what_its_nested_callee_reads() {
         // G returns RDX and F returns G's result plus 8, so F reads RDX only
