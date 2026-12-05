@@ -17,6 +17,7 @@ mod length;
 pub(in crate::ir::calls) struct Reader {
     pub(in crate::ir::calls) load: usize,
     pub(in crate::ir::calls) access: FieldAccess,
+    pub(in crate::ir::calls) returns_byte_length: bool,
     initial: Option<(usize, FieldAccess)>,
 }
 
@@ -146,6 +147,7 @@ pub(super) fn readers(
                     kind: AccessKind::Read,
                 },
                 initial: None,
+                returns_byte_length: false,
             });
         }
     }

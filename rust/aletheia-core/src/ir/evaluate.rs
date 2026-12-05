@@ -5,6 +5,7 @@ pub(crate) mod differential;
 mod estimate;
 mod evex;
 mod integer;
+pub(crate) mod probe;
 mod scalar;
 mod vector_effects;
 
@@ -46,12 +47,18 @@ macro_rules! integer_effects {
             | Operation::UnsignedDivide { .. }
             | Operation::BitTest { .. }
             | Operation::BitScanForward { .. }
+            | Operation::BitScanReverse { .. }
             | Operation::BitComplement { .. }
             | Operation::BitReset { .. }
             | Operation::BitSet { .. }
             | Operation::Negate { .. }
             | Operation::BitNot { .. }
             | Operation::Shift { .. }
+            | Operation::FlaglessShift { .. }
+            | Operation::FlaglessRotateRight { .. }
+            | Operation::DoubleShift { .. }
+            | Operation::CarryRotate { .. }
+            | Operation::CarryControl { .. }
             | Operation::Push { .. }
             | Operation::Pop { .. }
     };
@@ -3215,15 +3222,20 @@ mod tests {
     }
 
     #[test]
-    fn setcc_al_needs_a_proven_zero_upper_slice_for_a_wide_result() {
-        let recover = |bytes: &[u8]| {
+    fn partial_accumulator_writes_keep_the_reaching_return_width() {
+        let recover = |bytes: &[u8], imported_result: Option<Width>| {
             let cancel = Cancellation::NEVER;
             let ir = function(bytes);
             let layout = flow::Layout::new(&ir, cancel).unwrap();
             let ssa = flow::Ssa::build(&layout, cancel).unwrap();
-            calls::observed_result(&layout, &ssa, |_| None, cancel)
-                .unwrap()
-                .integer()
+            calls::observed_result(
+                &layout,
+                &ssa,
+                |_| imported_result.map(calls::CallResultWidth::Imported),
+                cancel,
+            )
+            .unwrap()
+            .integer()
         };
         let prefix = [0x31, 0xc0]; // xor eax, eax
         let comparison = [
@@ -3232,7 +3244,7 @@ mod tests {
             0xc3,
         ];
         let known = [prefix.as_slice(), comparison.as_slice()].concat();
-        let result = recover(&known).unwrap();
+        let result = recover(&known, None).unwrap();
         assert_eq!(result.width, Width::W32);
         assert!(
             result
@@ -3241,7 +3253,34 @@ mod tests {
                 .map(|source| source.va)
                 .eq([ENTRY, ENTRY + 5])
         );
-        assert!(recover(&comparison).is_none());
+        assert!(recover(&comparison, None).is_none());
+
+        let full = [
+            &[0x48, 0xb8, 0, 0, 0, 0, 0xab, 0, 0, 0][..], // mov rax, 0xab00000000
+            &comparison,
+        ]
+        .concat();
+        assert_eq!(recover(&full, None).unwrap().width, Width::W64);
+        let mut join = [
+            0x85, 0xc9, 0x74, 4, // test ecx, ecx; je alternate
+            0x89, 0xc8, 0xeb, 3, // mov eax, ecx; jmp join
+            0x48, 0x89, 0xd0, // alternate: mov rax, rdx
+            0xb0, 1, 0xc3, // join: mov al, 1; ret
+        ];
+        let result = recover(&join, None).unwrap();
+        assert_eq!(result.width, Width::W64);
+        assert!(result.writes.iter().map(|source| source.va).eq([
+            ENTRY + 4,
+            ENTRY + 8,
+            ENTRY + 11
+        ]));
+        join[8..11].fill(0x90);
+        assert!(recover(&join, None).is_none());
+
+        let call = [0xe8, 0x20, 0, 0, 0, 0xb4, 0xff, 0xc3]; // call; mov ah, 0xff; ret
+        assert!(recover(&call, None).is_none());
+        assert!(recover(&call, Some(Width::W16)).is_none());
+        assert_eq!(recover(&call, Some(Width::W32)).unwrap().width, Width::W32);
     }
 
     #[test]

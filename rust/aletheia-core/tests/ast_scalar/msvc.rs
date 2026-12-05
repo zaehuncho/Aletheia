@@ -97,7 +97,7 @@ const MASM_ADMITTED: [(&str, &[u8]); 10] = [
 
 /// MASM exports that must fall back, with the refusing instruction's offset
 /// in the function and the CLI's typed refusal (`reason` for this slice).
-const MASM_REFUSED: [(&str, &[u8], u64, &str); 11] = [
+const MASM_REFUSED: [(&str, &[u8], u64, &str); 9] = [
     (
         "upper_after_load",
         bytes::UPPER_AFTER_LOAD,
@@ -105,8 +105,8 @@ const MASM_REFUSED: [(&str, &[u8], u64, &str); 11] = [
         "upper_lane_observed",
     ),
     (
-        "upper_by_vector_store",
-        bytes::UPPER_BY_VECTOR_STORE,
+        "unknown_ymm_by_vector_store",
+        bytes::UNKNOWN_YMM_BY_VECTOR_STORE,
         4,
         "upper_lane_observed",
     ),
@@ -123,12 +123,6 @@ const MASM_REFUSED: [(&str, &[u8], u64, &str); 11] = [
         "mixed_width",
     ),
     (
-        "scalar_parameter",
-        bytes::UNDEFINED_SOURCE,
-        0,
-        "unsupported_signature",
-    ),
-    (
         "undefined_source",
         bytes::UNBOUND_LANE,
         0,
@@ -143,12 +137,19 @@ const MASM_REFUSED: [(&str, &[u8], u64, &str); 11] = [
     ("call_between", bytes::CALL_BETWEEN, 7, "call"),
     ("branch_around", bytes::BRANCH_AROUND, 7, "control_flow"),
     ("stack_spill", bytes::STACK_SPILL, 4, "stack_escape"),
-    // Out of scope: the typed scalar return, refused by the signature check.
+];
+
+// These signatures use different ABI carriers than compare_exports.
+const MASM_SCALAR_ABI: [(&str, &[u8], &str); 2] = [
+    (
+        "scalar_parameter",
+        bytes::UNDEFINED_SOURCE,
+        "aletheia_f32_to_bits",
+    ),
     (
         "scalar_return",
         bytes::SCALAR_RETURN,
-        0,
-        "unsupported_signature",
+        "aletheia_f32_from_bits",
     ),
 ];
 
@@ -500,7 +501,6 @@ fn assert_ir_replay(ir: &Function, rendered: &Rendered) {
 }
 
 const HOOKS: &str = r#"
-typedef unsigned short uint16_t;
 static uint8_t memory_bytes[64];
 static const uint8_t *expected;
 static uint32_t expected_count, event_count, event_bad;
@@ -852,6 +852,7 @@ fn win64_c_preview_recompiles_scalar_moves() {
     let source = output.join("ast_scalar_moves.asm");
     let mut fixtures: Vec<(&str, &[u8])> = MASM_ADMITTED.to_vec();
     fixtures.extend(MASM_REFUSED.iter().map(|&(name, code, _, _)| (name, code)));
+    fixtures.extend(MASM_SCALAR_ABI.iter().map(|&(name, code, _)| (name, code)));
     fs::write(&source, masm_source(&fixtures)).unwrap();
     let names: Vec<_> = fixtures.iter().map(|(name, _)| *name).collect();
     let Some(dll) = corpus::require_found(
@@ -870,17 +871,20 @@ fn win64_c_preview_recompiles_scalar_moves() {
     summary.push((label, coverage));
     // After the C comparisons, so a refusal change cannot hide them.
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+    for (name, _, hook) in MASM_SCALAR_ABI {
+        let rva = export_rva(&snapshot, name);
+        let report = render_native(&snapshot, rva, 1000, Renderer::C);
+        assert_eq!(report.dialect, Some(Dialect::C), "{name}");
+        assert!(report.source.contains(hook), "{name}: {}", report.source);
+    }
     for (name, _, offset, reason) in MASM_REFUSED {
         let rva = export_rva(&snapshot, name);
         let report = render_native(&snapshot, rva, 1000, Renderer::C);
         assert_eq!(report.dialect, Some(Dialect::Evidence), "{name}");
         let refusal = cli_refusal(&dll, rva);
         let address = snapshot.pe.image_base + rva + offset;
-        let expected = if reason == "unsupported_signature" {
-            serde_json::json!({"code": reason})
-        } else {
-            serde_json::json!({"code": "scalar_move", "address": address, "reason": reason})
-        };
+        let expected =
+            serde_json::json!({"code": "scalar_move", "address": address, "reason": reason});
         assert_eq!(refusal, expected, "{name}");
         println!("REFUSED MASM {name}: {refusal}");
     }

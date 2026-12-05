@@ -29,6 +29,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use aletheia_core::decompile::c_runtime;
+
 use crate::build::msvc::{MsvcToolchain, ORDINARY_LIBRARIES};
 
 use super::outcome::Level;
@@ -199,6 +201,29 @@ impl Compiler {
         Ok(dir.join(format!("{stem}.obj")))
     }
 
+    pub(super) fn assemble_runtime(
+        &self,
+        dir: &Path,
+        stem: &str,
+        assembly: &str,
+    ) -> Result<PathBuf, BuildFailure> {
+        let source = format!("{stem}.asm");
+        let object = format!("{stem}.obj");
+        fs::write(dir.join(&source), assembly).map_err(|error| BuildFailure {
+            codes: "io".to_owned(),
+            log: error.to_string(),
+        })?;
+        let mut command = Command::new(self.cl.with_file_name("ml64.exe"));
+        command
+            .current_dir(dir)
+            .env_remove("ML")
+            .args(["/nologo", "/c"])
+            .arg(format!("/Fo{object}"))
+            .arg(&source);
+        run(&mut command, dir, &format!("{stem}.ml64.log"))?;
+        Ok(dir.join(object))
+    }
+
     /// Links `objects` into `<dir>/<stem>.dll`.
     pub fn link(
         &self,
@@ -334,22 +359,14 @@ pub fn diagnostic_codes(log: &str) -> String {
     codes.into_iter().collect::<Vec<_>>().join(",")
 }
 
-/// The harness's own fixed-width types for the emitted C (round 7): exact
-/// typedefs of the Win64 integer types, so no system header (and none of
-/// its macros) is in the emitted function's translation unit.
-pub const PRELUDE: &str = "typedef unsigned char uint8_t;\n\
-typedef unsigned short uint16_t;\n\
-typedef unsigned int uint32_t;\n\
-typedef unsigned long long uint64_t;\n\
-typedef signed char int8_t;\n\
-typedef short int16_t;\n\
-typedef int int32_t;\n\
-typedef long long int64_t;\n";
+/// The shared Win64 declarations. The compiler sees no system headers or
+/// extra macros in an emitted function's translation unit.
+pub const PRELUDE: &str = c_runtime::HEADER;
 
 /// The translation unit of one emitted function: the [`PRELUDE`], then the
 /// emitted source unchanged.
 pub fn unit(source: &str) -> String {
-    format!("{PRELUDE}{source}\n")
+    c_runtime::unit(source)
 }
 
 #[cfg(test)]
@@ -357,19 +374,24 @@ mod tests {
     use super::*;
 
     /// Round 7: the unit holds no preprocessor line at all (no system
-    /// header), only the prelude's typedefs and the source; the flags'
+    /// header), only the prelude's declarations and the source; the flags'
     /// `/D` names and `#define` lines are read as the macro set reads them.
     #[test]
     fn the_unit_has_no_system_header() {
         let text = unit("uint32_t func_1(void) {\n    return 0u;\n}\n");
         assert!(text.starts_with(PRELUDE));
         assert!(!text.contains('#'), "{text}");
-        assert_eq!(PRELUDE.lines().count(), 8);
         for ty in [
             "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t",
             "int64_t",
         ] {
             assert!(PRELUDE.contains(&format!(" {ty};")), "{ty}");
+        }
+        for bits in [8, 16, 32, 64] {
+            assert!(PRELUDE.contains(&format!(" load_u{bits}(uint64_t address);")));
+            assert!(PRELUDE.contains(&format!(
+                " store_u{bits}(uint64_t address, uint{bits}_t value);"
+            )));
         }
         assert_eq!(
             flags(Level::O2),

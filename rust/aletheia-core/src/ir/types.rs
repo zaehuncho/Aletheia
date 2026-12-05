@@ -1,6 +1,7 @@
-//! Evidence for native types, before constraint solving or presentation.
+//! Evidence and conservative type recovery for native functions.
 
 mod facts;
+pub(crate) mod solve;
 #[cfg(test)]
 mod tests;
 
@@ -219,5 +220,19 @@ pub fn facts(
         .check()
         .and_then(|()| collector.collect_frame(cancel))
         .and_then(|()| source.collect(&mut collector, cancel));
+    collector.finish(collected.is_err(), cancel)
+}
+
+pub(crate) fn facts_with_flow(
+    layout: &super::flow::Layout<'_>,
+    ssa: &super::flow::Ssa,
+    frame: &frame::Analysis,
+    cancel: Cancellation<'_>,
+) -> FactReport {
+    let mut collector = FactCollector::new(frame);
+    let collected = cancel
+        .check()
+        .and_then(|()| collector.collect_frame(cancel))
+        .and_then(|()| facts::v1::collect_using(layout, ssa, &mut collector, cancel));
     collector.finish(collected.is_err(), cancel)
 }

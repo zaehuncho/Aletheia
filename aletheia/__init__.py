@@ -1,16 +1,20 @@
-"""Aletheia -- defensive reverse-engineering toolkit for Windows PEs.
+"""Aletheia -- defensive reverse-engineering test oracle for Windows PEs.
 
-The antithesis of Lethe: where Lethe conceals, Aletheia reveals. Static triage
-(pe/detect/extract/signatures/disasm), a dynamic layer built on a scriptable
-Windows debugger (debugger/procdump/unpack/imports/behavior/antidebug/pdb), and
-a static core that lifts x64 to a bounded-op IR, does SSA data-flow and
-simplification, recovers control-flow structure, and emits C-like pseudocode
-(ir/dataflow/simplify/symexec/structuring/decompile), plus a project model with
-JSON persistence and a binary-diff mode (project/diff).
+This package is now a **test oracle only**. The shipping engines are the Rust
+``aletheia-core`` library and the Tauri workbench under ``rust/``. What remains
+here is the frozen reference implementation used by:
 
-See the top-level README for a tour. This file re-exports the most-used public
-API so ``from aletheia import decompile_function`` works without knowing the
-internal module layout.
+* the decompiler golden files (``tests/goldens/decompile``), generated through
+  ``ir -> dataflow -> simplify/structuring -> decompile``;
+* the Rust parity harness (``rust/aletheia-core/tests/fixtures/pe_parity.py``),
+  which compares ``pe`` + ``detect`` field-for-field against the Rust port.
+
+``symexec`` is retained frozen as the semantic reference for the Rust
+symbolic layer. The former dynamic layer (debugger/unpack/behavior/...),
+project model, signature scanners, and export helpers were removed; the Rust
+engine supersedes them.
+
+See the top-level README for the current architecture.
 """
 from __future__ import annotations
 
@@ -19,41 +23,6 @@ __version__ = "0.2.0"
 # --- static triage ---------------------------------------------------------
 from aletheia.pe import parse as parse_pe, PEInfo, Section, shannon_entropy
 from aletheia.detect import analyze as detect_packer, Verdict
-from aletheia.extract import (
-    extract_strings, extract_resources, extract_all,
-    interesting_strings, entropy_map, section_entropy, high_entropy_spans,
-    FoundString, ResourceEntry, ExtractResult,
-)
-from aletheia.signatures import (
-    scan, scan_pe, identify_functions, identify_in_pe,
-    classify_by_structure, classify_functions_by_structure,
-    structural_signatures,
-    Pattern, Rule, Match, FuncSignature, StructuralSignature,
-)
-
-# --- dynamic layer ---------------------------------------------------------
-from aletheia.debugger import Debugger
-from aletheia.dump import dump_pe, dump_module
-from aletheia.procdump import (
-    list_modules, dump_process, dump_module as dump_module_pid,
-    open_process, read_memory, make_reader, ModuleInfo,
-)
-from aletheia.unpack import (
-    UnpackMonitor, run_unpack, UnpackResult,
-    is_dynamic_executable, size_of_image, ImageMap,
-)
-from aletheia.imports import (
-    parse_exports, resolve_imports, classify_api, purpose_summary,
-    Exports, ResolvedImport, Purpose,
-)
-from aletheia.behavior import (
-    BehaviorMonitor, run_trace, BehaviorEvent, WatchEntry,
-)
-from aletheia.antidebug import DebugCloak, cloak_peb, run_cloaked, query_peb_base
-from aletheia.pdb import (
-    resolve_module_symbols, read_rsds, fetch_pdb, parse_pdb,
-    PdbInfo, PdbSymbol, RSDSInfo, SymbolCache,
-)
 
 # --- static core: disasm -> IR -> data-flow -> structure -> decompile ------
 from aletheia.disasm import (
@@ -87,13 +56,6 @@ from aletheia.decompile import (
     decompile_function, decompile_function_stream,
     emit, emit_stream, recover_types, recover_signature,
     DecompiledFunction, TypeGuess, FunctionSignature, Argument,
-)
-
-# --- project + diff --------------------------------------------------------
-from aletheia.project import Project, Function, Comment, Label, ArtifactSummary
-from aletheia.diff import (
-    diff_projects, pair_functions, render,
-    ProjectDiff, FunctionDiff, PairScore,
 )
 
 import types as _types

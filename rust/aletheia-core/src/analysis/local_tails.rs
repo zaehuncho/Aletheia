@@ -5,7 +5,11 @@ use crate::cancellation::{Cancellation, Cancelled};
 use crate::disasm::{DisassemblyLimits, disassemble_regions_cancellable};
 use crate::ir::{
     self, Function, Gpr, Operation, Target,
-    calls::{CALLEE_INSTRUCTIONS, MAX_CALLEES, MAX_SITES, tail::TailCallees},
+    calls::{
+        CALLEE_INSTRUCTIONS, MAX_CALLEES, MAX_SITES,
+        graph::{LocalFunction, SummaryOptions},
+        tail::TailCallees,
+    },
     frame::{self, AccessKind, Analysis, StackState, WIN64_HOME_BYTES},
     liveness,
 };
@@ -323,7 +327,7 @@ impl AnalysisSnapshot {
                 Some((index, *root.transfers.get(&instruction.source.va)?))
             })
             .collect::<Vec<_>>();
-        let callees = TailCallees::prove(indexed_sites, callees, cancel)?;
+        let callees = self.prove_tail_callees(indexed_sites, callees, &root.transfers, cancel)?;
         if direct_callees.iter().any(|va| {
             candidates[va].boundary == TailBoundary::SharedTail && !callees.has_target(*va)
         }) {
@@ -476,11 +480,56 @@ impl AnalysisSnapshot {
             }
             transfers.clear();
         }
+        let callees = self.prove_tail_callees(sites, functions, &transfers, cancel)?;
         Ok(TailEvidence {
             transfers,
-            callees: TailCallees::prove(sites, functions, cancel)?,
+            callees,
             ..TailEvidence::default()
         })
+    }
+
+    fn prove_tail_callees(
+        &self,
+        sites: Vec<(usize, u64)>,
+        functions: BTreeMap<u64, LocalFunction>,
+        transfers: &BTreeMap<u64, u64>,
+        cancel: Cancellation<'_>,
+    ) -> Result<TailCallees, AnalysisError> {
+        let owned: BTreeSet<_> = transfers.values().copied().collect();
+        let (composed, leaves): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            functions.into_iter().partition(|(target, function)| {
+                owned.contains(target)
+                    && function
+                        .function
+                        .instructions
+                        .iter()
+                        .any(|instruction| matches!(instruction.operation, Operation::Call { .. }))
+            });
+        if composed.is_empty() {
+            return Ok(TailCallees::prove(sites, leaves, cancel)?);
+        }
+        let mut callees = TailCallees::prove(sites.clone(), leaves, cancel)?;
+        let (mut graph, limited) = self.local_call_graph_from_roots(
+            composed.values().map(|callee| &callee.function),
+            cancel,
+        )?;
+        if !limited {
+            let targets = composed.keys().copied().collect();
+            graph.functions.extend(composed);
+            callees.extend_composed(
+                &sites,
+                &targets,
+                graph,
+                SummaryOptions {
+                    limited,
+                    reduce_callee: |callee: &LocalFunction| {
+                        self.reduce_local_callee(callee, cancel)
+                    },
+                },
+                cancel,
+            )?;
+        }
+        Ok(callees)
     }
 
     /// With no tail-frame proof, a separate export establishes the
@@ -618,8 +667,10 @@ impl AnalysisSnapshot {
             body,
             &reaches_tail,
             &frame,
-            &states,
-            &confined,
+            |at, target, return_va| {
+                return_slot_call_frame(body, &states, at, return_va)
+                    && call_preserves_return_slot(body, &frame, at, target, &confined)
+            },
         ))
     }
 
@@ -1010,7 +1061,7 @@ pub(super) fn tail_frame_view(
     }
 }
 
-fn tail_predecessors(
+pub(super) fn tail_predecessors(
     function: &Function,
     sites: &BTreeMap<u64, u64>,
     cancel: Cancellation<'_>,
@@ -1038,12 +1089,11 @@ fn tail_predecessors(
     Ok(reaches_tail)
 }
 
-fn intact_return_slot(
+pub(super) fn intact_return_slot(
     function: &Function,
     reaches_tail: &BTreeSet<u64>,
     frame: &Analysis,
-    states: &[StackState],
-    confined: &BTreeSet<u64>,
+    call_intact: impl Fn(usize, Target, u64) -> bool,
 ) -> bool {
     // A callee return must consume the caller's original return address.
     // Stores on other return paths cannot change the slot at a tail jump.
@@ -1079,9 +1129,7 @@ fn intact_return_slot(
         .filter(|(_, instruction)| reaches_tail.contains(&instruction.source.va))
         .all(|(at, instruction)| {
             if let Operation::Call { target, return_va } = instruction.operation {
-                return call_preserves_return_slot(
-                    function, frame, states, at, target, return_va, confined,
-                );
+                return call_intact(at, target, return_va);
             }
             let effects = liveness::effects(&instruction.operation);
             !effects.writes_memory
@@ -1089,14 +1137,11 @@ fn intact_return_slot(
         })
 }
 
-fn call_preserves_return_slot(
+pub(super) fn return_slot_call_frame(
     function: &Function,
-    frame: &Analysis,
     states: &[StackState],
     at: usize,
-    target: Target,
     return_va: u64,
-    confined: &BTreeSet<u64>,
 ) -> bool {
     let Some(rsp) = states[at].rsp else {
         return false;
@@ -1110,9 +1155,16 @@ fn call_preserves_return_slot(
     else {
         return false;
     };
-    if states[next].rsp != Some(rsp) {
-        return false;
-    }
+    states[next].rsp == Some(rsp)
+}
+
+fn call_preserves_return_slot(
+    function: &Function,
+    frame: &Analysis,
+    at: usize,
+    target: Target,
+    confined: &BTreeSet<u64>,
+) -> bool {
     if matches!(target, Target::Direct { va } if confined.contains(&va)) {
         return true;
     }

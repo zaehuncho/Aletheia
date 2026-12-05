@@ -57,6 +57,10 @@ pub(super) fn header(
                                     predicate: Some(_), ..
                                 }),
                             ) if negated => site.and_then(invert),
+                            (Rendering::C(projection), _) if negated => projection
+                                .text(id)
+                                .and_then(negated_identifier)
+                                .map(str::to_owned),
                             _ => None,
                         };
                         if let Some(inverse) = inverse {
@@ -155,4 +159,14 @@ pub(super) fn header(
     }
     text.push_str(suffix);
     out.write_line(line_indent, &text, va, Some(stmt), Some(expr));
+}
+
+fn negated_identifier(text: &str) -> Option<&str> {
+    let identifier = text.strip_prefix('!')?;
+    let mut bytes = identifier.bytes();
+    (bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+    .then_some(identifier)
 }

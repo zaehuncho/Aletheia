@@ -1,7 +1,7 @@
 """Recursive-descent x64 disassembler with CFG + cross-reference recovery -- the
-static-analysis counterpart to Aletheia's dynamic dump/unpack tools.
+static-analysis counterpart to Aletheia's dynamic unpack tooling in Rust.
 
-Feed it a dumped or unpacked image (see :mod:`aletheia.dump`) and it recovers
+Feed it image bytes (on-disk PE or a mapped-image buffer) and it recovers
 instructions, basic blocks, functions-by-reachability, and the call/jump graph.
 Two decode strategies:
 
@@ -27,7 +27,7 @@ of scope). It is imported lazily so ``import aletheia.disasm`` succeeds even whe
 capstone isn't installed -- a clear error is raised only when a decode function is
 actually called.
 
-House style mirrors :mod:`aletheia.dump` / :mod:`aletheia.imports`: pure functions
+House style: pure functions
 over a ``read_code(addr, size) -> bytes`` callable (empty/short bytes == unmapped),
 so recursive descent runs against a synthetic address->bytes closure with no live
 process, and :func:`disasm_pe` is the thin adapter that maps a real on-disk PE.

@@ -36,4 +36,14 @@ ENDM
 scalar_moves vmovss_lanes, vmovss, DWORD, 0fah
 scalar_moves vmovsd_lanes, vmovsd, QWORD, 0fbh
 
+; The legacy load defines the entire low XMM half. The store leaves all
+; bytes beyond it untouched, even though the upper YMM bits are unknown.
+PUBLIC legacy_load_zero_xmm
+legacy_load_zero_xmm PROC
+    movss xmm0, DWORD PTR [rdx]
+    movups XMMWORD PTR [rcx], xmm0
+    xor eax, eax
+    ret
+legacy_load_zero_xmm ENDP
+
 END

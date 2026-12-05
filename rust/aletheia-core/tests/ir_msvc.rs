@@ -1,7 +1,9 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 
 use aletheia_core::analysis::AnalysisSnapshot;
-use aletheia_core::decompile::{DecompiledFunction, Renderer, ast, eval, render::Dialect};
+use aletheia_core::decompile::{
+    DecompiledFunction, Renderer, ast, c_runtime, eval, render::Dialect,
+};
 use aletheia_core::ir::evaluate::{EvalError, Execution as IrExecution, Machine};
 use aletheia_core::ir::frame::{StackRegion, UnwindReport};
 use aletheia_core::ir::{Condition, Function, Gpr, Operation, Width, Xmm};
@@ -18,6 +20,8 @@ use std::{env, fs};
 mod ast_calls;
 #[path = "ast_lifts/msvc.rs"]
 mod ast_lifts;
+#[path = "ast_memory_loops/msvc.rs"]
+mod ast_memory_loops;
 #[path = "ast_selection/msvc.rs"]
 mod ast_selection;
 #[path = "ast_shifts/msvc.rs"]
@@ -215,6 +219,157 @@ for *selectors, initial in inputs:
     results.append([result, value.value])
 print(json.dumps(results))
 "#;
+
+fn replay_switch_c(
+    snapshot: &AnalysisSnapshot,
+    entry: u64,
+    fixture: &Path,
+    export: &str,
+    inputs: &impl serde::Serialize,
+) -> Vec<(u32, u32)> {
+    let request = serde_json::to_string(inputs).unwrap();
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let observe = |dll: &Path| -> Vec<(u32, u32)> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", SWITCH_REFERENCE])
+                .arg(dll)
+                .args([export, &request]),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let native = observe(fixture);
+    check_fixture_c(snapshot, entry, export, &native, observe);
+    native
+}
+
+fn check_fixture_c<T: std::fmt::Debug + PartialEq>(
+    snapshot: &AnalysisSnapshot,
+    entry: u64,
+    export: &str,
+    native: &[T],
+    observe: impl Fn(&Path) -> Vec<T>,
+) {
+    let unit = rendered_fixture_unit(snapshot, entry, export);
+    check_c_fixture_unit(export, &unit, native, observe);
+}
+
+fn rendered_fixture_unit(snapshot: &AnalysisSnapshot, entry: u64, export: &str) -> String {
+    let preview = snapshot
+        .decompile_c_preview(
+            entry,
+            500,
+            Default::default(),
+            cancellation::Cancellation::NEVER,
+        )
+        .unwrap();
+    let view = preview.decompiled;
+    assert_eq!(
+        view.dialect,
+        Some(Dialect::C),
+        "{export}: {:?}\n{}",
+        preview.engines,
+        view.source
+    );
+    let symbol = &view.ast.as_ref().unwrap().signature.name;
+    format!(
+        "#pragma comment(linker, \"/EXPORT:{export}={symbol}\")\n{}",
+        view.source
+    )
+}
+
+fn check_c_fixture_unit<T: std::fmt::Debug + PartialEq>(
+    export: &str,
+    unit: &str,
+    native: &[T],
+    observe: impl Fn(&Path) -> Vec<T>,
+) {
+    check_linked_c_fixture_unit(export, unit, &[], native, observe);
+}
+
+fn check_linked_c_fixture_unit<T: std::fmt::Debug + PartialEq>(
+    export: &str,
+    unit: &str,
+    objects: &[PathBuf],
+    native: &[T],
+    observe: impl Fn(&Path) -> Vec<T>,
+) {
+    let source = new_scratch().join(format!("{export}_rendered.c"));
+    fs::write(&source, c_runtime::direct_memory_unit(unit)).unwrap();
+    let compiler = msvc_x64_cl();
+    for level in ["/Od", "/O2"] {
+        let rebuilt = msvc::build_fixture(
+            &compiler,
+            &source,
+            &new_scratch(),
+            level,
+            false,
+            objects,
+            &["/std:c17", "/we4013"],
+        )
+        .unwrap();
+        let actual = observe(&rebuilt);
+        assert_eq!(actual.len(), native.len());
+        for (index, (actual, expected)) in actual.iter().zip(native).enumerate() {
+            assert_eq!(
+                actual, expected,
+                "{export} at {level}, case {index}\n{unit}"
+            );
+        }
+        println!(
+            "{export} -> {level}: {} recompiled C comparisons",
+            native.len()
+        );
+    }
+}
+
+const CALL_TRACE_HEADER: &str = include_str!("fixtures/ir_call_trace.h");
+type CallObservation = (u64, Vec<(u32, Vec<u64>)>);
+
+fn build_traced_call_fixture(compiler: &Path, source: &Path, level: &str) -> PathBuf {
+    msvc::build_fixture(
+        compiler,
+        source,
+        &new_scratch(),
+        level,
+        false,
+        &[],
+        &["/std:c17", "/we4013", "/DALETHEIA_TRACE_CALLS"],
+    )
+    .unwrap()
+}
+
+fn observe_call_trace(python: &std::ffi::OsStr, dll: &Path, request: &str) -> Vec<CallObservation> {
+    const RUNNER: &str = r#"
+import ctypes as ct, json, sys
+
+class FixtureCall(ct.Structure):
+    _fields_ = [("callee", ct.c_uint32), ("argc", ct.c_uint32), ("args", ct.c_uint64 * 6)]
+
+class FixtureTrace(ct.Structure):
+    _fields_ = [("count", ct.c_uint32), ("calls", FixtureCall * 2)]
+
+call = ct.WinDLL(sys.argv[1]).traced_fixture_entry
+call.argtypes = (ct.c_uint32, ct.POINTER(FixtureTrace))
+call.restype = ct.c_uint64
+results = []
+for value in json.loads(sys.argv[2]):
+    trace = FixtureTrace()
+    result = call(value, ct.byref(trace))
+    assert trace.count <= len(trace.calls), (value, trace.count)
+    calls = trace.calls[:trace.count]
+    assert all(item.argc <= len(item.args) for item in calls), value
+    results.append((result, [(item.callee, list(item.args[:item.argc])) for item in calls]))
+print(json.dumps(results))
+"#;
+    let output = checked_output(
+        Command::new(python)
+            .args(["-I", "-c", RUNNER])
+            .arg(dll)
+            .arg(request),
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
 
 const RECORD_REFERENCE: &str = r#"
 import ctypes, json, sys
@@ -751,13 +906,30 @@ for name in names:
 print(json.dumps(observed))
 "#;
     let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-    let result = checked_output(
-        Command::new(&python)
-            .args(["-I", "-c", native_reference])
-            .arg(&fixture)
-            .arg(plan),
+    let observe = |dll: &Path| -> Vec<Vec<[u32; 8]>> {
+        let result = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", native_reference])
+                .arg(dll)
+                .arg(&plan),
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+    let observations = observe(&fixture);
+    let runtime = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
+    let mut unit = c_runtime::VECTOR_MEMORY_HOOKS.to_owned();
+    for name in names {
+        let entry = ast_lifts::export_rva(&snapshot, name);
+        unit.push_str(&rendered_fixture_unit(&snapshot, entry, name));
+        unit.push('\n');
+    }
+    check_linked_c_fixture_unit(
+        "legacy_packed_dword",
+        &unit,
+        &[runtime.join("vector_memory.obj")],
+        &observations,
+        observe,
     );
-    let observations: Vec<Vec<[u32; 8]>> = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(observations.len(), names.len());
     for (name, vectors) in names.into_iter().zip(observations) {
         let entry = ast_lifts::export_rva(&snapshot, name);
@@ -834,7 +1006,7 @@ print(json.dumps(observed))
 
 #[test]
 #[ignore = "requires the MSVC x64 assembler and Windows Python"]
-fn win64_bsf_evidence_matches_masm() {
+fn win64_bit_scans_match_masm() {
     use aletheia_core::cancellation::Cancellation;
 
     let names = [
@@ -845,6 +1017,14 @@ fn win64_bsf_evidence_matches_masm() {
         "bsf_mem32",
         "bsf_mem64",
         "bsf_alias",
+        "bsr_reg16",
+        "bsr_reg32",
+        "bsr_reg64",
+        "bsr_mem16",
+        "bsr_mem32",
+        "bsr_mem64",
+        "bsr_alias",
+        "bsr_nonzero",
     ];
     let fixture = build_masm_fixture("ir_bsf", &names, &new_scratch());
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
@@ -858,16 +1038,17 @@ import ctypes, json, sys
 dll = ctypes.WinDLL(sys.argv[1])
 name = sys.argv[2]
 native = getattr(dll, name)
-native.argtypes = [ctypes.c_void_p if name.startswith("bsf_mem") else ctypes.c_uint64]
+native.argtypes = [ctypes.c_void_p if "_mem" in name else ctypes.c_uint64]
 native.restype = ctypes.c_uint64
 values = json.loads(sys.argv[3])
 def call(value):
-    if name.startswith("bsf_mem"):
+    if "_mem" in name:
         cell = ctypes.c_uint64(value)
         return native(ctypes.byref(cell))
     return native(value)
 print(json.dumps([call(v) for v in values]))
 "#;
+    let request = serde_json::to_string(&inputs).unwrap();
     for name in names {
         let rva = ast_lifts::export_rva(&snapshot, name);
         let lifted = snapshot.lift_ir(rva, 64).unwrap();
@@ -878,30 +1059,48 @@ print(json.dumps([call(v) for v in values]))
             lifted
                 .instructions
                 .iter()
-                .filter(|row| matches!(row.operation, Operation::BitScanForward { .. }))
+                .filter(|row| match row.operation {
+                    Operation::BitScanForward { .. } => name.starts_with("bsf_"),
+                    Operation::BitScanReverse { .. } => name.starts_with("bsr_"),
+                    _ => false,
+                })
                 .count(),
             1
         );
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&inputs).unwrap()),
-        );
-        let observations: Vec<u64> = serde_json::from_slice(&native.stdout).unwrap();
+        let observe = |dll: &Path| -> Vec<u64> {
+            let native = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", native_reference])
+                    .arg(dll)
+                    .args([name, &request]),
+            );
+            serde_json::from_slice(&native.stdout).unwrap()
+        };
+        let observations = observe(&fixture);
         assert_eq!(observations.len(), inputs.len());
-        let memory = name.starts_with("bsf_mem");
-        let alias = name == "bsf_alias";
+        let memory = name.contains("_mem");
+        let alias = name.ends_with("_alias");
+        let forced = name == "bsr_nonzero";
+        let reverse = name.starts_with("bsr_");
         let width = if name.ends_with("16") {
             Width::W16
-        } else if name.ends_with("32") {
+        } else if name.ends_with("32") || forced {
             Width::W32
         } else {
             Width::W64
         };
+        let unit = rendered_fixture_unit(&snapshot, rva, name);
+        assert_eq!(unit.contains("bit_scan_zero"), !forced, "{unit}");
+        if memory {
+            assert_eq!(
+                unit.matches(&format!("load_u{}(", width.bits())).count(),
+                2,
+                "one declaration and one exact-width load\n{unit}"
+            );
+        }
+        check_c_fixture_unit(name, &unit, &observations, observe);
         for (&value, native_value) in inputs.iter().zip(observations) {
-            let truncated = value & width.mask();
+            let truncated = (value & width.mask()) | u64::from(forced);
             let want = if truncated == 0 {
                 0xfeed_face_cafe_beef
             } else {
@@ -910,7 +1109,12 @@ print(json.dumps([call(v) for v in values]))
                 } else {
                     0
                 };
-                high | u64::from(truncated.trailing_zeros())
+                let index = if reverse {
+                    u64::BITS - 1 - truncated.leading_zeros()
+                } else {
+                    truncated.trailing_zeros()
+                };
+                high | u64::from(index)
             };
             assert_eq!(native_value, want, "{name} input {value:#x}");
             let state = || {
@@ -933,7 +1137,7 @@ print(json.dumps([call(v) for v in values]))
                 assert!(view.source.contains("flags.ZF"));
             }
         }
-        println!("{name}: {} native BSF comparisons", inputs.len());
+        println!("{name}: {} native bit scan comparisons", inputs.len());
     }
 }
 
@@ -1322,13 +1526,7 @@ fn assert_win64_c_export_returns<const N: usize>(rendered: &str, cases: &[([u32;
     };
     let scratch = msvc::new_scratch();
     let source = scratch.join("rendered_c.c");
-    fs::write(
-        &source,
-        format!(
-            "typedef unsigned char uint8_t;\ntypedef unsigned int uint32_t;\ntypedef int int32_t;\ntypedef unsigned __int64 uint64_t;\n{rendered}"
-        ),
-    )
-    .unwrap();
+    fs::write(&source, c_runtime::unit(rendered)).unwrap();
     let inputs: Vec<&[u32]> = cases.iter().map(|(input, _)| input.as_slice()).collect();
     let run_c = r#"
 import ctypes, json, sys
@@ -1916,6 +2114,18 @@ fn win64_integer_ir_matches_msvc_od_and_o2() {
         }))
         .collect();
     let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let request = serde_json::to_string(&inputs).unwrap();
+    let observe = |dll: &Path| -> Vec<(u32, [u32; 3])> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", NATIVE_REFERENCE])
+                .arg(dll)
+                .arg(&request),
+        );
+        let observations: Vec<_> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(observations.len(), inputs.len());
+        observations
+    };
     for optimization in ["/Od", "/O2"] {
         let directory = scratch.join(&optimization[1..]);
         fs::create_dir(&directory).unwrap();
@@ -1990,15 +2200,14 @@ fn win64_integer_ir_matches_msvc_od_and_o2() {
                 .collect::<Vec<_>>()
         );
 
-        // Only the fixture just built from our checked-in C source is loaded.
-        let output = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", NATIVE_REFERENCE])
-                .arg(&fixture)
-                .arg(serde_json::to_string(&inputs).unwrap()),
+        let native = observe(&fixture);
+        check_fixture_c(
+            &snapshot,
+            u64::from(exports[0].rva),
+            "integer_branch_loop",
+            &native,
+            observe,
         );
-        let native: Vec<(u32, [u32; 3])> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(native.len(), inputs.len());
         for ((value, count), (native_return, native_memory)) in inputs.iter().copied().zip(native) {
             const STACK_RSP: u64 = 0x10_1008;
             const EVIDENCE: u64 = 0x20_0000;
@@ -2150,15 +2359,13 @@ fn win64_switch_matches_msvc_for_all_cases_and_default() {
         .chain([u32::MAX])
         .flat_map(|selector| [0, 1, 0x8000_0000, u32::MAX].map(|initial| (selector, initial)))
         .collect();
-    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-    let output = checked_output(
-        Command::new(python)
-            .args(["-I", "-c", SWITCH_REFERENCE])
-            .arg(&fixture)
-            .arg("integer_switch")
-            .arg(serde_json::to_string(&inputs).unwrap()),
+    let native = replay_switch_c(
+        &snapshot,
+        u64::from(export.rva),
+        &fixture,
+        "integer_switch",
+        &inputs,
     );
-    let native: Vec<(u32, u32)> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(native.len(), inputs.len());
     let prepare = |selector: u32, initial: u32, entries: Vec<u8>| {
         let mut model = Machine::default();
@@ -2245,6 +2452,7 @@ for left, right in json.loads(sys.argv[3]):
     results.append(function(left, rhs))
 print(json.dumps(results))
 "#;
+    let request = serde_json::to_string(&inputs).unwrap();
     for (name, token) in [
         ("short_and", "&&"),
         ("short_or", "||"),
@@ -2276,15 +2484,18 @@ print(json.dumps(results))
         if name == "short_memory" {
             assert_eq!(view.source.matches("mem32(").count(), 1);
         }
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&inputs).unwrap()),
-        );
-        let expected: Vec<u32> = serde_json::from_slice(&native.stdout).unwrap();
+        let observe = |dll: &Path| -> Vec<u32> {
+            let native = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", native_reference])
+                    .arg(dll)
+                    .args([name, &request]),
+            );
+            serde_json::from_slice(&native.stdout).unwrap()
+        };
+        let expected = observe(&fixture);
         assert_eq!(expected.len(), inputs.len());
+        check_fixture_c(&snapshot, entry, name, &expected, observe);
         for ((left, right), expected) in inputs.iter().copied().zip(expected) {
             let state = || {
                 let mut machine = Machine::default();
@@ -2341,6 +2552,7 @@ function.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
 function.restype = ctypes.c_uint32
 print(json.dumps([function(*args) for args in json.loads(sys.argv[3])]))
 "#;
+    let request = serde_json::to_string(&inputs).unwrap();
     for (name, shape, break_count, continue_count) in [
         ("pretest_controls", "while (true) {", 2, 1),
         ("posttest_controls", "do {", 1, 1),
@@ -2377,15 +2589,18 @@ print(json.dumps([function(*args) for args in json.loads(sys.argv[3])]))
             output.source
         );
         assert!(ast::check::validate(ast.ast.as_ref().unwrap(), Some(&ir)).is_empty());
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&inputs).unwrap()),
-        );
-        let expected: Vec<u32> = serde_json::from_slice(&native.stdout).unwrap();
+        let observe = |dll: &Path| -> Vec<u32> {
+            let native = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", native_reference])
+                    .arg(dll)
+                    .args([name, &request]),
+            );
+            serde_json::from_slice(&native.stdout).unwrap()
+        };
+        let expected = observe(&fixture);
         assert_eq!(inputs.len(), expected.len());
+        check_fixture_c(&snapshot, entry, name, &expected, observe);
         for ((count, stop), expected) in inputs.iter().copied().zip(expected) {
             let state = || {
                 let mut machine = Machine::default();
@@ -2659,14 +2874,19 @@ function.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
 function.restype = ctypes.c_uint32
 print(json.dumps([function(*args) for args in json.loads(sys.argv[2])]))
 "#;
-    let observed = checked_output(
-        Command::new(python)
-            .args(["-I", "-c", native_reference])
-            .arg(&fixture)
-            .arg(serde_json::to_string(&inputs).unwrap()),
-    );
-    let expected: Vec<u32> = serde_json::from_slice(&observed.stdout).unwrap();
+    let request = serde_json::to_string(&inputs).unwrap();
+    let observe = |dll: &Path| -> Vec<u32> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", native_reference])
+                .arg(dll)
+                .arg(&request),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let expected = observe(&fixture);
     assert_eq!(expected.len(), inputs.len());
+    check_fixture_c(&snapshot, entry, "loop_switch", &expected, observe);
     for ((count, base), expected) in inputs.iter().copied().zip(expected) {
         let state = || {
             let mut machine = Machine::default();
@@ -3035,7 +3255,8 @@ fn win64_scalar_moves_preserve_bits_and_lanes_masm() {
     ];
 
     let names = ["copy_float", "load_double"];
-    let fixture = build_masm_fixture("ir_scalar_moves", &names, &new_scratch());
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_scalar_moves", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -3061,6 +3282,8 @@ for bits in json.loads(sys.argv[3]):
                     int.from_bytes(struct.pack("<" + form, result), "little")])
 print(json.dumps(results))
 "#;
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, scalar_width, memory_width, finite, special) in [
         (
             "copy_float",
@@ -3114,14 +3337,22 @@ print(json.dumps(results))
         }
         assert_eq!(frame.scalar_result, Some(scalar_width));
 
+        let request = serde_json::to_string(finite).unwrap();
         let native = checked_output(
             Command::new(&python)
                 .args(["-I", "-c", native_reference])
                 .arg(&fixture)
                 .arg(name)
-                .arg(serde_json::to_string(finite).unwrap()),
+                .arg(&request),
         );
         let observed: Vec<(u64, u64)> = serde_json::from_slice(&native.stdout).unwrap();
+        c_units.push(rendered_fixture_unit(&snapshot, entry, name));
+        replays.push(LegacyScalarReplay {
+            name,
+            request: Some(request),
+            cases: observed.len(),
+            output: native.stdout,
+        });
         assert!(
             observed
                 .into_iter()
@@ -3189,6 +3420,7 @@ print(json.dumps(results))
             finite.len() + special.len()
         );
     }
+    compare_legacy_scalar_replays(&scratch, &python, native_reference, &c_units, &replays);
 }
 
 #[test]
@@ -3458,7 +3690,8 @@ fn win64_scalar_arithmetic_matches_bits_and_mxcsr_masm() {
         ("div_f64", ScalarOperator::Divide, ScalarWidth::W64, false),
     ];
     let names = functions.map(|(name, ..)| name);
-    let fixture = build_masm_fixture("ir_scalar_arithmetic", &names, &new_scratch());
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_scalar_arithmetic", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -3488,6 +3721,8 @@ for left, right, mxcsr in json.loads(sys.argv[3]):
 print(json.dumps(results))
 "#;
 
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, operator, width, from_memory) in functions {
         let entry = u64::from(
             exports
@@ -3647,14 +3882,22 @@ print(json.dumps(results))
         }
         cases.push((tie.0, tie.1, MASKED | 0x0d));
 
+        let request = serde_json::to_string(&cases).unwrap();
         let native = checked_output(
             Command::new(&python)
                 .args(["-I", "-c", native_reference])
                 .arg(&fixture)
                 .arg(name)
-                .arg(serde_json::to_string(&cases).unwrap()),
+                .arg(&request),
         );
         let observed: Vec<(u64, u16)> = serde_json::from_slice(&native.stdout).unwrap();
+        c_units.push(rendered_fixture_unit(&snapshot, entry, name));
+        replays.push(LegacyScalarReplay {
+            name,
+            request: Some(request),
+            cases: observed.len(),
+            output: native.stdout,
+        });
         assert_eq!(observed.len(), cases.len());
         let view = snapshot
             .decompile_with_renderer(
@@ -3725,6 +3968,7 @@ print(json.dumps(results))
             cases.len()
         );
     }
+    compare_legacy_scalar_replays(&scratch, &python, native_reference, &c_units, &replays);
 }
 
 #[test]
@@ -3789,7 +4033,8 @@ fn win64_scalar_compare_matches_flags_and_mxcsr_masm() {
         )
         .collect();
     let names: Vec<_> = functions.iter().map(|(name, ..)| *name).collect();
-    let fixture = build_masm_fixture("ir_scalar_compare", &names, &new_scratch());
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_scalar_compare", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -3818,6 +4063,8 @@ for left, right, mxcsr in json.loads(sys.argv[3]):
 print(json.dumps(results))
 "#;
 
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, mode, width, from_memory, vex) in functions {
         let entry = u64::from(
             exports
@@ -4020,14 +4267,22 @@ print(json.dumps(results))
             eprintln!("NOT RUN: native {name} comparison (AVX unavailable)");
             continue;
         }
+        let request = serde_json::to_string(&cases).unwrap();
         let native = checked_output(
             Command::new(&python)
                 .args(["-I", "-c", native_reference])
                 .arg(&fixture)
                 .arg(name)
-                .arg(serde_json::to_string(&cases).unwrap()),
+                .arg(&request),
         );
         let observed: Vec<(usize, u16, [u8; 5])> = serde_json::from_slice(&native.stdout).unwrap();
+        c_units.push(rendered_fixture_unit(&snapshot, entry, name));
+        replays.push(LegacyScalarReplay {
+            name,
+            request: Some(request),
+            cases: observed.len(),
+            output: native.stdout,
+        });
         assert_eq!(observed.len(), cases.len());
         let mut routes = [0; 4];
         for ((left, right, mxcsr), (relation, status, flags)) in cases.iter().copied().zip(observed)
@@ -4118,6 +4373,7 @@ print(json.dumps(results))
             cases.len()
         );
     }
+    compare_legacy_scalar_replays(&scratch, &python, native_reference, &c_units, &replays);
 }
 
 #[test]
@@ -4149,7 +4405,8 @@ fn win64_scalar_conversions_match_bits_and_mxcsr_masm() {
         ("f64_f32", true),
     ];
     let names = forms.map(|(name, _)| name);
-    let fixture = build_masm_fixture("ir_scalar_conversions", &names, &new_scratch());
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_scalar_conversions", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -4236,6 +4493,8 @@ for bits, mxcsr in rows:
 print(json.dumps(results))
 "#;
 
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, from_memory) in forms {
         let mut kinds = name.split('_');
         let input_name = kinds.next().unwrap();
@@ -4273,6 +4532,13 @@ print(json.dumps(results))
                 .unwrap()
                 .target_rva,
         );
+        c_units.push(rendered_fixture_unit(&snapshot, entry, name));
+        replays.push(LegacyScalarReplay {
+            name,
+            request: None,
+            cases: observed.len(),
+            output: native.stdout,
+        });
         let ir = snapshot.lift_ir(entry, 64).unwrap();
         let ast = leaf_ast(&snapshot, &ir);
         let conversions: Vec<_> = ir
@@ -4424,6 +4690,7 @@ print(json.dumps(results))
             observed.len()
         );
     }
+    compare_legacy_scalar_replays(&scratch, &python, native_reference, &c_units, &replays);
 }
 
 #[test]
@@ -4467,7 +4734,8 @@ fn win64_scalar_sqrt_and_selection_match_bits_and_mxcsr_masm() {
         ),
     ];
     let names = forms.map(|(name, ..)| name);
-    let fixture = build_masm_fixture("ir_scalar_selection", &names, &new_scratch());
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_scalar_selection", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -4538,6 +4806,8 @@ for left, right, mxcsr in rows:
 print(json.dumps(results))
 "#;
 
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, width, operator, from_memory) in forms {
         let entry = u64::from(
             exports
@@ -4599,6 +4869,13 @@ print(json.dumps(results))
         );
         let observed: Vec<(u64, u64, u16, u64, u16)> =
             serde_json::from_slice(&native.stdout).unwrap();
+        c_units.push(rendered_fixture_unit(&snapshot, entry, name));
+        replays.push(LegacyScalarReplay {
+            name,
+            request: None,
+            cases: observed.len(),
+            output: native.stdout,
+        });
         assert_eq!(
             observed.len(),
             if operator.is_none() { 103 } else { 135 },
@@ -4668,6 +4945,7 @@ print(json.dumps(results))
             observed.len()
         );
     }
+    compare_legacy_scalar_replays(&scratch, &python, native_reference, &c_units, &replays);
 }
 
 #[test]
@@ -4792,17 +5070,17 @@ fn win64_fma3_matches_masm() {
             .position(|(_, e, v)| (*e, *v) == (element, vector))
             .unwrap()
     };
-    let native = if std::is_x86_feature_detected!("fma") {
-        let input = scratch.join("native-inputs.json");
-        let requests: Vec<_> = forms
-            .iter()
-            .map(|(name, _, _, element, vector, _)| (name, shape_index(*element, *vector)))
-            .collect();
-        fs::write(
-            &input,
-            serde_json::to_vec(&(&requests, &input_sets)).unwrap(),
-        )
-        .unwrap();
+    let input = scratch.join("native-inputs.json");
+    let requests: Vec<_> = forms
+        .iter()
+        .map(|(name, _, _, element, vector, _)| (name, shape_index(*element, *vector)))
+        .collect();
+    fs::write(
+        &input,
+        serde_json::to_vec(&(&requests, &input_sets)).unwrap(),
+    )
+    .unwrap();
+    let observe = |binary: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
         let report = checked_output(
             Command::new(python)
@@ -4828,15 +5106,20 @@ for name, shape in requests:
 print(json.dumps(results))
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
+                .arg(binary)
+                .arg(&input),
         );
         serde_json::from_slice::<std::collections::BTreeMap<String, Vec<Vec<u8>>>>(&report.stdout)
             .unwrap()
+    };
+    let native = if std::is_x86_feature_detected!("fma") {
+        observe(&fixture)
     } else {
         eprintln!("NOT RUN: native FMA3 result records (FMA unavailable)");
         std::collections::BTreeMap::new()
     };
+    assert_eq!(forms.len(), 192);
+    let mut c_units = Vec::new();
     for (name, operator, order, element_width, vector_width, memory) in forms {
         let entry = exports
             .entries
@@ -4907,6 +5190,7 @@ print(json.dumps(results))
                 }
             );
         }
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), &name));
         let Some(observed) = native.get(&name) else {
             continue;
         };
@@ -4956,6 +5240,14 @@ print(json.dumps(results))
             "{name}: {} native FMA3 result and MXCSR records",
             observed.len()
         );
+    }
+    if !native.is_empty() {
+        let comparisons: usize = native.values().map(Vec::len).sum();
+        assert_eq!(comparisons, 24_576);
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            assert_vector_records(&observe(&rebuilt), &native, level);
+            println!("192 FMA3 exports at {level}: {comparisons} recompiled C comparisons");
+        }
     }
 }
 
@@ -5093,17 +5385,8 @@ fn win64_float_mask_comparisons_match_masm() {
         .exports
         .unwrap();
     let input_sets: Vec<_> = shapes.iter().map(Shape::packets).collect();
-    let native = if std::is_x86_feature_detected!("avx") {
-        let input = scratch.join("native-inputs.json");
-        let requests: Vec<_> = forms
-            .iter()
-            .map(|(name, shape, ..)| (name, shape))
-            .collect();
-        fs::write(
-            &input,
-            serde_json::to_vec(&(&requests, &input_sets)).unwrap(),
-        )
-        .unwrap();
+    let input = scratch.join("native-inputs.json");
+    let observe = |dll: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
         let report = checked_output(
             Command::new(python)
@@ -5131,16 +5414,29 @@ for name, shape in requests:
 print(json.dumps(results))
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
+                .arg(dll)
+                .arg(&input),
         );
         serde_json::from_slice::<std::collections::BTreeMap<String, Vec<Vec<u8>>>>(&report.stdout)
             .unwrap()
+    };
+    let native = if std::is_x86_feature_detected!("avx") {
+        let requests: Vec<_> = forms
+            .iter()
+            .map(|(name, shape, ..)| (name, shape))
+            .collect();
+        fs::write(
+            &input,
+            serde_json::to_vec(&(&requests, &input_sets)).unwrap(),
+        )
+        .unwrap();
+        observe(&fixture)
     } else {
         eprintln!("NOT RUN: native floating-point mask comparison records (AVX unavailable)");
         std::collections::BTreeMap::new()
     };
     let mut comparisons = 0;
+    let mut c_units = Vec::new();
     for (name, shape_index, expected_predicate, memory) in forms {
         let shape = &shapes[shape_index];
         let entry = exports
@@ -5218,6 +5514,7 @@ print(json.dumps(results))
         let Some(observed) = native.get(&name) else {
             continue;
         };
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), &name));
         let packets = &input_sets[shape_index];
         assert_eq!(packets.len(), observed.len());
         for (index, (packet, actual)) in packets.iter().zip(observed).enumerate() {
@@ -5272,6 +5569,12 @@ print(json.dumps(results))
         println!(
             "448 comparison mask forms matched {comparisons} native result, flags, and MXCSR records"
         );
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            assert_vector_records(&observe(&rebuilt), &native, level);
+            println!(
+                "448 comparison mask exports at {level}: {comparisons} recompiled C comparisons"
+            );
+        }
     }
 }
 
@@ -5382,13 +5685,8 @@ fn win64_avx_packed_arithmetic_and_sqrt_match_masm() {
         packets
     };
 
-    let native = if std::is_x86_feature_detected!("avx") {
-        let input = scratch.join("native-inputs.json");
-        let inputs: Vec<_> = forms
-            .iter()
-            .map(|(name, _, element_width, width, _)| (name, native_cases(*element_width, *width)))
-            .collect();
-        fs::write(&input, serde_json::to_vec(&inputs).unwrap()).unwrap();
+    let input = scratch.join("native-inputs.json");
+    let observe = |dll: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
         let report = checked_output(
             Command::new(python)
@@ -5414,15 +5712,24 @@ for name, packets in inputs:
 print(json.dumps(results))
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
+                .arg(dll)
+                .arg(&input),
         );
         serde_json::from_slice::<std::collections::BTreeMap<String, Vec<Vec<u8>>>>(&report.stdout)
             .unwrap()
+    };
+    let native = if std::is_x86_feature_detected!("avx") {
+        let inputs: Vec<_> = forms
+            .iter()
+            .map(|(name, _, element_width, width, _)| (name, native_cases(*element_width, *width)))
+            .collect();
+        fs::write(&input, serde_json::to_vec(&inputs).unwrap()).unwrap();
+        observe(&fixture)
     } else {
         eprintln!("NOT RUN: native packed arithmetic records (AVX unavailable)");
         std::collections::BTreeMap::new()
     };
+    let mut c_units = Vec::new();
     for (name, operator, element_width, width, memory) in forms {
         let entry = exports
             .entries
@@ -5479,6 +5786,7 @@ print(json.dumps(results))
         let Some(observed) = native.get(&name) else {
             continue;
         };
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), &name));
         let view = snapshot
             .decompile_with_renderer(
                 u64::from(entry),
@@ -5533,6 +5841,17 @@ print(json.dumps(results))
         }
         println!("{name}: {} native vectors and MXCSR values", observed.len());
     }
+    if !c_units.is_empty() {
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            let actual = observe(&rebuilt);
+            assert_vector_records(&actual, &native, level);
+            println!(
+                "{} AVX packed exports at {level}: {} recompiled C comparisons",
+                native.len(),
+                native.values().map(Vec::len).sum::<usize>()
+            );
+        }
+    }
 }
 
 #[test]
@@ -5568,8 +5887,13 @@ fn win64_avx_scalar_arithmetic_and_sqrt_match_masm() {
             }
         }
     }
-    let names: Vec<_> = forms.iter().map(|(name, ..)| name.as_str()).collect();
-    let fixture = build_masm_fixture("ir_avx_scalar_arithmetic", &names, &new_scratch());
+    let names: Vec<_> = forms
+        .iter()
+        .map(|(name, ..)| name.as_str())
+        .chain(["probe_avx_scalar_return"])
+        .collect();
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_avx_scalar_arithmetic", &names, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -5583,15 +5907,40 @@ dll = ctypes.WinDLL(sys.argv[1])
 function = getattr(dll, sys.argv[2])
 function.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 function.restype = None
+name = sys.argv[2]
+probe = None
+if name.endswith('_mem'):
+    probe_dll = ctypes.WinDLL(sys.argv[4])
+    probe = probe_dll.probe_avx_scalar_return
+    probe.argtypes = [ctypes.c_void_p] * 3
+    probe.restype = ctypes.c_uint64
+    width = 4 if name.split('_')[0].endswith('ss') else 8
+    mask = (1 << (width * 8)) - 1
 results = []
 for data in json.loads(sys.argv[3]):
     source = (ctypes.c_ubyte * 64)(*data)
     output = (ctypes.c_ubyte * 48)(*([0xa5] * 48))
-    function(output, source)
+    if probe is None:
+        function(output, source)
+    else:
+        result = probe(ctypes.cast(function, ctypes.c_void_p), output, source)
+        assert result & mask == int.from_bytes(bytes(output)[:width], 'little'), (name, data, result)
     results.append(list(output))
 print(json.dumps(results))
 "#;
 
+    let observe = |dll: &Path, name: &str, request: &str| {
+        let run = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", native_reference])
+                .arg(dll)
+                .args([name, request])
+                .arg(&fixture),
+        );
+        serde_json::from_slice::<Vec<Vec<u8>>>(&run.stdout).unwrap()
+    };
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, operator, width, memory) in forms {
         let entry = exports
             .entries
@@ -5731,17 +6080,11 @@ print(json.dumps(results))
                 bytes
             })
             .collect();
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(&name)
-                .arg(serde_json::to_string(&packets).unwrap()),
-        );
-        let observed: Vec<Vec<u8>> = serde_json::from_slice(&native.stdout).unwrap();
+        let request = serde_json::to_string(&packets).unwrap();
+        let observed = observe(&fixture, &name, &request);
         assert_eq!(observed.len(), packets.len());
         let scalar_bytes = (width.width().bits() / 8) as usize;
-        for ((packet, observed), &(left, right, mxcsr)) in packets.iter().zip(observed).zip(&cases)
+        for ((packet, observed), &(left, right, mxcsr)) in packets.iter().zip(&observed).zip(&cases)
         {
             assert_eq!(&observed[scalar_bytes..16], &packet[scalar_bytes..16]);
             assert_eq!(&observed[16..32], &[0; 16]);
@@ -5769,7 +6112,7 @@ print(json.dumps(results))
                 })
                 .collect();
             assert_eq!(
-                bytes, observed,
+                &bytes, observed,
                 "{name}(lhs={left:#x}, rhs={right:#x}, mxcsr={mxcsr:#06x})"
             );
         }
@@ -5777,6 +6120,15 @@ print(json.dumps(results))
             "{name}: {} native result, lane, flag, and MXCSR records",
             cases.len()
         );
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), &name));
+        replays.push(VectorReplay {
+            name,
+            request,
+            observed,
+        });
+    }
+    if !c_units.is_empty() {
+        compare_scalar_vector_replays(&scratch, &c_units, &replays, observe);
     }
 }
 
@@ -5791,7 +6143,13 @@ fn win64_avx_scalar_moves_match_masm() {
     const INPUT: u64 = 0xa000;
     const RECORD: usize = 232;
     let names = ["vmovss_lanes", "vmovsd_lanes"];
-    let fixture = build_masm_fixture("ir_avx_scalar_moves", &names, &new_scratch());
+    const LEGACY: &str = "legacy_load_zero_xmm";
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture(
+        "ir_avx_scalar_moves",
+        &[names[0], names[1], LEGACY],
+        &scratch,
+    );
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -5820,6 +6178,17 @@ for data in json.loads(sys.argv[3]):
     results.append(list(output))
 print(json.dumps(results))
 "#;
+    let observe = |dll: &Path, name: &str, request: &str| {
+        let run = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", native_reference])
+                .arg(dll)
+                .args([name, request]),
+        );
+        serde_json::from_slice::<Vec<Vec<u8>>>(&run.stdout).unwrap()
+    };
+    let mut c_units = Vec::new();
+    let mut replays = Vec::new();
     for (name, width) in names.into_iter().zip([ScalarWidth::W32, ScalarWidth::W64]) {
         let entry = exports
             .entries
@@ -5879,16 +6248,10 @@ print(json.dumps(results))
             packet[32..32 + count].copy_from_slice(&bytes[..count]);
             packet
         }));
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&inputs).unwrap()),
-        );
-        let observed: Vec<Vec<u8>> = serde_json::from_slice(&native.stdout).unwrap();
+        let request = serde_json::to_string(&inputs).unwrap();
+        let observed = observe(&fixture, name, &request);
         assert_eq!(observed.len(), inputs.len());
-        for (input, observed) in inputs.iter().zip(observed) {
+        for (input, observed) in inputs.iter().zip(&observed) {
             let mut expected = [0xa5; RECORD];
             let mut merged = [0; 32];
             merged[..count].copy_from_slice(&input[32..32 + count]);
@@ -5902,7 +6265,7 @@ print(json.dumps(results))
             expected[192..224].copy_from_slice(&input[32..64]);
             assert_eq!(&observed[228..232], &observed[224..228]);
             expected[224..].copy_from_slice(&observed[224..]);
-            assert_eq!(observed, expected, "native {name}");
+            assert_eq!(observed.as_slice(), expected, "native {name}");
             let state = || {
                 let mut model = Machine::default();
                 model
@@ -5920,13 +6283,47 @@ print(json.dumps(results))
             let output: Vec<_> = (0..RECORD)
                 .map(|i| result.read_memory(OUTPUT + i as u64, Width::W8).unwrap() as u8)
                 .collect();
-            assert_eq!(output, observed, "modeled {name}");
+            assert_eq!(&output, observed, "modeled {name}");
         }
         println!(
             "{name}: {} native lane, scalar memory, and MXCSR records",
             inputs.len()
         );
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), name));
+        replays.push(VectorReplay {
+            name: name.to_owned(),
+            request,
+            observed,
+        });
     }
+    let entry = exports
+        .entries
+        .iter()
+        .find(|entry| entry.names.iter().any(|name| name.text == LEGACY))
+        .unwrap()
+        .target_rva;
+    let mut inputs = pattern_inputs;
+    inputs.extend([0x7f80_0123u32, 0x7fc0_0456, 0x8000_0000, 1].map(|value| {
+        let mut packet = vec![0xa5; 64];
+        packet[..4].copy_from_slice(&value.to_le_bytes());
+        packet
+    }));
+    let request = serde_json::to_string(&inputs).unwrap();
+    let observed = observe(&fixture, LEGACY, &request);
+    assert_eq!(observed.len(), inputs.len());
+    for (input, output) in inputs.iter().zip(&observed) {
+        let mut expected = [0xa5; RECORD];
+        expected[..4].copy_from_slice(&input[..4]);
+        expected[4..16].fill(0);
+        assert_eq!(output.as_slice(), expected, "native {LEGACY}");
+    }
+    c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), LEGACY));
+    replays.push(VectorReplay {
+        name: LEGACY.to_owned(),
+        request,
+        observed,
+    });
+    compare_scalar_vector_replays(&scratch, &c_units, &replays, observe);
 }
 
 #[test]
@@ -5958,7 +6355,13 @@ fn win64_avx_packed_moves_and_zero_match_masm() {
         .map(|(name, ..)| *name)
         .chain(["avx_zero_upper", "avx_zero_all"])
         .collect();
-    let fixture = build_masm_fixture("ir_avx_moves", &names, &new_scratch());
+    let exports: Vec<_> = names
+        .iter()
+        .copied()
+        .chain(["probe_avx_nonvolatiles"])
+        .collect();
+    let fixture = build_masm_fixture("ir_avx_moves", &exports, &new_scratch());
+    let runtime = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -5975,15 +6378,28 @@ dll = ctypes.WinDLL(sys.argv[1])
 function = getattr(dll, sys.argv[2])
 function.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 function.restype = None
+probe = None
+if sys.argv[2].startswith("avx_zero_"):
+    probe_dll = ctypes.WinDLL(sys.argv[4])
+    probe = probe_dll.probe_avx_nonvolatiles
+    probe.argtypes = [ctypes.c_void_p] * 4
+    probe.restype = ctypes.c_uint32
 results = []
-for data in json.loads(sys.argv[3]):
+for case, data in enumerate(json.loads(sys.argv[3])):
     source = ctypes.create_string_buffer(96)
     target = ctypes.create_string_buffer(192)
     source_address = (ctypes.addressof(source) + 31) & ~31
     target_address = (ctypes.addressof(target) + 31) & ~31
     ctypes.memmove(source_address, bytes(data), 64)
     ctypes.memset(target_address, 0xa5, 160)
-    function(target_address, source_address)
+    if probe is None:
+        function(target_address, source_address)
+    else:
+        seeds = bytes((byte * 29 + case * 43) & 255 for byte in range(160))
+        sentinel = ctypes.create_string_buffer(seeds)
+        address = ctypes.cast(function, ctypes.c_void_p).value
+        matches = probe(address, target_address, source_address, ctypes.addressof(sentinel))
+        assert matches == 0xffff, (sys.argv[2], case, matches)
     results.append(list(ctypes.string_at(target_address, 160)))
 print(json.dumps(results))
 "#;
@@ -6013,14 +6429,27 @@ print(json.dumps(results))
             eprintln!("NOT RUN: native {name} (AVX unavailable)");
             continue;
         }
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&inputs).unwrap()),
+        let request = serde_json::to_string(&inputs).unwrap();
+        let observe = |dll: &Path| -> Vec<Vec<u8>> {
+            let native = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", native_reference])
+                    .arg(dll)
+                    .arg(name)
+                    .arg(&request)
+                    .arg(&fixture),
+            );
+            serde_json::from_slice(&native.stdout).unwrap()
+        };
+        let observed = observe(&fixture);
+        check_vector_fixture_c(
+            &snapshot,
+            u64::from(entry),
+            name,
+            &runtime,
+            &observed,
+            observe,
         );
-        let observed: Vec<Vec<u8>> = serde_json::from_slice(&native.stdout).unwrap();
         assert_eq!(observed.len(), inputs.len());
         for (input, observed) in inputs.iter().zip(observed) {
             let mut expected = [0xa5; OUTPUT_BYTES];
@@ -6074,6 +6503,589 @@ print(json.dumps(results))
 
 #[test]
 #[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_preserves_guards_for_captured_pointee_reads() {
+    use aletheia_core::cancellation::Cancellation;
+    use aletheia_core::ir::calls::PointerMemory;
+
+    const POSITIVE: [&str; 4] = [
+        "captured_byte",
+        "captured_scan",
+        "captured_borrow_scan",
+        "captured_fixed",
+    ];
+    const CALLERS: [&str; 2] = ["captured_call", "captured_nested"];
+    const PRODUCT: [&str; 2] = ["captured_product", "captured_product_call"];
+    // The captured-pointee proof refuses these; they render through exact
+    // accessors instead, with the byte read inside the bound check
+    // (`win64_c_opaque_pointer_reads_match_native` runs them natively).
+    const OPAQUE: [&str; 5] = [
+        "captured_narrow",
+        "captured_wrong_root",
+        "captured_changed_index",
+        "captured_late",
+        "captured_partial_pointer",
+    ];
+    const FALLBACK: [&str; 4] = [
+        "captured_unchecked_path",
+        "captured_call_narrow",
+        "captured_call_late",
+        "captured_call_private",
+    ];
+    let names: Vec<_> = POSITIVE
+        .into_iter()
+        .chain(CALLERS)
+        .chain(PRODUCT)
+        .chain(OPAQUE)
+        .chain(FALLBACK)
+        .collect();
+    let fixture = build_masm_fixture("ir_captured_reads", &names, &new_scratch());
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let exports = snapshot
+        .pe_metadata(Cancellation::NEVER)
+        .unwrap()
+        .exports
+        .unwrap();
+    let entry = |name| {
+        u64::from(
+            exports
+                .entries
+                .iter()
+                .find(|entry| entry.names.iter().any(|export| export.text == name))
+                .unwrap()
+                .target_rva,
+        )
+    };
+    for name in OPAQUE {
+        let preview = render_native(&snapshot, entry(name), 64, Renderer::C);
+        assert_eq!(preview.dialect, Some(Dialect::C), "{name}");
+        let lines: Vec<_> = preview.source.lines().collect();
+        let guard = lines
+            .iter()
+            .position(|line| line.trim_start().starts_with("if (!("));
+        let read = lines.iter().position(|line| line.contains("load_u8(("));
+        assert!(
+            guard.zip(read).is_some_and(|(guard, read)| guard < read),
+            "{name}\n{}",
+            preview.source
+        );
+        assert_eq!(preview.source.matches("load_u8((").count(), 1, "{name}");
+    }
+    for name in FALLBACK {
+        let preview = render_native(&snapshot, entry(name), 64, Renderer::C);
+        assert_eq!(preview.dialect, Some(Dialect::Evidence), "{name}");
+    }
+
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    const REPLAY: &str = r#"
+import ctypes as ct, json, sys
+
+class Cursor(ct.Structure):
+    _fields_ = [("data", ct.c_void_p), ("size", ct.c_uint64), ("position", ct.c_uint64)]
+
+dll = ct.WinDLL(sys.argv[1])
+name = sys.argv[2]
+read = getattr(dll, name)
+read.argtypes = (ct.c_uint64, ct.POINTER(Cursor))
+read.restype = ct.c_uint64
+out = []
+for index, seed in enumerate((0, 1, 3, 19, 211, 237, 253, 255)):
+    data = bytes((i * 17 + seed) & 255 for i in range(63)) + bytes([255])
+    buffer = ct.create_string_buffer(data)
+    base = ct.addressof(buffer)
+    for size in (0, 1, 7, 32, 64, 0x100000000, 0x100000003, 0xffffffffffffffff):
+        for start in (0, 1, 6, 7, 31, 32, 63, 0xffffffffffffffff):
+            # The fixture always stops before reading outside these 64 bytes.
+            cursor = Cursor(base if size else None, size, start)
+            initial = (0, 1, (1 << 64) - 1, 7, (1 << 64) - 128, 255, 3, 13)[index]
+            pos, result = start, 0
+            if name == "captured_fixed" and size:
+                result, pos = data[0], 1
+            elif name in ("captured_byte", "captured_call", "captured_nested") and pos < size:
+                result, pos = data[pos], pos + 1
+            elif name in ("captured_scan", "captured_borrow_scan"):
+                # For wide limits, make the carry or borrow stop the scan on
+                # the last byte if it reaches that far.
+                subtract = name == "captured_borrow_scan"
+                if size > len(data) and pos < len(data):
+                    remaining = sum(data[pos:])
+                    initial = remaining - 1 if subtract else (1 << 64) - remaining
+                result = initial
+                while pos < size:
+                    byte = data[pos]
+                    pos += 1
+                    updated = result - byte if subtract else result + byte
+                    result = updated & 0xffffffffffffffff
+                    if updated != result:
+                        break
+            if name in ("captured_call", "captured_nested"):
+                result ^= pos & 0xffffffff
+            elif name == "captured_product_call" and pos < size:
+                high, low = divmod(data[pos] * initial, 1 << 64)
+                result, pos = low ^ high, pos + 1
+            actual = read(initial, ct.byref(cursor))
+            assert actual == result and cursor.position == pos, (seed, size, start, actual, result)
+            assert cursor.size == size and cursor.data == (base if size else None)
+            assert ct.string_at(base, 64) == data
+            out.append((actual, cursor.position))
+print(json.dumps(out))
+"#;
+    let observe = |dll: &Path, name| -> Vec<(u64, u64)> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", REPLAY])
+                .arg(dll)
+                .arg(name),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    for name in POSITIVE {
+        let unit = rendered_fixture_unit(&snapshot, entry(name), name);
+        assert_eq!(
+            unit.lines()
+                .filter(|line| line.contains("load_u8(") && !line.contains("extern"))
+                .count(),
+            1,
+            "{unit}"
+        );
+        if name.ends_with("scan") {
+            assert!(unit.contains("integer_carry = "), "{unit}");
+        }
+        let native = observe(&fixture, name);
+        assert_eq!(native.len(), 512);
+        check_c_fixture_unit(name, &unit, &native, |dll| observe(dll, name));
+    }
+    let mut target = "captured_byte";
+    let mut unit = rendered_fixture_unit(&snapshot, entry(target), target);
+    for name in CALLERS {
+        let caller = snapshot.analyze_ir(entry(name), 64).unwrap();
+        let [site] = caller.frame.call_sites.as_slice() else {
+            panic!("{name}: expected one call site");
+        };
+        let rva = site.target_rva;
+        assert_eq!(u64::from(rva), entry(target));
+        if target == "captured_byte" {
+            assert!(site.closed_integer_leaf);
+        } else {
+            assert!(site.closed_integer_summary);
+        }
+        assert_eq!(
+            site.pointer_memory,
+            Some(PointerMemory {
+                reads: true,
+                writes: true,
+            })
+        );
+        let [argument] = site.arguments.as_slice() else {
+            panic!("{name}: expected one modeled argument");
+        };
+        assert_eq!(argument.position, 2);
+        assert_eq!(argument.minimum_object_size, Some(0));
+        assert!(!argument.relocatable_pointer);
+        unit.push_str(&rendered_fixture_unit(&snapshot, entry(name), name));
+        let cursor_value = if target == "captured_byte" {
+            "cursor"
+        } else {
+            "(uint64_t)cursor"
+        };
+        unit.push_str(&format!(
+            "\nuint32_t aletheia_call_{rva:x}(uint64_t hole, void *cursor) {{\n    return func_{rva:x}(hole, {cursor_value});\n}}\n"
+        ));
+        let native = observe(&fixture, name);
+        assert_eq!(native.len(), 512);
+        check_c_fixture_unit(name, &unit, &native, |dll| observe(dll, name));
+        target = name;
+    }
+    let [product, caller] = PRODUCT;
+    let analysis = snapshot.analyze_ir(entry(caller), 64).unwrap();
+    let [site] = analysis.frame.call_sites.as_slice() else {
+        panic!("{caller}: expected one call site");
+    };
+    let rva = site.target_rva;
+    assert_eq!(u64::from(rva), entry(product));
+    assert!(site.closed_integer_leaf);
+    let [factor, cursor] = site.arguments.as_slice() else {
+        panic!("{caller}: expected a factor and cursor");
+    };
+    assert_eq!(factor.position, 1);
+    assert_eq!(factor.minimum_object_size, None);
+    assert_eq!(cursor.position, 2);
+    assert_eq!(cursor.minimum_object_size, Some(0));
+    assert!(!cursor.relocatable_pointer);
+    let leaf = rendered_fixture_unit(&snapshot, entry(product), product);
+    let wrapper = rendered_fixture_unit(&snapshot, entry(caller), caller);
+    let unit = format!(
+        "{leaf}\n{wrapper}\nuint64_t aletheia_call_{rva:x}(uint64_t factor, void *cursor) {{\n    return func_{rva:x}(factor, cursor);\n}}\n"
+    );
+    let native = observe(&fixture, caller);
+    assert_eq!(native.len(), 512);
+    check_c_fixture_unit(caller, &unit, &native, |dll| observe(dll, caller));
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_recompiles_private_tagged_call_results() {
+    const TARGET: &str = "tagged_cursor_read";
+    const CALLERS: [&str; 2] = ["tagged_private_call", "tagged_saved_call"];
+    const CONTROLS: [&str; 4] = [
+        "tagged_wrong_arm",
+        "tagged_tag_overwrite",
+        "tagged_alias",
+        "tagged_address_escape",
+    ];
+    let exports: Vec<_> = [TARGET]
+        .into_iter()
+        .chain(CALLERS)
+        .chain(CONTROLS)
+        .collect();
+    let fixture = build_masm_fixture("ir_tagged_result", &exports, &new_scratch());
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let entry = |name| ast_lifts::export_rva(&snapshot, name);
+    for name in CONTROLS {
+        let view = render_native(&snapshot, entry(name), 96, Renderer::C);
+        assert_eq!(
+            view.dialect,
+            Some(Dialect::Evidence),
+            "{name}: {}",
+            view.source
+        );
+    }
+    let leaf = rendered_fixture_unit(&snapshot, entry(TARGET), TARGET);
+    const REPLAY: &str = r#"
+import ctypes as ct, json, sys
+
+class Cursor(ct.Structure):
+    _fields_ = [("data", ct.c_void_p), ("size", ct.c_uint64), ("position", ct.c_uint64)]
+
+run = getattr(ct.WinDLL(sys.argv[1]), sys.argv[2])
+run.argtypes = (ct.c_uint64, ct.POINTER(Cursor))
+run.restype = ct.c_uint64
+result = []
+limit = (1 << 64) - 1
+for seed in (0, 1, 17, 59, 89, 167, 239, 255):
+    data = bytes((13 * i + seed) & 255 for i in range(64))
+    storage = ct.create_string_buffer(data)
+    base = ct.addressof(storage)
+    for size in (0, 1, 7, 64, 1 << 32, limit):
+        for start in (0, 1, 6, 7, 31, 63, limit):
+            cursor = Cursor(base if size else None, size, start)
+            expected = (data[start], start + 1) if start < size else (77, start)
+            got = run(0, ct.byref(cursor)), cursor.position
+            assert got == expected, (seed, size, start, got, expected)
+            assert cursor.size == size and cursor.data == (base if size else None)
+            assert ct.string_at(base, 64) == data
+            result.append(got)
+print(json.dumps(result))
+"#;
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    for name in CALLERS {
+        let analysis = snapshot.analyze_ir(entry(name), 96).unwrap();
+        let [site] = analysis.frame.call_sites.as_slice() else {
+            panic!("{name}: expected one local call");
+        };
+        let output = site.tagged_output.as_ref().expect("tagged initializer");
+        assert_eq!((output.position, output.tag_offset), (1, 0));
+        assert_eq!(output.initialized, [(0, 0xff01), (1, 3)].into());
+        let rva = site.target_rva;
+        assert_eq!(u64::from(rva), entry(TARGET));
+        let wrapper = rendered_fixture_unit(&snapshot, entry(name), name);
+        assert!(
+            wrapper.contains("uint8_t local_") && wrapper.contains("[16];"),
+            "{wrapper}"
+        );
+        let unit = format!(
+            "{leaf}\n{wrapper}\nuint32_t aletheia_call_{rva:x}(void *output, void *cursor) {{\n    return func_{rva:x}(output, cursor);\n}}\n"
+        );
+        let observe = |path: &Path| -> Vec<(u64, u64)> {
+            let output = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", REPLAY])
+                    .arg(path)
+                    .arg(name),
+            );
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let native = observe(&fixture);
+        assert_eq!(native.len(), 336);
+        check_c_fixture_unit(name, &unit, &native, observe);
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_vector_moves_after_proved_integer_calls() {
+    use aletheia_core::cancellation::Cancellation;
+
+    const POSITIVE: [&str; 3] = [
+        "packed_after_word",
+        "packed_after_nested",
+        "packed_branch_reload",
+    ];
+    const FALLBACK: [&str; 4] = [
+        "packed_stale_lane",
+        "packed_stale_branch",
+        "packed_unproved_call",
+        "packed_call_mxcsr",
+    ];
+    let names: Vec<_> = POSITIVE
+        .into_iter()
+        .chain(FALLBACK)
+        .chain(["packed_word", "packed_nested_word"])
+        .collect();
+    let fixture = build_masm_fixture("ir_packed_calls", &names, &new_scratch());
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let exports = snapshot
+        .pe_metadata(Cancellation::NEVER)
+        .unwrap()
+        .exports
+        .unwrap();
+    let entry = |name| {
+        u64::from(
+            exports
+                .entries
+                .iter()
+                .find(|entry| entry.names.iter().any(|export| export.text == name))
+                .unwrap()
+                .target_rva,
+        )
+    };
+    for name in FALLBACK {
+        let report = render_native(&snapshot, entry(name), 64, Renderer::C);
+        assert_eq!(report.dialect, Some(Dialect::Evidence), "{name}");
+    }
+
+    let vector = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    const REPLAY: &str = r#"
+import ctypes as ct, json, sys
+
+dll = ct.WinDLL(sys.argv[1])
+name = sys.argv[2]
+copy = getattr(dll, name)
+copy.argtypes = (ct.c_void_p, ct.c_void_p, ct.c_uint32)
+copy.restype = ct.c_uint32
+out = []
+for seed in range(4):
+    for value in (0, 1, 0xffffffff, 0x7fffffff):
+        for start in (0, 1, 4, 15):
+            for destination in (0, 3, 16, 31):
+                for alias in (False, True):
+                    incoming = bytearray((i * 13 + seed * 37) & 255 for i in range(64))
+                    outgoing = incoming if alias else bytearray((i * 71 + seed) & 255 for i in range(64))
+                    first = ct.create_string_buffer(bytes(incoming))
+                    second = first if alias else ct.create_string_buffer(bytes(outgoing))
+                    result = copy(ct.addressof(second) + destination, ct.addressof(first) + start, value)
+                    expected = (value + 1) & 0xffffffff
+                    if name == "packed_branch_reload" and value == 0:
+                        expected = 0
+                    else:
+                        incoming[start + 4:start + 8] = expected.to_bytes(4, "little")
+                    outgoing[destination:destination + 16] = incoming[start:start + 16]
+                    assert result == expected, (seed, value, start, destination, alias)
+                    assert ct.string_at(first, 64) == incoming
+                    assert ct.string_at(second, 64) == outgoing
+                    out.append([result, incoming.hex(), outgoing.hex()])
+print(json.dumps(out))
+"#;
+    for name in POSITIVE {
+        let unit = rendered_fixture_unit(&snapshot, entry(name), name);
+        let target = if name == "packed_after_nested" {
+            entry("packed_nested_word")
+        } else {
+            entry("packed_word")
+        };
+        let hook = format!("aletheia_call_{target:x}");
+        let call = unit
+            .lines()
+            .find(|line| line.contains(&hook) && !line.contains("extern"))
+            .expect("emitted call hook");
+        let load = unit[unit.find(call).unwrap()..]
+            .find("load_v128(")
+            .expect("post-call load");
+        assert!(load > 0);
+        let unit = format!(
+            r#"{unit}
+uint32_t {hook}(void *data, uint32_t value) {{
+    uint32_t result = value + 1U;
+    store_u32((uint64_t)data + 4U, result);
+    return result;
+}}
+{vector_hooks}
+"#,
+            vector_hooks = c_runtime::VECTOR_MEMORY_HOOKS,
+        );
+        let observe = |dll: &Path| -> Vec<(u32, String, String)> {
+            let output = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", REPLAY])
+                    .arg(dll)
+                    .arg(name),
+            );
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let native = observe(&fixture);
+        assert_eq!(native.len(), 512);
+        check_linked_c_fixture_unit(
+            name,
+            &unit,
+            &[vector.join("vector_memory.obj")],
+            &native,
+            observe,
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_framed_vector_image_copy_preserves_overlapping_accesses() {
+    use aletheia_core::cancellation::Cancellation;
+
+    const COPY: &str = "framed_vector_copy";
+    const MEMORY: &str = "vector_fixture_memory";
+    const IMAGE_STORE: &str = "incoming_image_copy";
+    const CONTROLS: [&str; 5] = [
+        "framed_narrow_base",
+        "framed_stack_base",
+        "framed_readonly_store",
+        "framed_split_store",
+        "incoming_alias_copy",
+    ];
+    let names: Vec<_> = [COPY, MEMORY, IMAGE_STORE]
+        .into_iter()
+        .chain(CONTROLS)
+        .collect();
+    let fixture = build_masm_fixture("ir_packed_image", &names, &new_scratch());
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let exports = snapshot
+        .pe_metadata(Cancellation::NEVER)
+        .unwrap()
+        .exports
+        .unwrap();
+    let entry = |name| {
+        u64::from(
+            exports
+                .entries
+                .iter()
+                .find(|entry| entry.names.iter().any(|export| export.text == name))
+                .unwrap()
+                .target_rva,
+        )
+    };
+    for control in CONTROLS {
+        let fallback = render_native(&snapshot, entry(control), 64, Renderer::C);
+        assert_eq!(fallback.dialect, Some(Dialect::Evidence), "{control}");
+    }
+    let image_store = rendered_fixture_unit(&snapshot, entry(IMAGE_STORE), IMAGE_STORE);
+    assert!(image_store.contains("uint64_t arg5"));
+    assert!(image_store.contains("store_v128(aletheia_image_address("));
+
+    let buffer_function = snapshot.lift_ir(entry(MEMORY), 8).unwrap();
+    let Operation::Address { address, .. } = buffer_function.instructions[0].operation else {
+        panic!("fixture buffer address must use LEA");
+    };
+    let data_rva = u32::try_from(address.displacement - snapshot.pe.image_base).unwrap();
+    let section = snapshot
+        .pe
+        .sections
+        .iter()
+        .find(|s| s.contains_rva(data_rva))
+        .unwrap();
+    assert!(section.writable);
+    assert!(data_rva + 104 <= section.vaddr + section.vsize);
+    assert!(section.vaddr + section.vsize < data_rva + 116);
+
+    let unit = rendered_fixture_unit(&snapshot, entry(COPY), COPY);
+    for offset in [8, 16, 32] {
+        let rva = data_rva + offset;
+        assert!(unit.contains(&format!("aletheia_image_address((uint32_t){rva:#x}ULL)")));
+    }
+    assert_eq!(
+        unit.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.starts_with("load_v128(") {
+                    Some("load")
+                } else if line.starts_with("store_v128(") {
+                    Some("store")
+                } else if line.starts_with("aletheia_mem_inc_u64(") {
+                    Some("increment")
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>(),
+        ["load", "load", "store", "store", "increment"],
+    );
+    let unit = format!(
+        r#"{unit}
+static uint8_t vector_image[104];
+__declspec(dllexport) uint8_t *{MEMORY}(void) {{ return vector_image; }}
+uint64_t aletheia_image_address(uint32_t rva) {{
+    return (uint64_t)(vector_image + (rva - {data_rva:#x}U));
+}}
+{vector_hooks}
+{shift_hooks}
+"#,
+        vector_hooks = c_runtime::VECTOR_MEMORY_HOOKS,
+        shift_hooks = c_runtime::MEMORY_SHIFT_HOOKS,
+    );
+    let vector = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
+    let shifts = assemble_runtime_fixture("memory_shift", c_runtime::MEMORY_SHIFT_X64);
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    const REPLAY: &str = r#"
+import ctypes as ct, json, sys
+
+dll = ct.WinDLL(sys.argv[1])
+memory = dll.vector_fixture_memory
+memory.argtypes = []
+memory.restype = ct.c_void_p
+copy = dll.framed_vector_copy
+copy.argtypes = (ct.c_void_p, ct.c_void_p)
+copy.restype = None
+base = memory()
+size = 104
+results = []
+for seed in range(16):
+    for offset in range(32):
+        initial = bytearray((i * 13 + seed * 37) & 255 for i in range(size))
+        if seed == 0:
+            initial[8:16] = bytes([255]) * 8
+        for alias in (True, False):
+            separate = bytes((i * 17 + seed * 19) & 255 for i in range(size))
+            external = ct.create_string_buffer(separate)
+            input_bytes = initial if alias else separate
+            expected = initial[:]
+            expected[32:48] = input_bytes[offset + 48:offset + 64]
+            expected[16:32] = input_bytes[offset + 32:offset + 48]
+            new_counter = (int.from_bytes(initial[8:16], "little") + 1) % (1 << 64)
+            expected[8:16] = new_counter.to_bytes(8, "little")
+            ct.memmove(base, bytes(initial), size)
+            copy(None, (base if alias else ct.addressof(external)) + offset)
+            actual = ct.string_at(base, size)
+            assert actual == expected, (seed, offset, alias, actual.hex(), expected.hex())
+            assert ct.string_at(external, size) == separate
+            results.append(actual.hex())
+print(json.dumps(results))
+"#;
+    let observe = |dll: &Path| -> Vec<String> {
+        let output = checked_output(Command::new(&python).args(["-I", "-c", REPLAY]).arg(dll));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let native = observe(&fixture);
+    assert_eq!(native.len(), 1024);
+    check_linked_c_fixture_unit(
+        COPY,
+        &unit,
+        &[
+            vector.join("vector_memory.obj"),
+            shifts.join("memory_shift.obj"),
+        ],
+        &native,
+        observe,
+    );
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
 fn win64_packed_memory_moves_match_masm() {
     use aletheia_core::cancellation::Cancellation;
     use aletheia_core::ir::{Address, AddressWidth, Xmm};
@@ -6100,6 +7112,7 @@ fn win64_packed_memory_moves_match_masm() {
     ];
     let names = forms.map(|(name, ..)| name);
     let fixture = build_masm_fixture("ir_packed_moves", &names, &new_scratch());
+    let runtime = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -6198,14 +7211,19 @@ print(json.dumps(results))
                 (input, output)
             })
             .collect();
-        let native = checked_output(
-            Command::new(&python)
-                .args(["-I", "-c", native_reference])
-                .arg(&fixture)
-                .arg(name)
-                .arg(serde_json::to_string(&cases).unwrap()),
-        );
-        let observed: Vec<Vec<u8>> = serde_json::from_slice(&native.stdout).unwrap();
+        let request = serde_json::to_string(&cases).unwrap();
+        let observe = |dll: &Path| -> Vec<Vec<u8>> {
+            let native = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", native_reference])
+                    .arg(dll)
+                    .arg(name)
+                    .arg(&request),
+            );
+            serde_json::from_slice(&native.stdout).unwrap()
+        };
+        let observed = observe(&fixture);
+        check_vector_fixture_c(&snapshot, entry, name, &runtime, &observed, observe);
         assert_eq!(observed.len(), PAYLOADS.len(), "{name}");
 
         for (((input, initial_output), expected), payload) in
@@ -6327,6 +7345,52 @@ fn win64_nested_switches_match_msvc() {
     assert_eq!(rendered.source.matches("return eax;").count(), 17);
     assert!(ast::check::validate(ast.ast.as_ref().unwrap(), Some(&ir)).is_empty());
     assert!(ir.jump_tables.iter().all(|table| table.cases.len() == 8));
+    let outer = ir
+        .jump_tables
+        .iter()
+        .min_by_key(|table| table.guard_va)
+        .unwrap();
+    let case_rva = u32::try_from(outer.cases[0].target_va - snapshot.pe.image_base).unwrap();
+    let section = snapshot
+        .pe
+        .sections
+        .iter()
+        .find(|section| section.contains_rva(case_rva))
+        .unwrap();
+    let case_offset = (section.raw_ptr + case_rva - section.vaddr) as usize;
+    // Consume the shared table base, or the flags left by the dispatch add, in
+    // an ordinary case. The underlying tables still recover in both controls.
+    assert_eq!(
+        &raw[case_offset..case_offset + 6],
+        &[0x41, 0x8b, 0x00, 0x83, 0xc0, 7]
+    );
+    for replacement in [
+        [0x44, 0x89, 0xc8, 0x83, 0xc0, 7],
+        [0x41, 0x8b, 0x00, 0x83, 0xd0, 7],
+    ] {
+        let mut variant = raw.clone();
+        variant[case_offset..case_offset + 6].copy_from_slice(&replacement);
+        let snapshot = AnalysisSnapshot::from_bytes(variant);
+        let rva = u64::from(export.rva);
+        assert_eq!(snapshot.lift_ir(rva, 500).unwrap().jump_tables.len(), 2);
+        let preview = snapshot
+            .decompile_c_preview(
+                rva,
+                500,
+                Default::default(),
+                cancellation::Cancellation::NEVER,
+            )
+            .unwrap();
+        assert_eq!(preview.decompiled.dialect, Some(Dialect::Evidence));
+        assert_eq!(
+            preview.engines[&aletheia_core::engines::EngineId::Decompiler]
+                .value
+                .as_ref()
+                .unwrap()
+                .refusal,
+            Some(aletheia_core::decompile::CRefusal::UnresolvedTransfer)
+        );
+    }
     let inputs: Vec<_> = (0..=8)
         .chain([u32::MAX])
         .flat_map(|outer| {
@@ -6335,15 +7399,13 @@ fn win64_nested_switches_match_msvc() {
             })
         })
         .collect();
-    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-    let output = checked_output(
-        Command::new(python)
-            .args(["-I", "-c", SWITCH_REFERENCE])
-            .arg(&fixture)
-            .arg("nested_switch")
-            .arg(serde_json::to_string(&inputs).unwrap()),
+    let native = replay_switch_c(
+        &snapshot,
+        u64::from(export.rva),
+        &fixture,
+        "nested_switch",
+        &inputs,
     );
-    let native: Vec<(u32, u32)> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(native.len(), inputs.len());
     for ((outer, inner, initial), (native_return, native_memory)) in
         inputs.iter().copied().zip(native)
@@ -6481,15 +7543,13 @@ fn win64_remapped_switch_matches_msvc() {
         .chain([u32::MAX])
         .flat_map(|selector| [0, 1, 0x8000_0000, u32::MAX].map(|initial| (selector, initial)))
         .collect();
-    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-    let output = checked_output(
-        Command::new(python)
-            .args(["-I", "-c", SWITCH_REFERENCE])
-            .arg(&fixture)
-            .arg("mapped_switch")
-            .arg(serde_json::to_string(&inputs).unwrap()),
+    let native = replay_switch_c(
+        &snapshot,
+        u64::from(export.rva),
+        &fixture,
+        "mapped_switch",
+        &inputs,
     );
-    let native: Vec<(u32, u32)> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(native.len(), inputs.len());
     for ((selector, initial), (native_return, native_memory)) in inputs.iter().copied().zip(native)
     {
@@ -7337,6 +8397,80 @@ fn matched_pdb_binds_local_tail_calls_without_absorbing_callee_code() {
 
 #[test]
 #[ignore = "requires the MSVC x64 C compiler and linker"]
+fn matched_pdb_c_preview_recovers_signed_signature_and_narrow_local() {
+    use aletheia_core::cli::report::{Request, analyze_path};
+
+    let scratch = new_scratch();
+    let source = scratch.join("typed_copy.c");
+    fs::write(
+        &source,
+        "__declspec(dllexport) int typed_copy(int value) { return value; }\n",
+    )
+    .unwrap();
+    let dll = build_fixture(&msvc_x64_cl(), &source, &scratch, "/O2", true, &[], &[]);
+    let image = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+    let rva = ast_lifts::export_rva(&image, "typed_copy");
+    let request = Request {
+        address: rva,
+        c_preview: true,
+        count: 64,
+        ..Default::default()
+    };
+    let stripped = analyze_path(&dll, &request).decompiled.unwrap();
+    let view = analyze_path(
+        &dll,
+        &Request {
+            pdb: Some(dll.with_extension("pdb")),
+            validate: Some(64),
+            ..request
+        },
+    );
+    assert!(view.errors.is_empty(), "{:?}", view.errors);
+    assert_eq!(view.validation.unwrap().matched_inputs, 64);
+    let view = view.decompiled.unwrap();
+    assert_eq!(view.dialect, Some(Dialect::C), "{}", view.source);
+    let tree = view.ast.as_ref().unwrap();
+    assert_eq!(
+        tree.signature.result.as_ref().unwrap().display.as_deref(),
+        Some("int32_t"),
+    );
+    assert!(view.source.contains("(int32_t in_arg1)"), "{}", view.source);
+    assert!(
+        view.source.contains("uint32_t arg1 = (uint32_t)in_arg1;"),
+        "{}",
+        view.source
+    );
+    let arg = tree.signature.parameters[0];
+    assert!(view.tokens.iter().any(|token| {
+        &view.source[token.start..token.start + token.len] == "arg1" && token.var == Some(arg)
+    }));
+    assert!(
+        view.tokens
+            .iter()
+            .filter(|token| { &view.source[token.start..token.start + token.len] == "in_arg1" })
+            .all(|token| token.var.is_none())
+    );
+    assert!(
+        tree.variables.iter().any(|variable| {
+            matches!(variable.anchor, Some(ast::VarAnchor::Register { .. }))
+                && variable.ty.as_ref().and_then(|ty| ty.display.as_deref()) == Some("uint32_t")
+                && view
+                    .source
+                    .contains(&format!("uint32_t {};", variable.name))
+        }),
+        "{}",
+        view.source,
+    );
+    assert!(stripped.source.contains("(uint32_t arg1)"));
+    let rendered = view
+        .source
+        .replacen(&format!(" {}(", tree.signature.name), " func_1000(", 1);
+    let cases = [0, 7, i32::MAX as u32, i32::MIN as u32, u32::MAX].map(|bits| ([bits], bits));
+    assert_win64_c_returns(&rendered, &cases);
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 C compiler and linker"]
 fn matched_pdb_c_preview_checks_declared_narrow_return_lanes() {
     use aletheia_core::cli::report::{Request, analyze_path};
     use pdb::FallibleIterator;
@@ -7483,6 +8617,14 @@ __declspec(dllexport) unsigned long wide_result(void) { return 0x34567891ul; }
         if bytes.len() == 1 {
             assert_eq!(stripped.dialect, Some(Dialect::C));
             assert!(stripped.ast.unwrap().signature.result.is_none());
+        } else if bytes.starts_with(&[0xb8, 0, 0xa5, 0, 0]) {
+            // The preceding EAX write proves the lanes AL preserves. A
+            // matched PDB can give this same function a narrower signature.
+            assert_eq!(stripped.dialect, Some(Dialect::C), "{}", stripped.source);
+            assert_eq!(
+                stripped.ast.unwrap().signature.integer_result,
+                Some(Width::W32)
+            );
         } else {
             assert_eq!(stripped.dialect, Some(Dialect::Evidence));
         }
@@ -8514,6 +9656,47 @@ fn assert_exception_call_validation(
 }
 
 #[test]
+#[ignore = "requires the MSVC x64 assembler and linker"]
+fn win64_local_calls_keep_only_unobserved_unwind_anchors() {
+    use cancellation::Cancellation;
+
+    let cases = [
+        ("call_dead_anchor", true, true),
+        ("call_live_anchor", true, false),
+        ("call_conflicting_anchor", false, false),
+    ];
+    let scratch = new_scratch();
+    let exports = cases.map(|(name, _, _)| name);
+    let fixture = build_masm_fixture("ir_frame_anchors", &exports, &scratch);
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    for (name, unwind_matches, proved) in cases {
+        let caller = ast_lifts::export_rva(&snapshot, name);
+        let frame = snapshot.analyze_ir(caller, 100).unwrap().frame;
+        let [site] = frame.call_sites.as_slice() else {
+            panic!("{name}: expected one direct call");
+        };
+        let callee = snapshot.analyze_ir(site.target_va, 100).unwrap().frame;
+        assert_eq!(
+            matches!(callee.unwind, UnwindReport::Matched { .. }),
+            unwind_matches,
+            "{name}: {:?}",
+            callee.unwind
+        );
+        assert_eq!(site.projected_result, proved.then_some(Width::W8), "{name}");
+        assert_eq!(site.closed_integer_summary, proved, "{name}");
+        let view = snapshot
+            .decompile_c_preview(caller, 100, Default::default(), Cancellation::NEVER)
+            .unwrap();
+        let dialect = if proved {
+            Dialect::C
+        } else {
+            Dialect::Evidence
+        };
+        assert_eq!(view.decompiled.dialect, Some(dialect), "{name}");
+    }
+}
+
+#[test]
 #[ignore = "requires the MSVC x64 C compiler and Windows Python"]
 fn win64_direct_call_inputs_match_msvc() {
     use aletheia_core::ir::calls::ValueOrigin;
@@ -8651,10 +9834,17 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
     const STACK: u64 = 0x10_0000;
     const RSP: u64 = STACK + 0x88;
     const SAVED_RETURN: u64 = 0x31_0000;
+    const SIXTH_ARGUMENT: u64 = 0x1234_5678_9abc_def0;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ir_stack_calls.c");
     let compiler = msvc_x64_cl();
     let scratch = new_scratch();
-    let inputs = [0_u32, 1, 3, 41, 42, 0x8000_0000, 0xffff_fffe, u32::MAX];
+    let inputs: Vec<_> = [0_u32, 1, 3, 41, 42, 0x8000_0000, 0xffff_fffe, u32::MAX]
+        .into_iter()
+        .chain((1..=64_u32).map(|seed| seed.wrapping_mul(0x9e37_79b9).rotate_left(13)))
+        .collect();
+    let request = serde_json::to_string(&inputs).unwrap();
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let observe_trace = |dll: &Path| observe_call_trace(&python, dll, &request);
     for optimization in ["/Od", "/O2"] {
         let directory = scratch.join(&optimization[1..]);
         fs::create_dir(&directory).unwrap();
@@ -8680,7 +9870,7 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
         stack[0x88..0x90].copy_from_slice(&SAVED_RETURN.to_le_bytes());
         for (argument, position, width, bits) in [
             (fifth, 5, Width::W32, 42u64),
-            (sixth, 6, Width::W64, 0x1234_5678_9abc_def0),
+            (sixth, 6, Width::W64, SIXTH_ARGUMENT),
         ] {
             assert_eq!((argument.position, argument.width), (position, width));
             assert_eq!(argument.callee_entry_offset, 8 * position as i64);
@@ -8728,12 +9918,11 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
             "{optimization}: {}",
             caller_c.source
         );
-        let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
         let observed = checked_output(
-            Command::new(python)
+            Command::new(&python)
                 .args(["-I", "-c", REFERENCE])
                 .arg(&fixture)
-                .arg(serde_json::to_string(&inputs).unwrap()),
+                .arg(&request),
         );
         let native: Vec<u64> = serde_json::from_slice(&observed.stdout).unwrap();
         assert_eq!(native.len(), inputs.len());
@@ -8753,7 +9942,39 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
             "{optimization}: {}",
             preview.source
         );
-        for (input, expected) in inputs.into_iter().zip(native) {
+        let traced = build_traced_call_fixture(&compiler, &source, optimization);
+        let native_trace = observe_trace(&traced);
+        assert_eq!(native_trace.len(), inputs.len());
+        for ((&input, &expected), (result, calls)) in inputs.iter().zip(&native).zip(&native_trace)
+        {
+            assert_eq!(
+                *result, expected,
+                "{optimization} traced native return for {input:#x}"
+            );
+            assert_eq!(
+                calls,
+                &[(1, vec![u64::from(input), 1, 2, 3, 42, SIXTH_ARGUMENT])],
+                "{optimization} traced native call for {input:#x}"
+            );
+        }
+        let caller_name = &caller_c.ast.as_ref().unwrap().signature.name;
+        let callee_name = &preview.ast.as_ref().unwrap().signature.name;
+        let hook = format!("aletheia_call_{:x}", site.target_rva);
+        let projected = format!(
+            "{}
+{}
+{CALL_TRACE_HEADER}
+
+uint64_t {hook}(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint64_t f) {{
+    RECORD_CALL(1, a, b, c, d, e, f);
+    return {callee_name}(a, b, c, d, e, f);
+}}
+DEFINE_TRACED_ENTRY({caller_name})
+",
+            preview.source, caller_c.source,
+        );
+        check_c_fixture_unit("call_stack", &projected, &native_trace, observe_trace);
+        for (input, expected) in inputs.iter().copied().zip(native) {
             let result = compare_leaf(&preview, &callee, 180, || {
                 let mut model = Machine::default();
                 model.map_memory(STACK, stack.clone(), true).unwrap();
@@ -8791,7 +10012,13 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ir_call_chain.c");
     let compiler = msvc_x64_cl();
     let scratch = new_scratch();
-    let values = [0_u32, 1, 42, 0x7fff_ffff, 0x8000_0000, u32::MAX];
+    let values: Vec<_> = [0_u32, 1, 42, 0x7fff_ffff, 0x8000_0000, u32::MAX]
+        .into_iter()
+        .chain((1..=64_u32).map(|seed| seed.wrapping_mul(0x9e37_79b9).rotate_left(13)))
+        .collect();
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let request = serde_json::to_string(&values).unwrap();
+    let observe_trace = |dll: &Path| observe_call_trace(&python, dll, &request);
     for optimization in ["/Od", "/O2"] {
         let directory = scratch.join(&optimization[1..]);
         fs::create_dir(&directory).unwrap();
@@ -8841,43 +10068,67 @@ print(json.dumps([call(value) for value in json.loads(sys.argv[2])]))
         assert_seeded_ast_validation(&snapshot, u64::from(entry), optimization);
         assert_seeded_ast_validation(&snapshot, middle.entry_va, optimization);
         let observed = checked_output(
-            Command::new(env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into()))
+            Command::new(&python)
                 .args(["-I", "-c", REFERENCE])
                 .arg(&fixture)
-                .arg(serde_json::to_string(&values).unwrap()),
+                .arg(&request),
         );
         let native: Vec<u32> = serde_json::from_slice(&observed.stdout).unwrap();
         assert_eq!(native.len(), values.len());
+        let traced = build_traced_call_fixture(&compiler, &source, optimization);
+        let native_trace = observe_trace(&traced);
+        assert_eq!(native_trace.len(), values.len());
+        for ((&input, &expected), (result, calls)) in values.iter().zip(&native).zip(&native_trace)
+        {
+            assert_eq!(
+                *result,
+                u64::from(expected),
+                "{optimization} traced native return for {input:#x}"
+            );
+            assert_eq!(
+                calls,
+                &[
+                    (1, vec![u64::from(input)]),
+                    (2, vec![u64::from(input), 1, 2, 3, 42])
+                ],
+                "{optimization} traced native calls for {input:#x}"
+            );
+        }
         let root = render_native(&snapshot, u64::from(entry), 350, Renderer::C);
         let nested = render_native(&snapshot, u64::from(middle.entry_rva), 350, Renderer::C);
-        assert_eq!(root.dialect, Some(Dialect::C), "{}", root.source);
-        assert_eq!(nested.dialect, Some(Dialect::C), "{}", nested.source);
+        let leaf_c = render_native(&snapshot, second.target_va, 350, Renderer::C);
+        for function in [&root, &nested, &leaf_c] {
+            assert_eq!(
+                function.dialect,
+                Some(Dialect::C),
+                "{optimization}\n{}",
+                function.source
+            );
+        }
         let root_name = &root.ast.as_ref().unwrap().signature.name;
         let nested_name = &nested.ast.as_ref().unwrap().signature.name;
+        let leaf_name = &leaf_c.ast.as_ref().unwrap().signature.name;
         let first_hook = format!("aletheia_call_{:x}", first.target_rva);
         let second_hook = format!("aletheia_call_{:x}", second.target_rva);
         let projected = format!(
-            "
-uint32_t {second_hook}(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {{
-    uint32_t word = 0u - ((a ^ b) + c * d + e);
-    return (word << 5) ^ (word >> 7);
+            "{}
+{}
+{}
+{CALL_TRACE_HEADER}
+
+uint32_t {first_hook}(uint32_t value) {{
+    RECORD_CALL(1, value);
+    return {nested_name}(value);
 }}
-#define {nested_name} {first_hook}
-{}
-#undef {nested_name}
-#define {root_name} projected
-{}
-#undef {root_name}
-__declspec(dllexport) uint32_t func_1000(uint32_t value) {{ return projected(value); }}
+uint32_t {second_hook}(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {{
+    RECORD_CALL(2, a, b, c, d, e);
+    return {leaf_name}(a, b, c, d, e);
+}}
+DEFINE_TRACED_ENTRY({root_name})
 ",
-            nested.source, root.source,
+            leaf_c.source, nested.source, root.source,
         );
-        let cases: Vec<_> = values
-            .into_iter()
-            .map(|value| [value])
-            .zip(native.iter().copied())
-            .collect();
-        assert_win64_c_export_returns(&projected, &cases);
+        check_c_fixture_unit("chain_entry", &projected, &native_trace, observe_trace);
         let leaf = snapshot.lift_ir(second.target_va, 350).unwrap();
         assert!(
             leaf.instructions
@@ -8885,7 +10136,7 @@ __declspec(dllexport) uint32_t func_1000(uint32_t value) {{ return projected(val
                 .any(|instruction| matches!(instruction.operation, Operation::Shift { .. }))
         );
         let ast = leaf_ast(&snapshot, &leaf);
-        for (input, expected) in values.into_iter().zip(native) {
+        for (input, expected) in values.iter().copied().zip(native) {
             let mut stack = vec![0; 0x110];
             stack[0x88..0x90].copy_from_slice(&SAVED_RETURN.to_le_bytes());
             let start = 0x88 + fifth.callee_entry_offset as usize;
@@ -9622,6 +10873,9 @@ print(json.dumps(results))
             }
         }
         if name == "live_carry32" {
+            check_fixture_c(&snapshot, address, name, &native[index], |dll| {
+                run_native(dll, &[(name, 32)]).pop().unwrap()
+            });
             assert!(view.source.contains("/* original flags */"));
             assert!(view.source.contains("if (!(flags.CF))"));
             let compiled = build_rendered_mba_carry(&view, &scratch);
@@ -9661,8 +10915,6 @@ fn build_rendered_mba_carry(
     scratch: &Path,
 ) -> PathBuf {
     const HEADER: &str = r#"
-typedef unsigned int uint32_t;
-typedef unsigned __int64 uint64_t;
 typedef struct { int CF; } TestFlags;
 static uint32_t xor32(uint32_t a, uint32_t b, TestFlags *flags) { flags->CF = 0; return a ^ b; }
 static uint32_t and32(uint32_t a, uint32_t b, TestFlags *flags) { flags->CF = 0; return a & b; }
@@ -9678,7 +10930,7 @@ static uint32_t add32(uint32_t a, uint32_t b, TestFlags *flags) {
         "{HEADER}\n__declspec(dllexport) {signature}{{\n    uint32_t eax = 0, ecx = arg1, edx = arg2;\n    TestFlags flags = {{0}};\n{body}"
     );
     let source = scratch.join("rendered_mba_carry.c");
-    fs::write(&source, code).unwrap();
+    fs::write(&source, c_runtime::unit(&code)).unwrap();
     build(&msvc_x64_cl(), &source, scratch, "/O2")
 }
 
@@ -9940,7 +11192,6 @@ print(observe(0))
     let image = mapped_base + u64::from(rdata_rva);
     let rebuilt = format!(
         r#"
-typedef unsigned short uint16_t;
 static unsigned addresses, reads, calls, bad;
 static const uint8_t encoded[11] = {{0x17,0x35,0x3e,0x3f,0x36,0x7a,0x38,0x23,0x2e,0x3f,0x29}};
 uint64_t aletheia_image_address(uint32_t rva) {{
@@ -10302,11 +11553,27 @@ fn win64_c_preview_reads_pointees_at_their_original_addresses() {
     assert_eq!(call.arguments[0].minimum_object_size, Some(8));
     assert!(!call.arguments[0].relocatable_pointer);
 
+    // The write and the later pointee read go through exact accessors in
+    // machine order (`win64_c_opaque_pointer_reads_match_native` aliases them).
+    let after_write = render_native(
+        &snapshot,
+        entry("pointee_read_after_write"),
+        128,
+        Renderer::C,
+    );
+    assert_eq!(
+        after_write.dialect,
+        Some(Dialect::C),
+        "{}",
+        after_write.source
+    );
+    let store = after_write.source.find("store_u32((").unwrap();
+    let read = after_write.source.find("load_u64((").unwrap();
+    assert!(store < read, "{}", after_write.source);
     for name in [
         "pointee_read_private",
         "pointee_write",
         "pointee_write_forwarded",
-        "pointee_read_after_write",
         "pointee_read_after_write_forwarded",
     ] {
         let view = render_native(&snapshot, entry(name), 128, Renderer::C);
@@ -10383,21 +11650,24 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         "read_saved_input",
         "read_at_home_end",
         "read_on_join",
+        "read_home_save",
+        "read_after_push_pointer_call",
         "read_clobbered_home",
         "read_overlapping_home",
         "read_after_writer",
         "read_after_unproved_call",
+        "read_home_after_writer",
+        "read_home_after_opaque",
         "read_without_full_store",
     ];
     const ABI_CONTROLS: &[(&str, Dialect)] = &[
         ("read_with_rbx", Dialect::C),
         ("read_with_two_saves", Dialect::C),
-        ("read_with_rbx_after_writer", Dialect::Evidence),
+        ("read_with_rbx_after_writer", Dialect::C),
         ("read_fifth_in_spill", Dialect::C),
         ("write_fifth_in_spill", Dialect::Evidence),
         ("read_after_stack_shift", Dialect::C),
         ("clobber_after_stack_shift", Dialect::Evidence),
-        ("read_after_push_pointer_call", Dialect::Evidence),
         ("read_after_stack_purge", Dialect::Evidence),
         ("read_after_partial_spill", Dialect::Evidence),
         ("read_after_partial_rewrite", Dialect::Evidence),
@@ -10428,16 +11698,30 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
         )
     };
 
-    for &name in &EXPORTS[3..] {
+    // A proved writer callee cannot move the saved input pointer, so its
+    // callers read the pointee after the call through exact accessors
+    // (`win64_c_opaque_pointer_reads_match_native` runs them natively).
+    let after_writer = |name| matches!(name, "read_after_writer" | "read_home_after_writer");
+    for &name in &EXPORTS[5..] {
         let rva = entry(name);
         let view = render_native(&snapshot, rva, 128, Renderer::C);
-        assert_eq!(
-            view.dialect,
-            Some(Dialect::Evidence),
-            "{name}\n{}",
-            view.source
-        );
+        let expected = if after_writer(name) {
+            Dialect::C
+        } else {
+            Dialect::Evidence
+        };
+        assert_eq!(view.dialect, Some(expected), "{name}\n{}", view.source);
         let analysis = snapshot.analyze_ir(rva, 128).unwrap();
+        if name == "read_home_after_opaque" {
+            assert!(
+                analysis
+                    .frame
+                    .call_sites
+                    .iter()
+                    .all(|call| { !call.closed_integer_leaf && !call.closed_integer_summary })
+            );
+            continue;
+        }
         let call = &analysis.frame.call_sites[0];
         if name == "read_after_unproved_call" {
             assert!(!call.closed_integer_leaf && !call.closed_integer_summary);
@@ -10445,7 +11729,7 @@ fn win64_c_keeps_saved_input_pointers_across_read_only_calls() {
             assert!(call.closed_integer_leaf, "{name}");
             assert_eq!(
                 call.pointer_memory.unwrap().writes,
-                name == "read_after_writer",
+                after_writer(name),
                 "{name}"
             );
         }
@@ -10491,11 +11775,17 @@ uint32_t aletheia_call_{target:x}(void *arg) {{ return projected_callee((uint64_
         callee.source
     );
 
-    for (&name, projected) in
-        EXPORTS[..3]
-            .iter()
-            .zip(["projected_saved", "projected_boundary", "projected_join"])
-    {
+    for (&name, projected) in EXPORTS[..5].iter().zip([
+        "projected_saved",
+        "projected_boundary",
+        "projected_join",
+        "projected_home",
+        "projected_pushed",
+    ]) {
+        let analysis = snapshot.analyze_ir(entry(name), 128).unwrap();
+        let call = &analysis.frame.call_sites[0];
+        assert_eq!(call.target_rva, target);
+        assert!(call.closed_integer_leaf && !call.pointer_memory.unwrap().writes);
         let view = render_native(&snapshot, entry(name), 128, Renderer::C);
         assert_eq!(view.dialect, Some(Dialect::C), "{name}\n{}", view.source);
         assert!(view.source.contains("load_u64(("));
@@ -10516,8 +11806,10 @@ __declspec(dllexport) uint32_t func_1000(uint32_t arg) {
     } child = { {0}, arg, arg * 0x9e3779b9u };
     uint64_t root = (uint64_t)&child;
     uint64_t pointer = (uint64_t)&root;
-    if (arg % 3 == 0) return projected_saved(pointer);
-    if (arg % 3 == 1) return projected_boundary(pointer);
+    if (arg % 5 == 0) return projected_saved(pointer);
+    if (arg % 5 == 1) return projected_boundary(pointer);
+    if (arg % 5 == 2) return projected_home(pointer);
+    if (arg % 5 == 3) return projected_pushed(pointer);
     return projected_join(pointer, arg & 1);
 }
 "#,
@@ -10564,7 +11856,7 @@ fn win64_c_reads_fixed_pointee_fields_past_the_diagnostic_limit() {
         )
     };
 
-    for &name in &EXPORTS[5..] {
+    for &name in &EXPORTS[5..8] {
         let view = render_native(&snapshot, entry(name), 128, Renderer::C);
         assert_eq!(
             view.dialect,
@@ -10592,6 +11884,17 @@ fn win64_c_reads_fixed_pointee_fields_past_the_diagnostic_limit() {
                 )
             }),
             "{name}"
+        );
+        // The sign-extended displacement wraps in the exact accessor address.
+        let view = render_native(&snapshot, entry(name), 128, Renderer::C);
+        assert_eq!(view.dialect, Some(Dialect::C), "{name}\n{}", view.source);
+        let wrapped = format!("(uint64_t){:#x}ULL", displacement as u64);
+        assert!(
+            view.source
+                .lines()
+                .any(|line| line.contains("load_u32(") && line.contains(&wrapped)),
+            "{name}\n{}",
+            view.source
         );
     }
     let high = render_native(
@@ -10868,6 +12171,232 @@ print(observe())
     );
 }
 
+const DIVISION_REFERENCE: &str = r#"
+import ctypes, json, sys
+dll, name, width, request = sys.argv[1:]
+width = int(width)
+fixture = ctypes.WinDLL(dll)
+signed = name.startswith('signed_')
+integer = getattr(ctypes, f"c_{'int' if signed else 'uint'}{width}")
+divide = getattr(fixture, name)
+divide.argtypes = (integer,) * (2 if signed else 3) + (ctypes.POINTER(integer),)
+divide.restype = getattr(ctypes, f"c_{'int' if signed else 'uint'}{max(width, 32)}")
+normal = json.loads(request)
+faults = [[7, 0], [-(1 << (width - 1)), -1]] if signed else [[7, 1, 0], [7, 2, 2], [7, 3, 2]]
+sentinel = 77
+output = []
+for index, values in enumerate(normal + faults):
+    remainder = integer(sentinel)
+    if index < len(normal):
+        quotient = divide(*values, ctypes.byref(remainder))
+        output.append([quotient, remainder.value, None])
+        continue
+    expected = 'integer divide by zero' if values[-1] == 0 else 'integer overflow'
+    try:
+        divide(*values, ctypes.byref(remainder))
+    except OSError as error:
+        if str(error) != 'exception: ' + expected:
+            raise
+        # The W32 forms spill the divisor to this same pointer before DIV.
+        assert remainder.value == (values[-1] if width == 32 else sentinel), (name, values, remainder.value)
+        output.append([None, remainder.value, expected])
+    else:
+        raise AssertionError((name, values, 'divide completed'))
+print(json.dumps(output))
+"#;
+
+fn assemble_runtime_fixture(stem: &str, assembly: &str) -> msvc::ScratchDir {
+    let scratch = msvc::new_scratch();
+    let source = format!("{stem}.asm");
+    fs::write(scratch.join(&source), assembly).unwrap();
+    checked_output(
+        Command::new(msvc_x64_cl().with_file_name("ml64.exe"))
+            .current_dir(&scratch)
+            .env_remove("ML")
+            .args(["/nologo", "/c"])
+            .arg(format!("/Fo{stem}.obj"))
+            .arg(&source),
+    );
+    scratch
+}
+
+fn build_vector_float_replays(scratch: &Path, c_units: &[String]) -> [(&'static str, PathBuf); 2] {
+    let vector_memory = assemble_runtime_fixture("vector_memory", c_runtime::VECTOR_MEMORY_X64);
+    let vector_float = assemble_runtime_fixture("vector_float", c_runtime::VECTOR_FLOAT_X64);
+    let unit = format!(
+        "{}\n{}\n{}",
+        c_runtime::VECTOR_MEMORY_HOOKS,
+        c_runtime::VECTOR_FLOAT_HOOKS,
+        c_units.join("\n"),
+    );
+    let source = scratch.join("avx_rendered.c");
+    fs::write(&source, c_runtime::direct_memory_unit(&unit)).unwrap();
+    let compiler = msvc_x64_cl();
+    ["/Od", "/O2"].map(|level| {
+        let rebuilt = msvc::build_fixture(
+            &compiler,
+            &source,
+            &new_scratch(),
+            level,
+            false,
+            &[
+                vector_memory.join("vector_memory.obj"),
+                vector_float.join("vector_float.obj"),
+            ],
+            &["/std:c17", "/we4013"],
+        )
+        .unwrap();
+        (level, rebuilt)
+    })
+}
+
+struct LegacyScalarReplay {
+    name: &'static str,
+    request: Option<String>,
+    cases: usize,
+    output: Vec<u8>,
+}
+
+fn compare_legacy_scalar_replays(
+    scratch: &Path,
+    python: &std::ffi::OsStr,
+    observe: &str,
+    c_units: &[String],
+    replays: &[LegacyScalarReplay],
+) {
+    assert_eq!(c_units.len(), replays.len());
+    for (level, rebuilt) in build_vector_float_replays(scratch, c_units) {
+        for replay in replays {
+            let report = checked_output(
+                Command::new(python)
+                    .args(["-I", "-c", observe])
+                    .arg(&rebuilt)
+                    .arg(replay.name)
+                    .args(replay.request.iter()),
+            );
+            assert!(
+                report.stdout == replay.output,
+                "{} at {level} differs from the native records",
+                replay.name
+            );
+            println!(
+                "{} at {level}: {} recompiled scalar C comparisons",
+                replay.name, replay.cases
+            );
+        }
+    }
+}
+
+fn assert_vector_records(
+    actual: &std::collections::BTreeMap<String, Vec<Vec<u8>>>,
+    native: &std::collections::BTreeMap<String, Vec<Vec<u8>>>,
+    level: &str,
+) {
+    assert_eq!(actual.len(), native.len());
+    for (name, expected) in native {
+        let records = &actual[name];
+        assert_eq!(records.len(), expected.len(), "{name} at {level}");
+        for (index, (actual, expected)) in records.iter().zip(expected).enumerate() {
+            assert_eq!(actual, expected, "{name} at {level}, case {index}");
+        }
+    }
+}
+
+struct VectorReplay {
+    name: String,
+    request: String,
+    observed: Vec<Vec<u8>>,
+}
+
+fn compare_scalar_vector_replays(
+    scratch: &Path,
+    c_units: &[String],
+    replays: &[VectorReplay],
+    observe: impl Fn(&Path, &str, &str) -> Vec<Vec<u8>>,
+) {
+    for (level, rebuilt) in build_vector_float_replays(scratch, c_units) {
+        for replay in replays {
+            let actual = observe(&rebuilt, &replay.name, &replay.request);
+            assert_eq!(
+                actual.len(),
+                replay.observed.len(),
+                "{} at {level}",
+                replay.name
+            );
+            for (index, (actual, expected)) in actual.iter().zip(&replay.observed).enumerate() {
+                assert_eq!(actual, expected, "{} at {level}, case {index}", replay.name);
+            }
+        }
+        println!(
+            "{} scalar exports at {level}: {} recompiled C comparisons",
+            replays.len(),
+            replays
+                .iter()
+                .map(|replay| replay.observed.len())
+                .sum::<usize>()
+        );
+    }
+}
+
+fn check_vector_fixture_c<T: std::fmt::Debug + PartialEq>(
+    snapshot: &AnalysisSnapshot,
+    entry: u64,
+    name: &str,
+    runtime: &msvc::ScratchDir,
+    native: &[T],
+    observe: impl Fn(&Path) -> Vec<T>,
+) {
+    let unit = format!(
+        "{}\n{}",
+        c_runtime::VECTOR_MEMORY_HOOKS,
+        rendered_fixture_unit(snapshot, entry, name)
+    );
+    check_linked_c_fixture_unit(
+        name,
+        &unit,
+        &[runtime.join("vector_memory.obj")],
+        native,
+        observe,
+    );
+}
+
+fn replay_division_c<T: serde::de::DeserializeOwned + Copy + std::fmt::Debug + PartialEq>(
+    snapshot: &AnalysisSnapshot,
+    entry: u64,
+    fixture: &Path,
+    name: &str,
+    width: Width,
+    vectors: &impl serde::Serialize,
+    runtime: &msvc::ScratchDir,
+) -> Vec<(T, T)> {
+    type Observation<T> = (Option<T>, T, Option<String>);
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let bits = width.bits().to_string();
+    let request = serde_json::to_string(vectors).unwrap();
+    let observe = |dll: &Path| -> Vec<Observation<T>> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", DIVISION_REFERENCE])
+                .arg(dll)
+                .args([name, &bits, &request]),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let native = observe(fixture);
+    let unit = rendered_fixture_unit(snapshot, entry, name);
+    check_linked_c_fixture_unit(
+        name,
+        &unit,
+        &[runtime.join("divide_error.obj")],
+        &native,
+        observe,
+    );
+    native
+        .into_iter()
+        .filter_map(|(quotient, remainder, _)| Some((quotient?, remainder)))
+        .collect()
+}
+
 #[test]
 #[ignore = "requires the MSVC x64 assembler, linker, and Windows Python"]
 fn win64_signed_division_matches_masm_at_all_operand_widths() {
@@ -10877,24 +12406,8 @@ fn win64_signed_division_matches_masm_at_all_operand_widths() {
         "signed_div32",
         "signed_div64",
     ];
-    const PAIRS: &str = r#"
-import ctypes, json, sys
-fixture = ctypes.WinDLL(sys.argv[1])
-result = []
-for name, width, values in json.loads(sys.argv[2]):
-    integer = getattr(ctypes, f'c_int{width}')
-    function = getattr(fixture, name)
-    function.argtypes = (integer, integer, ctypes.POINTER(integer))
-    function.restype = integer
-    cases = []
-    for dividend, divisor in values:
-        remainder = integer()
-        quotient = function(dividend, divisor, ctypes.byref(remainder))
-        cases.append([quotient, remainder.value])
-    result.append(cases)
-print(json.dumps(result))
-"#;
     let fixture = build_masm_fixture("ir_signed_division", EXPORTS, &new_scratch());
+    let runtime = assemble_runtime_fixture("divide_error", c_runtime::DIVIDE_ERROR_X64);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let widths = [Width::W8, Width::W16, Width::W32, Width::W64];
     let inputs = |width: Width| {
@@ -10924,18 +12437,6 @@ print(json.dumps(result))
         );
         values
     };
-    let vectors = EXPORTS
-        .iter()
-        .zip(widths)
-        .map(|(&name, width)| (name, width.bits(), inputs(width)))
-        .collect::<Vec<_>>();
-    let observed = checked_output(
-        Command::new(env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into()))
-            .args(["-I", "-c", PAIRS])
-            .arg(&fixture)
-            .arg(serde_json::to_string(&vectors).unwrap()),
-    );
-    let native: Vec<Vec<(i64, i64)>> = serde_json::from_slice(&observed.stdout).unwrap();
     let entries: Vec<_> = snapshot
         .function_catalog
         .candidates
@@ -10943,9 +12444,12 @@ print(json.dumps(result))
         .filter(|candidate| candidate.sources.contains(&FunctionSource::Export))
         .collect();
     assert_eq!(entries.len(), EXPORTS.len());
-    for (index, entry) in entries.iter().enumerate() {
-        let width = widths[index];
+    for ((name, width), entry) in EXPORTS.iter().zip(widths).zip(entries) {
         let address = u64::from(entry.rva);
+        let vectors = inputs(width);
+        let native: Vec<(i64, i64)> = replay_division_c(
+            &snapshot, address, &fixture, name, width, &vectors, &runtime,
+        );
         let ir = snapshot.lift_ir(address, 32).unwrap();
         let evidence = snapshot
             .decompile_with_renderer(
@@ -10959,8 +12463,8 @@ print(json.dumps(result))
         let ast = evidence.ast.as_ref().unwrap();
         let code = snapshot.decompile(address, 32).unwrap();
         assert!(code.source.contains(&format!("idiv{}(", width.bits())));
-        assert_eq!(native[index].len(), vectors[index].2.len());
-        for (&(a, b), &(quotient, remainder)) in vectors[index].2.iter().zip(&native[index]) {
+        assert_eq!(native.len(), vectors.len());
+        for (&(a, b), &(quotient, remainder)) in vectors.iter().zip(&native) {
             assert_eq!((quotient, remainder), (a / b, a % b));
             let state = || {
                 let mut machine = Machine::default().with_memory_write_trace();
@@ -10995,7 +12499,7 @@ print(json.dumps(result))
         }
         println!(
             "{} native signed quotient and remainder pairs at width {}",
-            native[index].len(),
+            native.len(),
             width.bits()
         );
     }
@@ -11013,22 +12517,8 @@ fn win64_unsigned_division_matches_masm_at_all_operand_widths() {
         "unsigned_div32",
         "unsigned_div64",
     ];
-    const REFERENCE: &str = r#"
-import ctypes, json, sys
-dll, name, width, vectors = sys.argv[1:]
-fixture = ctypes.WinDLL(dll)
-integer = getattr(ctypes, f'c_uint{width}')
-divide = getattr(fixture, name)
-divide.argtypes = (integer, integer, integer, ctypes.POINTER(integer))
-divide.restype = integer
-output = []
-for low, high, divisor in json.loads(vectors):
-    remainder = integer()
-    quotient = divide(low, high, divisor, ctypes.byref(remainder))
-    output.append([quotient, remainder.value])
-print(json.dumps(output))
-"#;
     let fixture = build_masm_fixture("ir_unsigned_division", EXPORTS, &new_scratch());
+    let runtime = assemble_runtime_fixture("divide_error", c_runtime::DIVIDE_ERROR_X64);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
     let exports = snapshot
         .pe_metadata(Cancellation::NEVER)
@@ -11056,22 +12546,16 @@ print(json.dumps(output))
             let high = value.wrapping_mul(0xa076_1d64_78bd_642f) % divisor;
             (low, high, divisor)
         }));
-        let observed = checked_output(
-            Command::new(env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into()))
-                .args(["-I", "-c", REFERENCE])
-                .arg(&fixture)
-                .arg(name)
-                .arg(bits.to_string())
-                .arg(serde_json::to_string(&vectors).unwrap()),
-        );
-        let native: Vec<(u64, u64)> = serde_json::from_slice(&observed.stdout).unwrap();
-        assert_eq!(native.len(), vectors.len());
         let entry = exports
             .entries
             .iter()
             .find(|entry| entry.names.iter().any(|export| export.text == name))
             .unwrap();
         let address = u64::from(entry.target_rva);
+        let native: Vec<(u64, u64)> = replay_division_c(
+            &snapshot, address, &fixture, name, width, &vectors, &runtime,
+        );
+        assert_eq!(native.len(), vectors.len());
         let ir = snapshot.lift_ir(address, 32).unwrap();
         let instruction = ir
             .instructions
@@ -11152,6 +12636,122 @@ print(json.dumps(output))
 
 #[test]
 #[ignore = "requires the MSVC x64 assembler, linker, and Windows Python"]
+fn win64_c_preview_recompiles_wide_products() {
+    const NAMES: &[&str] = &[
+        "preview_u8",
+        "preview_u16",
+        "preview_u32",
+        "preview_u64",
+        "preview_s8",
+        "preview_s16",
+        "preview_s32",
+        "preview_s64",
+        "preview_mem32",
+    ];
+    const COMPARE: &str = r#"
+import ctypes as c, json, sys
+original, rebuilt = (c.WinDLL(path) for path in sys.argv[1:3])
+def observe(dll, name, a, b):
+    fn = getattr(dll, name)
+    args = [c.c_uint64(a), c.c_uint64(b)]
+    output = (c.c_uint64 * 2)(b, 0)
+    args.append(c.byref(output))
+    if name.endswith('_mem32'):
+        args.append(c.byref(output))
+    fn.restype = None
+    fn(*args)
+    return list(output)
+count = 0
+for name in json.loads(sys.argv[3]):
+    for a, b in json.loads(sys.argv[4]):
+        want = observe(original, name, a, b)
+        got = observe(rebuilt, 'rebuilt_' + name, a, b)
+        assert want == got, (name, a, b, want, got)
+        count += 1
+print(count)
+"#;
+    let scratch = new_scratch();
+    let fixture = build_masm_fixture("ir_wide_multiply", NAMES, &scratch);
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let mut c = c_runtime::direct_memory_unit("");
+    for &name in NAMES {
+        let rva = ast_lifts::export_rva(&snapshot, name);
+        let view = render_native(&snapshot, rva, 64, Renderer::C);
+        assert_eq!(view.dialect, Some(Dialect::C), "{name}\n{}", view.source);
+        assert!(!view.source.contains("wide_multiply_overflow"), "{name}");
+        if name == "preview_mem32" {
+            let calls = view.source.matches("load_u32(").count();
+            assert_eq!(
+                calls, 2,
+                "one declaration and one factor read\n{}",
+                view.source
+            );
+        }
+        let name_in_c = &view.ast.as_ref().unwrap().signature.name;
+        c.push_str("__declspec(dllexport) ");
+        c.push_str(&view.source.replacen(
+            &format!(" {name_in_c}("),
+            &format!(" rebuilt_{name}("),
+            1,
+        ));
+    }
+    let source = scratch.join("wide_products.c");
+    fs::write(&source, c).unwrap();
+    let values = [
+        0,
+        1,
+        0x80,
+        0xff,
+        0x8000,
+        0xffff,
+        0x8000_0000,
+        0xffff_ffff,
+        0x8000_0000_0000_0000,
+        0x7fff_ffff_ffff_ffff,
+        u64::MAX,
+    ];
+    let inputs: Vec<_> = values
+        .into_iter()
+        .flat_map(|a| values.map(|b| [a, b]))
+        .chain((0_u64..64).map(|seed| {
+            [
+                seed.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                seed.wrapping_mul(0xd05d_472b_a026_3b57),
+            ]
+        }))
+        .collect();
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    for optimization in ["/Od", "/O2"] {
+        let out = scratch.join(&optimization[1..]);
+        fs::create_dir(&out).unwrap();
+        let rebuilt = build_fixture(
+            &msvc_x64_cl(),
+            &source,
+            &out,
+            optimization,
+            false,
+            &[],
+            &["/WX", "/we4700"],
+        );
+        let compared = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", COMPARE])
+                .arg(&fixture)
+                .arg(rebuilt)
+                .arg(serde_json::to_string(NAMES).unwrap())
+                .arg(serde_json::to_string(&inputs).unwrap()),
+        );
+        let cases = String::from_utf8(compared.stdout).unwrap();
+        assert_eq!(
+            cases.trim().parse::<usize>().unwrap(),
+            NAMES.len() * inputs.len()
+        );
+        println!("{optimization}: {} wide products", cases.trim());
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler, linker, and Windows Python"]
 fn win64_wide_multiplication_matches_masm() {
     use aletheia_core::cancellation::Cancellation;
     use aletheia_core::ir::Location;
@@ -11164,17 +12764,14 @@ fn win64_wide_multiplication_matches_masm() {
 import ctypes, json, sys
 dll, name, width, pairs = sys.argv[1:]
 fixture = ctypes.WinDLL(dll)
-integer = getattr(ctypes, f'c_uint{width}')
 multiply = getattr(fixture, name)
-multiply.argtypes = (integer, integer, ctypes.POINTER(ctypes.c_ubyte))
-multiply.restype = integer
-count = int(width) // 8
+multiply.argtypes = (ctypes.c_uint64, ctypes.c_uint64, ctypes.POINTER(ctypes.c_ubyte))
+multiply.restype = getattr(ctypes, f'c_uint{max(32, int(width))}')
 observed = []
 for left, right in json.loads(pairs):
-    output = (ctypes.c_ubyte * 24)()
+    output = (ctypes.c_ubyte * 24)(*[0x5a] * 24)
     low = multiply(left, right, output)
-    high = int.from_bytes(bytes(output[:count]), 'little')
-    observed.append([low, high, bool(output[8]), bool(output[9])])
+    observed.append([low, list(output)])
 print(json.dumps(observed))
 "#;
     let fixture = build_masm_fixture("ir_wide_multiply", EXPORTS, &new_scratch());
@@ -11206,15 +12803,19 @@ print(json.dumps(observed))
                 value.wrapping_mul(0xd05d_472b_a026_3b57) & mask,
             )
         }));
-        let observed = checked_output(
-            Command::new(env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into()))
-                .args(["-I", "-c", REFERENCE])
-                .arg(&fixture)
-                .arg(name)
-                .arg(bits.to_string())
-                .arg(serde_json::to_string(&pairs).unwrap()),
-        );
-        let native: Vec<(u64, u64, bool, bool)> = serde_json::from_slice(&observed.stdout).unwrap();
+        let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+        let bits_text = bits.to_string();
+        let request = serde_json::to_string(&pairs).unwrap();
+        let observe = |dll: &Path| -> Vec<(u64, [u8; 24])> {
+            let observed = checked_output(
+                Command::new(&python)
+                    .args(["-I", "-c", REFERENCE])
+                    .arg(dll)
+                    .args([name, &bits_text, &request]),
+            );
+            serde_json::from_slice(&observed.stdout).unwrap()
+        };
+        let native = observe(&fixture);
         assert_eq!(native.len(), pairs.len());
         let entry = exports
             .entries
@@ -11223,16 +12824,9 @@ print(json.dumps(observed))
             .unwrap();
         let rva = u64::from(entry.target_rva);
         let ir = snapshot.lift_ir(rva, 32).unwrap();
-        let c = render_native(&snapshot, rva, 32, Renderer::C);
-        assert_eq!(c.dialect, Some(Dialect::Evidence), "{name}\n{}", c.source);
-        assert!(
-            !c.ast
-                .as_ref()
-                .unwrap()
-                .exprs
-                .iter()
-                .any(|expr| matches!(expr.kind, ast::ExprKind::Idiom { .. }))
-        );
+        let unit = rendered_fixture_unit(&snapshot, rva, name);
+        assert!(unit.contains("if (wide_multiply_overflow)"), "{unit}");
+        check_c_fixture_unit(name, &unit, &native, observe);
         let effect = ir
             .instructions
             .iter()
@@ -11279,14 +12873,17 @@ print(json.dumps(observed))
             "{statement}"
         );
 
-        for (&(left, right), &(low, high, carry, overflow)) in pairs.iter().zip(&native) {
+        for (&(left, right), &(low, bytes)) in pairs.iter().zip(&native) {
+            let high = u64::from_le_bytes(bytes[..8].try_into().unwrap()) & mask;
+            let (carry, overflow) = (bytes[8], bytes[9]);
+            assert!(carry <= 1 && overflow <= 1);
             let state = || {
                 let mut machine = Machine::default().with_memory_write_trace();
                 machine.set_register(Gpr::Rcx, left);
                 machine.set_register(Gpr::Rdx, right);
                 machine.set_register(Gpr::R8, 0x5000);
                 machine.set_register(Gpr::Rsp, 0x4000);
-                machine.map_memory(0x5000, vec![0; 24], true).unwrap();
+                machine.map_memory(0x5000, vec![0x5a; 24], true).unwrap();
                 machine
                     .map_memory(0x4000, 0x8000_u64.to_le_bytes().to_vec(), false)
                     .unwrap();
@@ -11304,6 +12901,10 @@ print(json.dumps(observed))
             assert_eq!(result.machine.register(Gpr::Rax) & mask, low);
             assert_eq!(result.machine.read_memory(0x5000, width).unwrap(), high);
             assert_eq!(
+                result.machine.read_memory(0x5010, Width::W64).unwrap(),
+                right
+            );
+            assert_eq!(
                 result.machine.read_memory(0x5008, Width::W8).unwrap(),
                 u64::from(carry)
             );
@@ -11314,8 +12915,8 @@ print(json.dumps(observed))
             assert_eq!(
                 result.machine.flags,
                 Flags {
-                    carry: Some(carry),
-                    overflow: Some(overflow),
+                    carry: Some(carry != 0),
+                    overflow: Some(overflow != 0),
                     ..Flags::default()
                 }
             );
@@ -11324,6 +12925,358 @@ print(json.dumps(observed))
             "{name} matched {} native products and flag pairs",
             native.len()
         );
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler and linker"]
+fn win64_hash_loop_annotations_require_the_complete_recurrence() {
+    use aletheia_core::cancellation::Cancellation;
+    use aletheia_core::decompile::HashAlgorithm;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let positives = [
+        (
+            "fnv1a32",
+            HashAlgorithm::Fnv1a,
+            Width::W32,
+            "0x811c9dc5",
+            "0x1000193",
+        ),
+        (
+            "fnv1a64",
+            HashAlgorithm::Fnv1a,
+            Width::W64,
+            "0xcbf29ce484222325",
+            "0x100000001b3",
+        ),
+        (
+            "fnv1_32",
+            HashAlgorithm::Fnv1,
+            Width::W32,
+            "0x811c9dc5",
+            "0x1000193",
+        ),
+        ("djb2", HashAlgorithm::Djb2, Width::W32, "0x1505", "0x21"),
+    ];
+    let negatives = [
+        "wrong_prime",
+        "wrong_seed",
+        "signed_input",
+        "wrong_djb2_factor",
+    ];
+    for optimization in ["/O1", "/O2"] {
+        let scratch = new_scratch();
+        let dll = build_fixture(
+            &msvc_x64_cl(),
+            &fixtures.join("ast_idioms.c"),
+            &scratch,
+            optimization,
+            false,
+            &[],
+            &[],
+        );
+        let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+        let metadata = snapshot.pe_metadata(Cancellation::NEVER).unwrap();
+        let exports = metadata.exports.unwrap();
+        let entry = |name: &str| {
+            let exported = exports
+                .entries
+                .iter()
+                .find(|item| item.names.iter().any(|name_ref| name_ref.text == name))
+                .unwrap_or_else(|| panic!("missing fixture export {name}"));
+            u64::from(exported.target_rva)
+        };
+        for (name, algorithm, width, seed, factor) in positives {
+            let evidence = render_native(&snapshot, entry(name), 64, Renderer::Ast);
+            let c = render_native(&snapshot, entry(name), 64, Renderer::C);
+            assert_eq!(c.dialect, Some(Dialect::C), "{optimization} {name}");
+            let [report] = evidence.hash_loops.as_slice() else {
+                panic!("{optimization} {name}: {:?}", evidence.hash_loops);
+            };
+            assert_eq!(evidence.hash_loops, c.hash_loops, "{optimization} {name}");
+            assert_eq!((report.algorithm, report.width), (algorithm, width));
+            assert_eq!(
+                (
+                    report.seed.value_hex.as_str(),
+                    report.multiplier.value_hex.as_str()
+                ),
+                (seed, factor)
+            );
+            let json = serde_json::to_value(report).unwrap();
+            assert_eq!(json["seed"]["value_hex"], seed);
+            for va in [
+                report.seed.va,
+                report.multiplier.va,
+                report.byte_load_va,
+                report.mix_va,
+                report.multiply_va,
+                report.back_edge_va,
+            ] {
+                assert!(
+                    evidence
+                        .source_locations
+                        .iter()
+                        .any(|location| location.address == va),
+                    "{optimization} {name}: no source anchor for {va:#x}"
+                );
+            }
+        }
+        for name in negatives {
+            let view = render_native(&snapshot, entry(name), 64, Renderer::Ast);
+            assert!(view.ast.is_some(), "{optimization} {name}");
+            assert!(view.hash_loops.is_empty(), "{optimization} {name}");
+            assert!(
+                serde_json::to_value(&view)
+                    .unwrap()
+                    .get("hash_loops")
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler and linker"]
+fn win64_crc_annotations_prove_all_eight_bit_steps() {
+    use aletheia_core::cancellation::Cancellation;
+    use aletheia_core::decompile::CrcKind;
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ast_crc.c");
+    for optimization in ["/O1", "/O2"] {
+        let dll = build_fixture(
+            &msvc_x64_cl(),
+            &source,
+            &new_scratch(),
+            optimization,
+            false,
+            &[],
+            &[],
+        );
+        let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+        let metadata = snapshot.pe_metadata(Cancellation::NEVER).unwrap();
+        let exports = metadata.exports.unwrap();
+        let entry = |name: &str| {
+            let exported = exports
+                .entries
+                .iter()
+                .find(|item| item.names.iter().any(|export| export.text == name))
+                .unwrap_or_else(|| panic!("missing fixture export {name}"));
+            u64::from(exported.target_rva)
+        };
+        for (name, kind, polynomial) in [
+            ("reflected_ieee", CrcKind::Ieee, "0xedb88320"),
+            ("reflected_castagnoli", CrcKind::Castagnoli, "0x82f63b78"),
+        ] {
+            let view = render_native(&snapshot, entry(name), 128, Renderer::Ast);
+            let c = render_native(&snapshot, entry(name), 128, Renderer::C);
+            let [report] = view.crc_loops.as_slice() else {
+                panic!("{optimization} {name}: {}", view.source);
+            };
+            assert_eq!(view.crc_loops, c.crc_loops);
+            assert_eq!(report.kind, kind);
+            assert_eq!(report.polynomial_hex, polynomial);
+            assert_eq!(report.seed.value_hex, "0xffffffff");
+            assert_eq!(
+                report.polynomial_sites.len(),
+                if optimization == "/O1" { 1 } else { 8 }
+            );
+            assert_eq!(report.bit_loop.is_some(), optimization == "/O1");
+            let mut sites = vec![
+                report.seed.va,
+                report.byte_load_va,
+                report.byte_mix_va,
+                report.back_edge_va,
+                report.final_invert_va,
+            ];
+            sites.extend(&report.polynomial_sites);
+            if let Some(inner) = &report.bit_loop {
+                assert_eq!(inner.iterations.value_hex, "0x8");
+                sites.extend([inner.iterations.va, inner.back_edge_va]);
+            }
+            let ir = snapshot.lift_ir(entry(name), 128).unwrap();
+            for va in sites {
+                assert!(
+                    ir.instructions.iter().any(|row| row.source.va == va),
+                    "{optimization} {name}: no instruction at {va:#x}"
+                );
+            }
+        }
+        let negative = render_native(&snapshot, entry("altered_polynomial"), 128, Renderer::Ast);
+        assert!(negative.ast.is_some());
+        assert!(negative.crc_loops.is_empty());
+        assert!(
+            serde_json::to_value(&negative)
+                .unwrap()
+                .get("crc_loops")
+                .is_none()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler and linker"]
+fn win64_murmur_annotations_require_the_block_tails_and_finalizer() {
+    use aletheia_core::cancellation::Cancellation;
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ast_murmur.c");
+    for optimization in ["/O1", "/O2"] {
+        let dll = build_fixture(
+            &msvc_x64_cl(),
+            &source,
+            &new_scratch(),
+            optimization,
+            false,
+            &[],
+            &[],
+        );
+        let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+        let metadata = snapshot.pe_metadata(Cancellation::NEVER).unwrap();
+        let exports = metadata.exports.unwrap();
+        let entry = |name: &str| {
+            let exported = exports
+                .entries
+                .iter()
+                .find(|item| item.names.iter().any(|export| export.text == name))
+                .unwrap_or_else(|| panic!("missing fixture export {name}"));
+            u64::from(exported.target_rva)
+        };
+        let positive = entry("murmur3_32");
+        let evidence = render_native(&snapshot, positive, 128, Renderer::Ast);
+        let c = render_native(&snapshot, positive, 128, Renderer::C);
+        let [report] = evidence.murmur_loops.as_slice() else {
+            panic!("{optimization}: {}", evidence.source);
+        };
+        assert_eq!(evidence.murmur_loops, c.murmur_loops);
+        assert_eq!(report.seed.value_hex, "0x0");
+        assert_eq!(report.block_load_sites.len(), 4);
+        assert_eq!(report.tail_load_sites.len(), 3);
+        for value in ["0xcc9e2d51", "0x1b873593", "0x85ebca6b", "0xc2b2ae35"] {
+            assert!(report.constants.iter().any(|item| item.value_hex == value));
+        }
+        let ir = snapshot.lift_ir(positive, 128).unwrap();
+        let sites = report
+            .block_load_sites
+            .iter()
+            .chain(&report.tail_load_sites)
+            .copied()
+            .chain(report.constants.iter().map(|item| item.va))
+            .chain([
+                report.seed.va,
+                report.block_back_edge_va,
+                report.tail_selector_va,
+                report.finalizer_va,
+            ]);
+        for va in sites {
+            assert!(
+                ir.instructions.iter().any(|row| row.source.va == va),
+                "{optimization}: no instruction at {va:#x}"
+            );
+        }
+        for name in ["changed_factor", "changed_rotation"] {
+            let negative = render_native(&snapshot, entry(name), 128, Renderer::Ast);
+            assert!(negative.ast.is_some());
+            assert!(negative.murmur_loops.is_empty(), "{optimization}: {name}");
+            assert!(
+                serde_json::to_value(&negative)
+                    .unwrap()
+                    .get("murmur_loops")
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler and linker"]
+fn win64_memory_loop_annotations_prove_access_order_and_exit_values() {
+    use aletheia_core::cancellation::Cancellation;
+    use aletheia_core::decompile::{MemoryAccessKind as Access, MemoryLoopKind as Kind};
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ast_memory_loops.c");
+    for optimization in ["/O1", "/O2"] {
+        let dll = build_fixture(
+            &msvc_x64_cl(),
+            &source,
+            &new_scratch(),
+            optimization,
+            false,
+            &[],
+            &["/Oi-"],
+        );
+        let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
+        let metadata = snapshot.pe_metadata(Cancellation::NEVER).unwrap();
+        let exports = metadata.exports.unwrap();
+        let entry = |name: &str| {
+            let exported = exports
+                .entries
+                .iter()
+                .find(|item| item.names.iter().any(|export| export.text == name))
+                .unwrap_or_else(|| panic!("missing fixture export {name}"));
+            u64::from(exported.target_rva)
+        };
+        for (name, kind, expected) in [
+            (
+                "copy_bytes",
+                Kind::ForwardByteCopy,
+                &[Access::Read, Access::Write][..],
+            ),
+            ("fill_bytes", Kind::ByteFill, &[Access::Write][..]),
+            ("string_length", Kind::NulLength, &[Access::Read][..]),
+            (
+                "compare_bytes",
+                Kind::UnsignedByteCompare,
+                &[Access::Read, Access::Read][..],
+            ),
+        ] {
+            let evidence = render_native(&snapshot, entry(name), 128, Renderer::Ast);
+            let c = render_native(&snapshot, entry(name), 128, Renderer::C);
+            let [report] = evidence.memory_loops.as_slice() else {
+                panic!("{optimization} {name}: {}", evidence.source);
+            };
+            assert_eq!(report.kind, kind);
+            assert_eq!(evidence.memory_loops, c.memory_loops);
+            assert!(
+                report
+                    .iteration_accesses
+                    .iter()
+                    .map(|site| site.kind)
+                    .eq(expected.iter().copied())
+            );
+            assert_eq!(
+                report.mismatch_va.is_some(),
+                kind == Kind::UnsignedByteCompare
+            );
+            assert_eq!(
+                report.entry_accesses.len(),
+                usize::from(kind == Kind::NulLength)
+            );
+            let ir = snapshot.lift_ir(entry(name), 128).unwrap();
+            let sites = report
+                .iteration_accesses
+                .iter()
+                .chain(&report.entry_accesses)
+                .map(|site| site.va)
+                .chain([report.guard_va, report.back_edge_va])
+                .chain(report.mismatch_va);
+            for va in sites {
+                assert!(
+                    ir.instructions.iter().any(|row| row.source.va == va),
+                    "{optimization} {name} {va:#x}"
+                );
+            }
+        }
+        for name in ["compare_signed", "string_length_twice"] {
+            let negative = render_native(&snapshot, entry(name), 128, Renderer::Ast);
+            assert!(negative.ast.is_some());
+            assert!(negative.memory_loops.is_empty(), "{optimization}: {name}");
+            assert!(
+                serde_json::to_value(&negative)
+                    .unwrap()
+                    .get("memory_loops")
+                    .is_none()
+            );
+        }
     }
 }
 
@@ -11510,7 +13463,11 @@ print(json.dumps([divide(value) & ((1 << 64) - 1) for value in json.loads(inputs
                 .any(|location| location.address == multiply.source.va)
         );
         let source = new_scratch().join("folded_division.c");
-        fs::write(&source, format!("typedef unsigned __int64 uint64_t;\ntypedef __int64 int64_t;\n__declspec(dllexport) {}", c.source)).unwrap();
+        fs::write(
+            &source,
+            c_runtime::unit(&format!("__declspec(dllexport) {}", c.source)),
+        )
+        .unwrap();
         for optimization in ["/Od", "/O2"] {
             let rebuilt = build(&msvc_x64_cl(), &source, &new_scratch(), optimization);
             let result = checked_output(
@@ -11683,7 +13640,11 @@ print(json.dumps([func(value) & mask for value in json.loads(inputs)]))
             );
         }
         let source = new_scratch().join("folded_power.c");
-        fs::write(&source, format!("typedef unsigned int uint32_t;\ntypedef int int32_t;\ntypedef unsigned __int64 uint64_t;\ntypedef __int64 int64_t;\n__declspec(dllexport) {}", view.source)).unwrap();
+        fs::write(
+            &source,
+            c_runtime::unit(&format!("__declspec(dllexport) {}", view.source)),
+        )
+        .unwrap();
         for optimization in ["/Od", "/O2"] {
             let rebuilt = build(&cl, &source, &new_scratch(), optimization);
             assert_eq!(
@@ -12905,9 +14866,9 @@ fn win64_packed_conversions_match_masm() {
         .unwrap()
         .exports
         .unwrap();
-    let native = if std::is_x86_feature_detected!("avx") {
-        let input = scratch.join("native-inputs.json");
-        fs::write(&input, serde_json::to_vec(&(&forms, &input_sets)).unwrap()).unwrap();
+    let input = scratch.join("native-inputs.json");
+    fs::write(&input, serde_json::to_vec(&(&forms, &input_sets)).unwrap()).unwrap();
+    let observe = |binary: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
         let report = checked_output(
             Command::new(python)
@@ -12937,16 +14898,20 @@ for name, index, _ in forms:
 print(json.dumps(results))
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
+                .arg(binary)
+                .arg(&input),
         );
         serde_json::from_slice::<std::collections::BTreeMap<String, Vec<Vec<u8>>>>(&report.stdout)
             .unwrap()
+    };
+    let native = if std::is_x86_feature_detected!("avx") {
+        observe(&fixture)
     } else {
         eprintln!("NOT RUN: native packed conversion records (AVX unavailable)");
         std::collections::BTreeMap::new()
     };
     let mut comparisons = 0;
+    let mut c_units = Vec::new();
     for (name, shape_index, memory) in forms {
         let shape = &shapes[shape_index];
         let entry = exports
@@ -12996,6 +14961,7 @@ print(json.dumps(results))
                 "{name}"
             );
         }
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), &name));
         let Some(observed) = native.get(&name) else {
             continue;
         };
@@ -13059,6 +15025,12 @@ print(json.dumps(results))
         println!(
             "48 packed conversion forms matched {comparisons} native destination, flags, and MXCSR records"
         );
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            assert_vector_records(&observe(&rebuilt), &native, level);
+            println!(
+                "48 packed conversion exports at {level}: {comparisons} recompiled C comparisons"
+            );
+        }
     }
 }
 
@@ -13194,15 +15166,15 @@ fn win64_f16c_matches_masm() {
         .unwrap()
         .exports
         .unwrap();
-    let native = if std::is_x86_feature_detected!("avx") && std::is_x86_feature_detected!("f16c") {
-        let input = scratch.join("native-forms.json");
-        fs::write(&input, serde_json::to_vec(&forms).unwrap()).unwrap();
-        for (index, packets) in input_sets.iter().enumerate() {
-            let data: Vec<_> = packets.iter().flatten().copied().collect();
-            fs::write(scratch.join(format!("native-input-{index}.bin")), data).unwrap();
-        }
+    let input = scratch.join("native-forms.json");
+    fs::write(&input, serde_json::to_vec(&forms).unwrap()).unwrap();
+    for (index, packets) in input_sets.iter().enumerate() {
+        let data: Vec<_> = packets.iter().flatten().copied().collect();
+        fs::write(scratch.join(format!("native-input-{index}.bin")), data).unwrap();
+    }
+    let observe = |binary: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-        let report = checked_output(
+        checked_output(
             Command::new(python)
                 .args([
                     "-I",
@@ -13231,10 +15203,13 @@ for name, index, *_ in forms:
 sys.stdout.buffer.write(results)
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
-        );
-        Some(report.stdout)
+                .arg(binary)
+                .arg(&input),
+        )
+        .stdout
+    };
+    let native = if std::is_x86_feature_detected!("avx") && std::is_x86_feature_detected!("f16c") {
+        Some(observe(&fixture))
     } else {
         eprintln!("NOT RUN: native F16C records (AVX or F16C unavailable)");
         None
@@ -13245,11 +15220,12 @@ sys.stdout.buffer.write(results)
         records.iter()
     });
     let mut comparisons = 0;
-    for (name, index, widen, lanes, memory, imm) in forms {
+    let mut c_units = Vec::new();
+    for &(ref name, index, widen, lanes, memory, imm) in &forms {
         let entry = exports
             .entries
             .iter()
-            .find(|entry| entry.names.iter().any(|export| export.text == name))
+            .find(|entry| entry.names.iter().any(|export| &export.text == name))
             .unwrap()
             .target_rva;
         let ir = snapshot.lift_ir(u64::from(entry), 64).unwrap();
@@ -13280,7 +15256,7 @@ sys.stdout.buffer.write(results)
                 assert_eq!(location, register(expected), "{name}");
             }
         };
-        match *conversions.next().expect(&name) {
+        match *conversions.next().expect(name) {
             Operation::WidenF16 {
                 destination,
                 source,
@@ -13316,11 +15292,12 @@ sys.stdout.buffer.write(results)
         }
         assert!(conversions.next().is_none(), "{name}");
 
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), name));
         let Some(observations) = observations.as_mut() else {
             continue;
         };
         for (case, packet) in input_sets[index].iter().enumerate() {
-            let actual = observations.next().expect(&name);
+            let actual = observations.next().expect(name);
             let result_bytes = lanes * if widen { 4 } else { 2 };
             if !widen && memory {
                 assert_eq!(&actual[..32], &packet[..32], "{name}[{case}]");
@@ -13416,6 +15393,26 @@ sys.stdout.buffer.write(results)
         println!(
             "36 F16C forms matched {comparisons} native destination, flags, and MXCSR records"
         );
+        let (expected, remainder) = native.as_ref().unwrap().as_chunks::<OUTPUT_BYTES>();
+        assert!(remainder.is_empty());
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            let observed = observe(&rebuilt);
+            let (actual, remainder) = observed.as_chunks::<OUTPUT_BYTES>();
+            assert!(remainder.is_empty());
+            assert_eq!(actual.len(), expected.len());
+            let mut actual = actual.iter();
+            let mut expected = expected.iter();
+            for (name, index, ..) in &forms {
+                for case in 0..input_sets[*index].len() {
+                    assert_eq!(
+                        actual.next(),
+                        expected.next(),
+                        "{name} at {level}, case {case}"
+                    );
+                }
+            }
+            println!("36 F16C exports at {level}: {comparisons} recompiled C comparisons");
+        }
     }
 }
 
@@ -13618,15 +15615,15 @@ fn win64_float_estimates_match_masm() {
         .unwrap()
         .exports
         .unwrap();
-    let native = if std::is_x86_feature_detected!("avx") {
-        let input = scratch.join("native-forms.json");
-        fs::write(&input, serde_json::to_vec(&forms).unwrap()).unwrap();
-        for (index, cases) in inputs.iter().enumerate() {
-            let data: Vec<_> = cases.iter().flatten().copied().collect();
-            fs::write(scratch.join(format!("native-input-{index}.bin")), data).unwrap();
-        }
+    let input = scratch.join("native-forms.json");
+    fs::write(&input, serde_json::to_vec(&forms).unwrap()).unwrap();
+    for (index, cases) in inputs.iter().enumerate() {
+        let data: Vec<_> = cases.iter().flatten().copied().collect();
+        fs::write(scratch.join(format!("native-input-{index}.bin")), data).unwrap();
+    }
+    let observe = |binary: &Path| {
         let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-        let report = checked_output(
+        checked_output(
             Command::new(python)
                 .args([
                     "-I",
@@ -13656,10 +15653,13 @@ for name, index, *_ in forms:
 sys.stdout.buffer.write(results)
 "#,
                 ])
-                .arg(&fixture)
-                .arg(input),
-        );
-        Some(report.stdout)
+                .arg(binary)
+                .arg(&input),
+        )
+        .stdout
+    };
+    let native = if std::is_x86_feature_detected!("avx") {
+        Some(observe(&fixture))
     } else {
         eprintln!("NOT RUN: native estimate records (AVX is unavailable for register capture)");
         None
@@ -13670,7 +15670,8 @@ sys.stdout.buffer.write(results)
         records.iter()
     });
     let mut comparisons = 0;
-    for (name, index, square_root, vex, memory) in forms {
+    let mut c_units = Vec::new();
+    for &(ref name, index, square_root, vex, memory) in &forms {
         let (lanes, offset) = groups[index];
         let expected_width = match lanes {
             1 => None,
@@ -13687,7 +15688,7 @@ sys.stdout.buffer.write(results)
         let entry = exports
             .entries
             .iter()
-            .find(|entry| entry.names.iter().any(|export| export.text == name))
+            .find(|entry| entry.names.iter().any(|export| &export.text == name))
             .unwrap()
             .target_rva;
         let ir = snapshot.lift_ir(u64::from(entry), 64).unwrap();
@@ -13697,7 +15698,7 @@ sys.stdout.buffer.write(results)
             .iter()
             .filter(|row| matches!(row.operation, Operation::EstimateFloat { .. }));
         let ast = leaf_ast(&snapshot, &ir);
-        let row = estimates.next().expect(&name);
+        let row = estimates.next().expect(name);
         assert!(estimates.next().is_none(), "{name}");
         let Operation::EstimateFloat {
             destination,
@@ -13763,11 +15764,12 @@ sys.stdout.buffer.write(results)
             );
         }
 
+        c_units.push(rendered_fixture_unit(&snapshot, u64::from(entry), name));
         let Some(observations) = observations.as_mut() else {
             continue;
         };
         for (case, packet) in cases.iter().enumerate() {
-            let actual = observations.next().expect(&name);
+            let actual = observations.next().expect(name);
             let saved_mxcsr = u16::from_le_bytes(actual[40..42].try_into().unwrap());
             assert_eq!(&actual[32..36], &packet[112..116], "{name}[{case}]");
             assert_eq!(&actual[36..40], &[1, 0, 1, 0xa5], "{name}[{case}]");
@@ -13812,6 +15814,26 @@ sys.stdout.buffer.write(results)
         println!(
             "20 estimate forms matched {comparisons} native destinations, flags, and MXCSR records"
         );
+        let (expected, remainder) = native.as_ref().unwrap().as_chunks::<OUTPUT_BYTES>();
+        assert!(remainder.is_empty());
+        for (level, rebuilt) in build_vector_float_replays(&scratch, &c_units) {
+            let observed = observe(&rebuilt);
+            assert_eq!(observed.len(), comparisons * OUTPUT_BYTES);
+            let (actual, remainder) = observed.as_chunks::<OUTPUT_BYTES>();
+            assert!(remainder.is_empty());
+            let mut actual = actual.iter();
+            let mut expected = expected.iter();
+            for (name, group, ..) in &forms {
+                for case in 0..inputs[*group].len() {
+                    assert_eq!(
+                        actual.next(),
+                        expected.next(),
+                        "{name} at {level}, case {case}"
+                    );
+                }
+            }
+            println!("20 estimate exports at {level}: {comparisons} recompiled C comparisons");
+        }
     }
 }
 
@@ -14111,6 +16133,7 @@ fn win64_unsigned_scalar_conversions_match_masm() {
     let native_available = std::is_x86_feature_detected!("avx512f");
     let mut manifest = Vec::new();
     let mut native_expected = Vec::new();
+    let mut c_units = Vec::new();
     let mut comparisons = 0;
     let mut traps = 0;
     for (name, precision, direction, integer, part, encoding) in forms {
@@ -14121,6 +16144,11 @@ fn win64_unsigned_scalar_conversions_match_masm() {
             .expect(&name);
         let ir = snapshot.lift_ir(u64::from(entry.target_rva), 64).unwrap();
         let ast = leaf_ast(&snapshot, &ir);
+        c_units.push(rendered_fixture_unit(
+            &snapshot,
+            u64::from(entry.target_rva),
+            &name,
+        ));
         assert!(ir.warnings.is_empty(), "{name}: {:?}", ir.warnings);
         let conversion: Vec<_> = ir
             .instructions
@@ -14308,6 +16336,8 @@ fn win64_unsigned_scalar_conversions_match_masm() {
     println!(
         "56 unsigned scalar forms matched {comparisons} independent reference cases, including {traps} modeled traps"
     );
+    let rebuilt = build_vector_float_replays(&scratch, &c_units);
+    println!("All 56 unsigned scalar exports compiled and linked at /Od and /O2");
     if !native_available {
         println!("NOT RUN: native unsigned scalar conversions (AVX-512F is unavailable)");
         return;
@@ -14315,12 +16345,13 @@ fn win64_unsigned_scalar_conversions_match_masm() {
     let manifest_path = scratch.join("native-forms.json");
     fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
-    let actual = checked_output(
-        Command::new(python)
-            .args([
-                "-I",
-                "-c",
-                r#"
+    let observe = |image: &Path| {
+        checked_output(
+            Command::new(&python)
+                .args([
+                    "-I",
+                    "-c",
+                    r#"
 import ctypes, json, pathlib, sys
 
 dll = ctypes.WinDLL(sys.argv[1])
@@ -14340,11 +16371,13 @@ for index, name in enumerate(json.loads(manifest.read_text(encoding='utf-8'))):
         results.extend(output.raw)
 sys.stdout.buffer.write(results)
 "#,
-            ])
-            .arg(&fixture)
-            .arg(&manifest_path),
-    )
-    .stdout;
+                ])
+                .arg(image)
+                .arg(&manifest_path),
+        )
+        .stdout
+    };
+    let actual = observe(&fixture);
     assert_eq!(actual.len(), 56 * native_expected.len());
     for (index, (actual, expected)) in actual
         .as_chunks::<56>()
@@ -14364,4 +16397,202 @@ sys.stdout.buffer.write(results)
         "Matched {} AVX-512F native scalar records",
         native_expected.len()
     );
+    for (level, image) in rebuilt {
+        let replay = observe(&image);
+        assert_eq!(replay.len(), actual.len());
+        for (index, (found, expected)) in replay
+            .as_chunks::<56>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<56>().0)
+            .enumerate()
+        {
+            assert_eq!(&found[..48], &expected[..48], "{level} case {index}");
+            assert_eq!(
+                &found[48..52],
+                &found[52..56],
+                "{level} case {index}: MXCSR restore"
+            );
+        }
+        println!(
+            "56 unsigned scalar exports at {level}: {} recompiled C comparisons",
+            native_expected.len()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_c_opaque_pointer_reads_match_native() {
+    use aletheia_core::cancellation::Cancellation;
+
+    // Shapes the typed pointee proofs refuse, rendered through exact
+    // load and store accessors instead. Each runs natively and as
+    // recompiled C on memory below 4 GiB, laid out so that a write before a
+    // pointee read aliases it on half of the cases.
+    const OBSERVE: &str = r#"
+import ctypes as ct, hashlib, json, struct, sys
+kernel = ct.WinDLL("kernel32", use_last_error=True)
+kernel.VirtualAlloc.restype = ct.c_void_p
+kernel.VirtualAlloc.argtypes = (ct.c_void_p, ct.c_size_t, ct.c_uint32, ct.c_uint32)
+# The second 64 KiB of the arena stays reserved and uncommitted, so any
+# access to it faults.
+arena = None
+for hint in range(0x10000000, 0x7f000000, 0x01000000):
+    arena = kernel.VirtualAlloc(hint, 0x20000, 0x2000, 0x01)
+    if arena:
+        break
+assert arena and arena + 0x20000 <= 1 << 32
+assert kernel.VirtualAlloc(arena, 0x10000, 0x1000, 0x04) == arena
+def put64(address, value): ct.c_uint64.from_address(address).value = value
+def put32(address, value): ct.c_uint32.from_address(address).value = value
+def get64(address): return ct.c_uint64.from_address(address).value
+def clear():
+    ct.memset(arena, 0, 0x10000)
+    for index in range(0x80):
+        ct.c_uint8.from_address(arena + 0x200 + index).value = (index * 37 + 11) & 255
+        ct.c_uint8.from_address(arena + 0x600 + index).value = (index * 91 + 5) & 255
+def digest(): return hashlib.sha256(ct.string_at(arena, 0x10000)).hexdigest()
+dll = ct.WinDLL(sys.argv[1])
+name = sys.argv[2]
+function = getattr(dll, name)
+function.restype = ct.c_uint64
+values = (0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x12345678)
+out = []
+if name in ("read_after_writer", "read_home_after_writer", "read_with_rbx_after_writer",
+            "pointee_read_after_write"):
+    # The callee or the function writes the value at p+16 or p+8 and then
+    # reads [[p] + 0x24] or [[p] + 0x20].
+    written, read = (8, 0x20) if name == "pointee_read_after_write" else (0x10, 0x24)
+    function.argtypes = (ct.c_uint64, ct.c_uint32)
+    for alias in (False, True):
+        for value in values:
+            clear()
+            pointer = arena + 0x100
+            if alias:
+                root = pointer + written - read
+            else:
+                root = arena + 0x400
+                put32(root + read, value ^ 0xa5a5a5a5)
+            put64(pointer, root)
+            result = function(pointer, value) & 0xffffffff
+            out.append([result, digest()])
+elif name in ("read_negative_disp32", "read_min_disp32"):
+    displacement = 8 if name == "read_negative_disp32" else 0x80000000
+    function.argtypes = (ct.c_uint64,)
+    for value in values:
+        clear()
+        pointer = arena + 0x100
+        put32(arena + 0x400, value ^ 0x5a5a5a5a)
+        put64(pointer, arena + 0x400 + displacement)
+        out.append([function(pointer) & 0xffffffff, digest()])
+else:
+    # Cursor {data, size, position} at arena+0x100; data at arena+0x200;
+    # captured_wrong_root reads its bound from the first argument's +8;
+    # captured_late stores the first argument as the data pointer first.
+    function.argtypes = (ct.c_uint64, ct.c_uint64)
+    sizes = (0, 1, 7, 32, 63, 0x100000000, 0x100000003, 0xffffffff00000005)
+    # With size 0 every bound check fails, so this start, which would read
+    # from the uncommitted pages, crashes any read hoisted above the guard.
+    fault = 0x18000 - 0x200
+    for size in sizes:
+        for start in (0, 1, 6, 31, 62, 63, 64) + ((fault,) if size == 0 else ()):
+            clear()
+            cursor = arena + 0x100
+            put64(cursor, arena + 0x200)
+            put64(cursor + 8, size)
+            put64(cursor + 16, start)
+            other = arena + 0x300
+            put64(other + 8, size)
+            first = {"captured_wrong_root": other, "captured_late": arena + 0x600}.get(name, 0x1234)
+            result = function(first, cursor) & 0xffffffff
+            out.append([result, get64(cursor + 16), digest()])
+print(json.dumps(out))
+"#;
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let observe = |dll: &Path, name: &str| -> Vec<serde_json::Value> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", OBSERVE])
+                .arg(dll)
+                .arg(name),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let groups: [(&str, &[&str]); 4] = [
+        (
+            "ir_spill_calls",
+            &[
+                "read_after_writer",
+                "read_home_after_writer",
+                "read_with_rbx_after_writer",
+            ],
+        ),
+        ("ir_strings", &["pointee_read_after_write"]),
+        (
+            "ir_wide_pointee",
+            &["read_negative_disp32", "read_min_disp32"],
+        ),
+        (
+            "ir_captured_reads",
+            &[
+                "captured_narrow",
+                "captured_wrong_root",
+                "captured_changed_index",
+                "captured_late",
+                "captured_partial_pointer",
+            ],
+        ),
+    ];
+    for (fixture_name, exports) in groups {
+        let fixture = build_masm_fixture(fixture_name, exports, &new_scratch());
+        let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+        let table = snapshot
+            .pe_metadata(Cancellation::NEVER)
+            .unwrap()
+            .exports
+            .unwrap();
+        let entry = |name: &str| {
+            u64::from(
+                table
+                    .entries
+                    .iter()
+                    .find(|entry| entry.names.iter().any(|export| export.text == name))
+                    .unwrap()
+                    .target_rva,
+            )
+        };
+        for &name in exports {
+            let mut unit = rendered_fixture_unit(&snapshot, entry(name), name);
+            let analysis = snapshot.analyze_ir(entry(name), 128).unwrap();
+            // The writer callers link the callee's own C.
+            if let [site] = analysis.frame.call_sites.as_slice() {
+                assert!(site.closed_integer_leaf, "{name}");
+                assert!(site.pointer_memory.unwrap().writes, "{name}");
+                let rva = site.target_rva;
+                let callee = render_native(&snapshot, u64::from(rva), 128, Renderer::C);
+                assert_eq!(callee.dialect, Some(Dialect::C), "{}", callee.source);
+                let symbol = &callee.ast.as_ref().unwrap().signature.name;
+                let definition = callee
+                    .source
+                    .lines()
+                    .find(|line| line.contains(&format!("{symbol}(")))
+                    .unwrap();
+                let pointer = if definition.contains("(void *") {
+                    "pointer"
+                } else {
+                    "(uint64_t)pointer"
+                };
+                unit.push_str(&format!(
+                    "\n{}\nuint32_t aletheia_call_{rva:x}(void *pointer, uint32_t value) {{\n    return {symbol}({pointer}, value);\n}}\n",
+                    callee.source
+                ));
+            } else {
+                assert!(analysis.frame.call_sites.is_empty(), "{name}");
+            }
+            let native = observe(&fixture, name);
+            assert!(native.len() >= 6, "{name}");
+            check_c_fixture_unit(name, &unit, &native, |dll| observe(dll, name));
+        }
+    }
 }

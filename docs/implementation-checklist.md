@@ -1982,6 +1982,26 @@ and four packaged worker tests passed.
     [Analysis limits](limits.md#native-win64-renderer-measurement) ·
     [Timing and memory](<D:/Aletheia-build/ast-default-20261127/benchmark-initial.log>)
 - [ ] Render native Win64 pseudocode in C with recovered variables (T04-M4).
+  - [x] Report the failing C projection stage. Preserve the existing
+    `unsupported_projection` JSON code and accept reports written before
+    the stage and optional source address were added. A paired audit
+    reproduced all 470 renderings and lifted functions in each symbol mode.
+    Debugger source breakpoints traced all 151 generic refusals to the
+    stack proof, with identical function identities and return sites in
+    both modes. The two largest groups were 78 unproved memory accesses
+    and 33 refusals involving home saves or incoming stack slots. The
+    stripped trace recorded 111 exact failing instructions. The 78
+    accesses comprised 70 reads and eight writes. At
+    `musl_memcpy` `/Od` address `0x180001266`, the byte load follows
+    a reload of the loop-carried source cursor from a private stack slot.
+    All 1,547 core tests passed, with nine ignored. Strict all-target
+    core Clippy passed.
+    [Stripped audit](<D:/Aletheia-build/c-projection-refusals-20261202/04-stripped.json>) ·
+    [Matching-PDB audit](<D:/Aletheia-build/c-projection-refusals-20261202/04-matching-pdb.json>) ·
+    [Stack return sites](<D:/Aletheia-build/c-projection-refusals-20261202/05-stack-stripped.json>) ·
+    [Failing instructions](<D:/Aletheia-build/c-projection-refusals-20261202/06-stack-instructions-stripped.json>) ·
+    [Core tests](<D:/Aletheia-build/c-projection-refusals-20261202/02-core.log>) ·
+    [Clippy](<D:/Aletheia-build/c-projection-refusals-20261202/03-clippy.log>)
   - [x] Preserve typed comparisons for branches and verify lazy memory reads.
     The Win64 AST records the source instruction, operands, relation, and
     signedness for proven register and immediate comparisons and bit tests.
@@ -2262,7 +2282,7 @@ and four packaged worker tests passed.
     [Memory coverage audit](<D:/Aletheia-build/ast-c-memory-20261127/corpus-preview-ranked.log>) ·
     [First-refusal audit](<D:/Aletheia-build/ast-c-comparison-switch-20261128/shared-integration/typed-refusal-audit.tsv>)
 
-    The current static `ordinary-v1` audit checked all 38 DLL and truth
+    The first static `ordinary-v1` audit checked all 38 DLL and truth
     digests and kept all 470 identities in the counts. C rendered 32 of
     235 `/Od` functions and 53 of 235 `/O2` functions. All 85 C reports
     had an AST, token spans, the expected entry, and instructions inside
@@ -2274,6 +2294,18 @@ and four packaged worker tests passed.
     indirect calls without a call summary. Native equivalence across
     the frozen corpus remains required for Tier 1.
     [Ordinary audit by identity, recipe, and program](<D:/Aletheia-build/c-ordinary-v1-audit-20261129/ordinary-preview-audit.json>)
+
+    Rechecked on `51c9695`. The structured C golden matched 512 native
+    returns across `/Od` and `/O2`. All 38 frozen DLL and truth digests
+    matched. The current C previews cover 122 of 235 `/Od` functions and
+    135 of 235 `/O2` functions. All 257 C reports have ASTs and token
+    spans, start at the expected entry, stay inside their frozen chunks,
+    and contain no renderer-generated machine register or flag references.
+    Calls are the first refusal in 87 rows and stack projection in 72.
+    Another 182 Evidence reports have complete lifts and frames. The
+    native-equivalence and default-dialect gates remain open.
+    [Current ordinary audit](<D:/Aletheia-build/t04-current-tail-qualification-20261203/ordinary-preview-audit.json>) ·
+    [C golden replay](<D:/Aletheia-build/t04-current-tail-qualification-20261203/c-golden.log>)
 
     Acyclic Win64 integer call summaries now let the C preview bind a
     non-leaf local target when every direct child call has a closed
@@ -2772,6 +2804,17 @@ and four packaged worker tests passed.
     [Native and modeled replay](<D:/Aletheia-build/ast-c-tail-stack-20261128/native-final.log>) ·
     [Strict Clippy](<D:/Aletheia-build/ast-c-tail-stack-20261128/clippy-final.log>) ·
     [Corpus audit](<D:/Aletheia-build/ast-c-tail-stack-20261128/corpus-preview-final.log>)
+  - [x] Recover scalar signatures and register-local widths in native C.
+    Type constraints follow width-preserving register copies. Matched PDB
+    declarations and resolved Win32 prototypes supply compatible signature
+    types. C uses unsigned carriers for the register bits and narrows a
+    local only for proven zero-extending writes. A 470-function audit
+    preserved all 178 stripped and 180 matching-PDB C previews. The typed
+    PDB and structured fixtures matched 522 native return comparisons at
+    `/Od` and `/O2` in total. Core tests and strict Clippy passed on
+    `1565842`. The combined call and PDB preview gate passed 24 tests on
+    `37f686a`. Aggregate recovery and interprocedural type propagation
+    remain open under T06.
   - [x] Render truncated integer products with dead flags, including products
     that read a promoted stack slot. The 16-bit case preserves the rest of
     the destination register. A live overflow flag retains Evidence output.
@@ -2789,6 +2832,26 @@ and four packaged worker tests passed.
     [P5 and decompiler suite](<D:/Aletheia-build/ast-c-m5-acceptance-20261128/decompile.log>) ·
     [Strict Clippy](<D:/Aletheia-build/ast-c-m5-acceptance-20261128/clippy.log>) ·
     [Corpus audit](<D:/Aletheia-build/ast-c-m5-acceptance-20261128/corpus-preview.log>)
+  - [x] Render both halves of signed and unsigned wide products when the
+    flags are dead. The C output preserves the untouched register bits in
+    the 8- and 16-bit forms and zero-extends both results in the 32-bit
+    form. The 64-bit form computes the upper half with 32-bit limbs.
+    A memory factor is read once, including when it aliases the output.
+    Nine MASM functions matched 1,665 native cases at each rebuild level.
+    The combined branch reached 207 stripped and 209 matching-PDB C
+    previews in the 470-function ordinary corpus. The two optimized
+    functions using this projection, `split_seconds` and `mod_prime_digits`,
+    matched all 448 frozen native and reference comparisons across both
+    symbol modes and rebuild levels. All 25 selected MSVC tests and 1,546
+    core tests passed. Nine core tests were ignored. Strict all-target
+    core Clippy passed. The full native corpus score remains a separate
+    replay.
+    [MSVC gate](<D:/Aletheia-build/c-wide-products-20261202/03-native-replay.log>) ·
+    [Core tests](<D:/Aletheia-build/c-wide-products-20261202/04-core-lib.log>) ·
+    [Clippy](<D:/Aletheia-build/c-wide-products-20261202/05-clippy.log>) ·
+    [Stripped audit](<D:/Aletheia-build/c-wide-products-20261202/06-stripped.json>) ·
+    [Matching-PDB audit](<D:/Aletheia-build/c-wide-products-20261202/06-matching-pdb.json>) ·
+    [Frozen native comparisons](<D:/Aletheia-build/c-wide-products-20261202/07-frozen-native.json>)
   - [x] Fold register-backed constant stores into outgoing stack arguments.
     Use the register definition that reaches the store and link both
     instructions to the call. Independent stack reads and unresolved
@@ -3168,6 +3231,735 @@ and four packaged worker tests passed.
   [Merged compile check](<D:/Aletheia-build/c-step1-integration-20261129/check.log>) ·
   [Fingerprint compatibility probe](<D:/Aletheia-build/c-step1-integration-20261129/serde-json-order-probe.log>)
 - [ ] Extend Win64 C frame and call coverage beyond the T04-M5 fixtures.
+  - [x] Preserve same-argument cursor provenance across private leaf loop
+    joins and full-width spills. Different offsets from one direct entry
+    argument can join without asserting a field offset. C keeps the
+    machine's load or store operand. Layout recovery and closed-call
+    footprints still require an exact offset. A synthetic copy loop and a
+    sentinel reader each matched lifted IR on 64 inputs. Changing the
+    cursor's source argument, narrowing it, or replacing it with an indirect
+    load retained Evidence output. The frozen ordinary-v1 sweep added eight
+    `/Od` C previews in each symbol mode, from 207 to 215 stripped and 209 to
+    217 with matching PDBs, out of 470 each. Every previous C rendering and
+    lift matched. The eight new functions matched the original binaries in
+    2,064 native comparisons with `/Od` and `/O2` recompiles in both modes.
+    The core library suite passed 1,549 tests, with nine ignored. Strict
+    all-targets Clippy passed for the core crate.
+    [Stripped preview sweep](<D:/Aletheia-build/c-private-cursors-20261202/13-stripped-final.json>) ·
+    [Matching-PDB preview sweep](<D:/Aletheia-build/c-private-cursors-20261202/13-matching-pdb-final.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-private-cursors-20261202/14-frozen-gains-native.json>) ·
+    [Core tests](<D:/Aletheia-build/c-private-cursors-20261202/10-core-final.log>) ·
+    [Clippy](<D:/Aletheia-build/c-private-cursors-20261202/12-clippy-final.log>)
+  - [x] Prove argument memory operands in private leaves with validated
+    register home saves. Under the Win64 frame separation contract, the
+    current activation owns the home slots. The operand must still have a
+    proof of its own. A paired fixture passed 64 inputs. The same fixture
+    retained Evidence with an address into the save slot, an unproved
+    indirect write, or a write that could alias an incoming stack argument.
+    The frozen `rect_intersect` `/O2` row gained C in both symbol modes.
+    Preview counts rose to 216/470 stripped and 218/470 with matching PDBs.
+    Prior C output and lifts matched. Both recompile levels and both symbol
+    modes matched the original binary on all 392 native comparisons.
+    The other 32 rows from the previous home-save or incoming-stack gate
+    split into 21 functions with calls, four with potential writes through
+    incoming-stack aliases, six with unproved memory operands, and one at
+    frame initialization (`adler32_z`). Five of the six operand refusals
+    involve an index register. The core library suite passed 1,550 tests,
+    with nine ignored. Strict all-targets core Clippy passed.
+    [Stripped sweep](<D:/Aletheia-build/c-home-save-leaf-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-home-save-leaf-20261202/04-matching-pdb.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-home-save-leaf-20261202/06-rect-native.json>) ·
+    [Gate follow-up](<D:/Aletheia-build/c-home-save-leaf-20261202/07-home-gate-followup.json>) ·
+    [Operand evidence](<D:/Aletheia-build/c-home-save-leaf-20261202/08-remaining-leaf-operands.json>) ·
+    [Initialization refusal](<D:/Aletheia-build/c-home-save-leaf-20261202/09-adler-gate.json>) ·
+    [Core tests](<D:/Aletheia-build/c-home-save-leaf-20261202/03-core.log>) ·
+    [Clippy](<D:/Aletheia-build/c-home-save-leaf-20261202/05-clippy.log>)
+  - [x] Prove guarded byte and dword reads across loop entries and back edges.
+    Run the argument-range analysis for indexed reads as well as stores.
+    Track full-register zeroes from low-dword writes, propagate strict
+    unsigned bounds through equal register copies, and intersect those
+    equalities at joins. Partial writes clear a copy's proof. The fixture
+    compares a register and reads through its copy over 64 paired runs.
+    A different entry guard, a partial write, an inclusive comparison, and
+    a signed comparison each keep the Evidence view.
+    Four frozen rows gained C in each symbol mode. `mix_with_calls` and
+    `parse_decimal_u32` gained it at `/O2` and `find_pair_with_sum` at both
+    input levels. The paired sweeps reached 220/470 stripped and 222/470
+    with matching PDBs. All previous C output and lifted functions matched.
+    Across the four rows, the two C rebuild levels and the two symbol modes
+    matched 744 native comparisons. A second 744 comparisons placed the
+    input and output blocks immediately before inaccessible pages. The core
+    library suite passed 1,551 tests, with nine ignored. Strict all-targets
+    core Clippy passed.
+    [Stripped sweep](<D:/Aletheia-build/c-indexed-leaf-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-indexed-leaf-20261202/04-matching-pdb.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-indexed-leaf-20261202/06-indexed-native.json>) ·
+    [Guard-page comparisons](<D:/Aletheia-build/c-indexed-leaf-20261202/07-guard-page-native.json>) ·
+    [Paired fixture](<D:/Aletheia-build/c-indexed-leaf-20261202/10-focused-final.log>) ·
+    [CLI controls](<D:/Aletheia-build/c-indexed-leaf-20261202/12-control-dll.json>) ·
+    [Core tests](<D:/Aletheia-build/c-indexed-leaf-20261202/11-core-final.log>) ·
+    [Clippy](<D:/Aletheia-build/c-indexed-leaf-20261202/13-clippy-final.log>)
+  - [x] Prove bounded byte stores in forward and cleanup loops.
+    The private-frame proof accepts a byte store only with an exact
+    argument-derived operand and strict unsigned index bound. A cleanup
+    back edge can establish a nonzero decrement result through a bounded
+    sequence of intervening instructions. Every link must fall through
+    without another incoming edge, and intervening effects must preserve
+    the result register and its zero flag. The paired fixture passed 64
+    runs and kept Evidence for five controls, including stale flags,
+    partial result writes, and a back edge taken on zero.
+    Frozen `decode_hex` at `/O2` gained C in both symbol modes. Preview
+    counts reached 221/470 stripped and 223/470 with matching PDBs. Prior C
+    output and lifts matched. All 51 frozen inputs matched at both C
+    rebuild levels and in both symbol modes, with 204 comparisons on the
+    frozen buffers and 204 with guard pages at the exact input and output
+    limits. Another 400 comparisons with overlapping buffers matched.
+    The `/Od` variant still first stops at the byte load from a computed
+    base at `0x1800014a6`. The core library suite passed 1,552 tests, with
+    nine ignored. Strict all-targets core Clippy passed.
+    [Stripped sweep](<D:/Aletheia-build/c-byte-cleanup-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-byte-cleanup-20261202/04-matching-pdb.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-byte-cleanup-20261202/06-byte-native.json>) ·
+    [Guard-page comparisons](<D:/Aletheia-build/c-byte-cleanup-20261202/07-guard-page-native.json>) ·
+    [Overlapping buffers](<D:/Aletheia-build/c-byte-cleanup-20261202/10-overlapping-buffers.json>) ·
+    [CLI controls](<D:/Aletheia-build/c-byte-cleanup-20261202/12-control-dll.json>) ·
+    [Unoptimized refusal](<D:/Aletheia-build/c-byte-cleanup-20261202/08-od-stack.log>) ·
+    [Core tests](<D:/Aletheia-build/c-byte-cleanup-20261202/03-core.log>) ·
+    [Clippy](<D:/Aletheia-build/c-byte-cleanup-20261202/05-clippy.log>)
+  - [x] Prove a pair of byte loads through a computed argument address.
+    Run the range analysis when a full-width `ADD` or indexed `LEA` can
+    materialize the effective address in a register. The provenance pass
+    still verifies the argument base and the operand. Preserve unrelated
+    scalar registers and private slot facts across a native divide. A
+    zero remainder from the exact unsigned division by two establishes
+    that the unchanged length argument is even. If the loop index is
+    also even and strictly below that length, the adjacent byte is in
+    bounds. An exact test of bit zero also establishes even parity. The
+    paired fixture passed 64 runs. Four CLI controls retained Evidence
+    with an odd-length edge, an odd stride, a different divisor, or a test
+    of a different bit.
+    `decode_hex` at `/Od` now renders C. Preview counts reached 222/470
+    stripped and 224/470 with matching PDBs. Every earlier C rendering and
+    lift matched. The two C rebuild levels and two symbol modes matched
+    204 frozen, 204 exact guard-page, and 400 overlapping-buffer native
+    comparisons. The core library suite passed 1,553 tests, with nine
+    ignored. Strict all-targets core Clippy passed.
+    Among the remaining 248 stripped refusals, 134 stop at stack proof,
+    45 contain an unsupported instruction, and 29 report a partial frame.
+    Those three counts match in the PDB sweep.
+    [Stripped sweep](<D:/Aletheia-build/c-computed-argument-index-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-computed-argument-index-20261202/04-matching-pdb.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-computed-argument-index-20261202/06-byte-native.json>) ·
+    [Guard-page comparisons](<D:/Aletheia-build/c-computed-argument-index-20261202/07-guard-page-native.json>) ·
+    [Overlapping buffers](<D:/Aletheia-build/c-computed-argument-index-20261202/10-overlapping-buffers.json>) ·
+    [CLI controls](<D:/Aletheia-build/c-computed-argument-index-20261202/12-control-dll.json>) ·
+    [Remaining refusals](<D:/Aletheia-build/c-computed-argument-index-20261202/16-remaining-c-refusals.json>) ·
+    [Core tests](<D:/Aletheia-build/c-computed-argument-index-20261202/15-core-final.log>) ·
+    [Clippy](<D:/Aletheia-build/c-computed-argument-index-20261202/05-clippy.log>)
+  - [x] Track argument memory through proved read-only Win64 calls.
+    The private-frame argument proof requires direct returning calls with
+    closed read-only summaries and aligned outgoing areas entirely below
+    the entry stack pointer. It can then preserve argument spills above the
+    callee's home area and allow read-only calls to take caller objects while
+    nonvolatile registers are saved. Volatile origins still die at the call.
+    Unproved calls supply no spill-preservation evidence. The MSVC fixtures
+    cover both pushed and home-slot saves, an opaque callee, a writing
+    callee, and an explicit pointer to a saved home slot. The saved-pointer
+    fixture matched 512 recompiled returns.
+    Three frozen rows gained C in each mode, `musl_strlcpy` at both levels and
+    `musl___strchrnul` at `/O2`. All three were recompiled with their recovered
+    local reader and matched 584 native comparisons on the frozen inputs
+    and 584 with guard pages. `XXH64_digest` `/Od` now stays in Evidence
+    because its local helpers have open memory effects and it reloads a
+    saved argument after a call. The sweeps reached 224/470 stripped and
+    226/470 with matching PDBs. All other prior C and lifts matched.
+    The core library suite passed 1,553 tests, with nine ignored. The full
+    MSVC integration run passed 94 of 98 tests. Three failures still emit
+    the same unproven-call C as the baseline. The C++ exception fixture
+    still has the same IR and AST at the failing legacy comparison. Strict
+    all-targets core Clippy passed.
+    [Callee proof inventory](<D:/Aletheia-build/c-home-save-calls-20261202/00-callee-effects.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-home-save-calls-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-home-save-calls-20261202/04-matching-pdb.json>) ·
+    [Saved-pointer MSVC fixture](<D:/Aletheia-build/c-home-save-calls-20261202/11-msvc-final.log>) ·
+    [Copy native comparisons](<D:/Aletheia-build/c-home-save-calls-20261202/06-call-native.json>) ·
+    [Copy guard pages](<D:/Aletheia-build/c-home-save-calls-20261202/07-guard-page-native.json>) ·
+    [Search native comparisons](<D:/Aletheia-build/c-home-save-calls-20261202/17-strchrnul-native.json>) ·
+    [Search guard pages](<D:/Aletheia-build/c-home-save-calls-20261202/18-strchrnul-guard-pages.json>) ·
+    [Core tests](<D:/Aletheia-build/c-home-save-calls-20261202/12-core-final.log>) ·
+    [Full MSVC suite](<D:/Aletheia-build/c-home-save-calls-20261202/20-msvc-native-final.log>) ·
+    [Baseline comparison](<D:/Aletheia-build/c-home-save-calls-20261202/21-baseline-comparison.json>) ·
+    [Clippy](<D:/Aletheia-build/c-home-save-calls-20261202/13-clippy-final.log>)
+  - [x] Require a verified Win64 call interface before projecting a call
+    to C. The previous fallback omitted live private-buffer setup in the
+    sentinel fixtures and lacked an effect proof for the forwarded write
+    fixture. Unproved calls now stay in source-linked Evidence.
+    Proven traps retain their assembly and stop AST replay at the original
+    instruction without adding an unresolved continuation to either renderer.
+    The trap regression checked 32 returning paths and 32 trap stops.
+    All 98 MSVC integration tests passed. The core library passed 1,554
+    tests with nine ignored. The paired ordinary-v1 sweeps kept every lift
+    and retained C source identical across 470 identities per mode. Exactly
+    38 functions in each mode moved to Evidence, all previously marked with
+    an unproved call signature. C now covers 186/470 stripped and 188/470
+    with matching PDBs.
+    On the stripped corpus, 124 functions first stop at a call, including
+    106 direct and 18 indirect calls. Another 81 first stop in C projection
+    and 29 at incomplete frame recovery. These counts measure first refusals
+    in the preview sweep. Native replay has its own scorecard.
+    [Stripped sweep](<D:/Aletheia-build/c-proven-call-boundary-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-proven-call-boundary-20261202/04-matching-pdb.json>) ·
+    [First-refusal inventory](<D:/Aletheia-build/c-proven-call-boundary-20261202/06-first-refusal.json>) ·
+    [Full MSVC suite](<D:/Aletheia-build/c-proven-call-boundary-20261202/02-msvc-native.log>) ·
+    [Core tests](<D:/Aletheia-build/c-proven-call-boundary-20261202/03-core.log>) ·
+    [Clippy](<D:/Aletheia-build/c-proven-call-boundary-20261202/05-clippy.log>)
+  - [x] Recover the Win64 integer call interface of straight-line import
+    wrappers. Require an exact handler-free unwind range, file-backed
+    read-only code, an aligned balanced frame, initialized argument
+    home saves and reloads, and an unchanged return from a catalogued
+    import. Emit the original local call target and retain conservative
+    imported-call memory effects.
+    With and without matching PDBs, two xxHash copy functions and two
+    allocation functions gained C at `/Od`. Coverage rose to 190/470
+    stripped and 192/470 with matching PDBs, with identical lifts and
+    unchanged retained C across both modes. Recompiled callers and local
+    wrappers matched 160 native comparisons with `/Od` and `/O2`
+    rebuilds, including output bytes, allocation sizes, and state
+    initialization, update, digest, and release.
+    The stripped corpus now first stops at 100 direct and 18 indirect calls.
+    Both canonical-from-hash functions reach stack projection, where they
+    need to pass the address of a saved scalar to the copy wrapper. Both
+    update functions reach a different unresolved local call.
+    The core library passed 1,556 tests with nine ignored. All 98 MSVC
+    integration tests passed.
+    [Stripped sweep](<D:/Aletheia-build/c-import-forwarders-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-import-forwarders-20261202/04-matching-pdb.json>) ·
+    [Coverage map](<D:/Aletheia-build/c-import-forwarders-20261202/10-coverage-map.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-import-forwarders-20261202/06-native.json>) ·
+    [Forwarder fixtures](<D:/Aletheia-build/c-import-forwarders-20261202/03-forwarders.log>) ·
+    [Core tests](<D:/Aletheia-build/c-import-forwarders-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-import-forwarders-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-import-forwarders-20261202/09-clippy.log>)
+  - [x] Project a private scalar passed by address to a catalogued copy
+    call. Prove the source address has no other uses, the count covers
+    exactly one initialized scalar, and the destination is an entry
+    pointer or a checked full-width spill of one. Support scalars in
+    fixed locals and Win64 register home slots. Keep the original
+    call and the conservative invalidation of frame data after a copy.
+    Catalogued byte-swap imports clobber their outgoing home space
+    without invalidating unrelated saved arguments.
+    Both xxHash canonical-from-hash functions at `/Od` gained C. Frozen
+    coverage reached 192/470 stripped and 194/470 with matching PDBs.
+    All lifts and retained C matched. Both functions passed 176 native
+    output and guard-byte comparisons at `/Od` and `/O2` rebuild levels.
+    Byte-patched controls kept Evidence for uninitialized, shifted,
+    oversized, and aliased source spans.
+    The core library passed 1,558 tests with nine ignored. All 98 MSVC
+    integration tests passed.
+    [Stripped sweep](<D:/Aletheia-build/c-scalar-copy-source-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-scalar-copy-source-20261202/04-matching-pdb.json>) ·
+    [Coverage map](<D:/Aletheia-build/c-scalar-copy-source-20261202/10-coverage-map.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-scalar-copy-source-20261202/06-native.json>) ·
+    [Mutation controls](<D:/Aletheia-build/c-scalar-copy-source-20261202/05-mutation-controls.json>) ·
+    [Fixed-local projection](<D:/Aletheia-build/c-scalar-copy-source-20261202/05-fixed-local.json>) ·
+    [Core tests](<D:/Aletheia-build/c-scalar-copy-source-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-scalar-copy-source-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-scalar-copy-source-20261202/09-clippy.log>)
+  - [x] Recover a scalar initialized by a catalogued Win64 copy call.
+    Require an exclusive destination address, an external source traced
+    to an entry argument, and an exact whole-scalar copy. Require all
+    bits of the returned destination pointer to be dead. The normal
+    return edge initializes exactly that scalar after call invalidation.
+    The xxHash `/Od` helpers at RVAs `0x1930` and `0x24e0` gained
+    standalone C. Recompiled output matched 2,184 native comparisons,
+    including 16 at guard-page edges. Six byte-patched controls kept
+    Evidence for shortened and bypassed copies, live pointer bits,
+    a destination in the outgoing home area, a truncated source pointer,
+    and an absent copy. The frozen export sweep found 192/470 C previews
+    stripped and 194/470 with matching PDBs. All lifts and retained C
+    matched. The xxHash update callers still require a call summary for
+    the verified helpers.
+    The core library passed 1,559 tests with nine ignored. All 98 MSVC
+    integration tests passed.
+    [Guarded native comparisons](<D:/Aletheia-build/c-scalar-copy-destination-20261202/04-native.json>) ·
+    [Mutation controls](<D:/Aletheia-build/c-scalar-copy-destination-20261202/05-mutation-controls.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-scalar-copy-destination-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-scalar-copy-destination-20261202/04-matching-pdb.json>) ·
+    [Update caller chains](<D:/Aletheia-build/c-scalar-copy-destination-20261202/10-update-chains.json>) ·
+    [Core tests](<D:/Aletheia-build/c-scalar-copy-destination-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-scalar-copy-destination-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-scalar-copy-destination-20261202/09-clippy.log>)
+  - [x] Qualify copy-backed Win64 readers and transport their read effects
+    through straight-line callers. Pin the catalogued copy target and a
+    file-backed, non-writable procedure range with matched unwind. Prove the
+    source is an entry pointer, the copy and return load cover the same
+    private scalar, and the wrapper forwards that pointer and the result.
+    Publish the bounded read effects through the composed-summary flag.
+    Two xxHash forwarding functions and two functions that choose between
+    a direct load and a copied load gained C at `/Od`. Recompiled code
+    matched 6,552 native comparisons including 48 guard-page edge cases.
+    Seven byte-patched controls kept Evidence, including a wrapper that
+    offsets the pointer before forwarding it. Both frozen export modes
+    matched their prior lifts and C text at 192/470 stripped and 194/470
+    with matching PDBs. The update routines next need a read summary for
+    the functions that choose between the two load paths.
+    The core library passed 1,561 tests with nine ignored. All 98 MSVC
+    integration tests and the stack-cookie fixture passed.
+    [Native comparisons](<D:/Aletheia-build/c-copy-read-summaries-20261202/04-native.json>) ·
+    [Mutation controls](<D:/Aletheia-build/c-copy-read-summaries-20261202/05-mutation-controls.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-copy-read-summaries-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-copy-read-summaries-20261202/04-matching-pdb.json>) ·
+    [Update caller chains](<D:/Aletheia-build/c-copy-read-summaries-20261202/10-update-chains.json>) ·
+    [Core tests](<D:/Aletheia-build/c-copy-read-summaries-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-copy-read-summaries-20261202/08-msvc.log>) ·
+    [Stack-cookie fixture](<D:/Aletheia-build/c-copy-read-summaries-20261202/11-boilerplate.log>) ·
+    [Clippy](<D:/Aletheia-build/c-copy-read-summaries-20261202/09-clippy.log>)
+  - [x] Compose Win64 read-only summaries across direct loads and calls to
+    bounded readers. Trace each full-width child pointer to a fixed offset
+    in an entry object and publish the maximum extent across all paths.
+    Keep recursive summaries restricted to stack-only effects. An exported
+    MSVC caller gained C with the required five-byte bound and matched 2,184
+    native comparisons at `/Od` and `/O2`, including 16 guard-page cases.
+    Four negative controls retain Evidence for narrowed or unknown pointers,
+    unproved indirect reads, and external writes. Two positive controls
+    verify that direct and nested offsets both contribute to the bound.
+    Nine call sites in the `/Od` xxHash loop helpers gained read-only
+    summaries. The remaining calls go through round helpers to the CRT
+    `_rotl` and `_rotl64` thunks. Both frozen export sweeps preserved every
+    lift and C body, with C at 192/470 stripped and 194/470 with matching PDBs.
+    The core library passed 1,562 tests with nine ignored, and all 98
+    MSVC integration tests passed.
+    [Native comparisons](<D:/Aletheia-build/c-mixed-read-summaries-20261202/04-native.json>) ·
+    [Mutation controls](<D:/Aletheia-build/c-mixed-read-summaries-20261202/05-mutation-controls.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-mixed-read-summaries-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-mixed-read-summaries-20261202/04-matching-pdb.json>) ·
+    [xxHash call sites](<D:/Aletheia-build/c-mixed-read-summaries-20261202/10-xxhash-sites.json>) ·
+    [Core tests](<D:/Aletheia-build/c-mixed-read-summaries-20261202/07-core-final.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-mixed-read-summaries-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-mixed-read-summaries-20261202/09-clippy.log>)
+  - [x] Carry `_rotl` and `_rotl64` through Win64 integer call summaries.
+    Match the pinned UCRT declarations and the exact file-backed thunk and
+    import slot. Check the call's shadow space and the live lanes after the
+    call. `_rotl` provides only the low 32 result bits. The 32-bit and 64-bit
+    fixture callers matched 19,448 native comparisons at `/Od` and `/O2`.
+    Two xxHash round helpers and its 32-bit consume loop gained C. The
+    recompiled loop and its five local dependencies matched the frozen
+    binary in 1,280 comparisons of accumulator writes and the returned
+    cursor. All ten calls in the 64-bit consume loop now have summaries.
+    Its C preview still refuses during stack projection. In a static control,
+    replacing an always-taken conditional at RVA `0x280f` with its equivalent
+    jump allowed C projection. The export sweeps preserved every lift and
+    existing C body at 192/470 stripped and 194/470 with matching PDBs.
+    The core library passed 1,563 tests with nine ignored, and all 98
+    MSVC integration tests and strict Clippy passed.
+    [Rotate comparisons](<D:/Aletheia-build/c-rotate-import-thunks-20261202/04-native.json>) ·
+    [xxHash call sites](<D:/Aletheia-build/c-rotate-import-thunks-20261202/10-xxhash-sites.json>) ·
+    [xxHash native comparisons](<D:/Aletheia-build/c-rotate-import-thunks-20261202/11-xxhash-native.json>) ·
+    [64-bit loop control](<D:/Aletheia-build/c-rotate-import-thunks-20261202/12-dead-branch-control.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-rotate-import-thunks-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-rotate-import-thunks-20261202/04-matching-pdb.json>) ·
+    [Core tests](<D:/Aletheia-build/c-rotate-import-thunks-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-rotate-import-thunks-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-rotate-import-thunks-20261202/09-clippy.log>)
+  - [x] Retry Win64 C projection on proved reachable code. Reuse the
+    constant-predicate proof after a refusal from the ordinary C path.
+    Publish the retained edge and pruned sources with the C output and
+    keep the original lift and frame in the report. Preserve qualified
+    PDB signatures on the retry. The original 64-bit xxHash consume loop
+    emits C in both symbol modes after proving one branch and removing 23
+    unreachable instructions from projection. Recompiled C and its five
+    local dependencies matched 1,280 native comparisons at `/Od` and `/O2`
+    of the cursor and accumulator writes. Live and input-dependent branch
+    controls retain Evidence. Both frozen export sweeps preserved all lifts
+    and prior C bodies at 192/470 stripped and 194/470 with matching PDBs.
+    The exported xxHash updates still require call summaries for the two
+    consume loops.
+    The core library passed 1,564 tests with nine ignored. All 98 MSVC
+    integration tests and strict Clippy passed.
+    [Proof and controls](<D:/Aletheia-build/c-dead-branch-projection-20261202/10-controls.json>) ·
+    [Native comparisons](<D:/Aletheia-build/c-dead-branch-projection-20261202/11-xxhash-native.json>) ·
+    [Update call sites](<D:/Aletheia-build/c-dead-branch-projection-20261202/12-xxhash-update-chains.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-dead-branch-projection-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-dead-branch-projection-20261202/04-matching-pdb.json>) ·
+    [Core tests](<D:/Aletheia-build/c-dead-branch-projection-20261202/07-core-final.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-dead-branch-projection-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-dead-branch-projection-20261202/09-clippy.log>)
+  - [x] Compose fixed Win64 reads and writes through nested calls. Trace
+    every affected pointer back to a fixed offset in an entry object and
+    carry the union of the required spans. Preserve saved locals across a
+    writing call after proving that its writes are outside the private frame
+    and checking its outgoing home space. Keep the original object addresses
+    in C so aliases between arguments retain their write and read order.
+    Two exported MASM fixtures and their local call chains recompiled and
+    matched 28,800 native comparisons at `/Od` and `/O2`, including
+    overlapping inputs and writes through identical pointers. Four controls
+    retain Evidence for an indirect pointer, a partial pointer edit, a local
+    stack address, and an incoming stack value that could alias the writer.
+    The frozen export sweeps preserved all lifts and prior C at 192/470
+    stripped and 194/470 with matching PDBs. The xxHash update routines next
+    need summaries for the consume loops' length-dependent reads.
+    The core library passed 1,565 tests with nine ignored. All 98 MSVC
+    integration tests and strict Clippy passed.
+    [Native comparisons](<D:/Aletheia-build/c-nested-fixed-writes-20261202/04-native.json>) ·
+    [Controls](<D:/Aletheia-build/c-nested-fixed-writes-20261202/05-controls.json>) ·
+    [xxHash call sites](<D:/Aletheia-build/c-nested-fixed-writes-20261202/10-xxhash-progress.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-nested-fixed-writes-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-nested-fixed-writes-20261202/04-matching-pdb.json>) ·
+    [Core tests](<D:/Aletheia-build/c-nested-fixed-writes-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-nested-fixed-writes-20261202/08-msvc-final.log>) ·
+    [Clippy](<D:/Aletheia-build/c-nested-fixed-writes-20261202/09-clippy.log>)
+  - [x] Prove indexed memory footprints in Win64 call chains. Resolve
+    compiler-formed constant indexes at their producing instruction. For
+    pointers passed to a callee, bound the original index and scale before
+    extending the entry object's footprint. Counted-loop indexes survive
+    across calls whose nonvolatile state is proved. Recompiled constant,
+    masked, and counted-loop fixtures matched 14,400 native comparisons at
+    `/Od` and `/O2`. Four controls retain Evidence for absent bounds, an
+    offset before the object, an unknown loop limit, and a call without a
+    nonvolatile preservation proof. The frozen musl `nrand48` and `jrand48`
+    exports gained C at `/Od`. Recompiled output matched the frozen binary
+    in 42,440 comparisons of returns and mutated seed bytes across five
+    coefficient states, both symbol modes, and both optimization levels.
+    Overall C coverage is 194/470 stripped and 196/470 with matching PDBs,
+    with every lift and prior C body preserved. Each xxHash update has one
+    fixed-length consume call and one whose length is computed at runtime.
+    The core library passed 1,567 tests with nine ignored. All 98 MSVC
+    integration tests and strict Clippy passed.
+    [Indexed calls](<D:/Aletheia-build/c-indexed-call-footprints-20261202/04-native.json>) ·
+    [Controls](<D:/Aletheia-build/c-indexed-call-footprints-20261202/05-controls.json>) ·
+    [xxHash lengths](<D:/Aletheia-build/c-indexed-call-footprints-20261202/10-xxhash-lengths.json>) ·
+    [Musl native rebuilds](<D:/Aletheia-build/c-indexed-call-footprints-20261202/11-musl-native.json>) ·
+    [Stripped sweep](<D:/Aletheia-build/c-indexed-call-footprints-20261202/04-stripped.json>) ·
+    [Matching-PDB sweep](<D:/Aletheia-build/c-indexed-call-footprints-20261202/04-matching-pdb.json>) ·
+    [Core tests](<D:/Aletheia-build/c-indexed-call-footprints-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-indexed-call-footprints-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-indexed-call-footprints-20261202/09-clippy.log>)
+  - [x] Bound spilled Win64 call cursors in scalar-controlled loops. Track
+    each reachable entry-relative offset and retain exact-width spills above
+    the callee's home area. A masked count of one to four advances yields a
+    16-byte read/write footprint. Unbounded counts and a clobbered count
+    spill retain Evidence. Recompiled C matched native returns and memory
+    in 4,800 cases at `/Od` and `/O2` and 48 guard-page comparisons. Across
+    both frozen symbol modes, all 940 lifts and previously emitted C bodies
+    matched. The sweep counted 194/470 stripped and 196/470 with matching
+    PDBs. The xxHash update loops still need a pointer-order proof for their
+    fixed and computed lengths. The core library passed 1,568 tests with nine
+    ignored. All 98 MSVC integration tests and strict Clippy passed.
+    [Focused controls](<D:/Aletheia-build/c-spilled-call-cursors-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-spilled-call-cursors-20261202/04-native.json>) ·
+    [Guard pages](<D:/Aletheia-build/c-spilled-call-cursors-20261202/05-guard-pages.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-spilled-call-cursors-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-spilled-call-cursors-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-spilled-call-cursors-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-spilled-call-cursors-20261202/09-clippy.log>)
+  - [x] Prove unsigned order of spilled Win64 cursors over the full address
+    space. Partition the common entry address at both 64-bit wrap points.
+    Retain each partition across calls, and use the comparison's exact carry
+    and zero flags. A guard before the first call establishes a 12-byte
+    footprint. Signed or narrowed comparisons, different origins, inclusive
+    limits, and an unchecked first call retain Evidence in the controls.
+    At `/Od` and `/O2`, rebuilt C matched 4,800 normal inputs, 50 raw address
+    wraparound cases that bypass memory, and 48 guard-page comparisons. The
+    frozen xxHash helpers read a block before checking their limits. Their
+    fixed lengths still admit a wraparound path in the comparison arithmetic,
+    so they require a caller-side address-range proof in addition to length.
+    The frozen sweep matched all 940 lifts and each existing C body. It
+    emitted C for 194/470 stripped and 196/470 with matching PDBs. On the
+    stripped set, 114 first refusals are calls and 83 are stack projections.
+    Twenty of those calls target functions that emit C and still need a
+    closed integer summary. The core library passed 1,570 tests with nine
+    ignored. All 98 MSVC integration tests and strict Clippy passed.
+    [Focused proof](<D:/Aletheia-build/c-raw-pointer-order-20261202/02-focused.log>) ·
+    [Wrap partitions](<D:/Aletheia-build/c-raw-pointer-order-20261202/03-wrap.log>) ·
+    [Native replay](<D:/Aletheia-build/c-raw-pointer-order-20261202/04-native.json>) ·
+    [Guard pages](<D:/Aletheia-build/c-raw-pointer-order-20261202/05-guard-pages.json>) ·
+    [Static controls](<D:/Aletheia-build/c-raw-pointer-order-20261202/05-static-controls.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-raw-pointer-order-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-raw-pointer-order-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-raw-pointer-order-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-raw-pointer-order-20261202/09-clippy.log>) ·
+    [xxHash wrap arithmetic](<D:/Aletheia-build/c-raw-pointer-order-20261202/10-xxhash-wrap.json>) ·
+    [Remaining call map](<D:/Aletheia-build/c-raw-pointer-order-20261202/11-remaining-call-map.json>)
+  - [x] Render calls to verified Win64 wrappers of catalogued void imports.
+    Accept decoded NOP padding in the matched procedure. Keep the local hook
+    and the import's opaque memory effect. Live post-call RAX use, reliance on
+    pre-call private stack values, a stateful wrapper suffix, and an unknown
+    library retain Evidence. Frozen `/Od` `XXH32_freeState` and
+    `XXH64_freeState` gain C in both symbol modes. Rebuilt C matched 2,176
+    native comparisons at `/Od` and `/O2`, including null and separately
+    allocated states. The replay checked the pointer and the single call to
+    the same UCRT `free` entry. Frozen C coverage reaches 196/470 stripped and
+    198/470 with matching PDBs. Every lift and previously emitted C body
+    matched. First refusals at calls fell from 114 to 112 in each mode. The
+    core library passed 1,571 tests with nine ignored. All 98 MSVC integration
+    tests and strict Clippy passed.
+    [Forwarder tests](<D:/Aletheia-build/c-void-import-forwarders-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-void-import-forwarders-20261202/04-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-void-import-forwarders-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-void-import-forwarders-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-void-import-forwarders-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-void-import-forwarders-20261202/09-clippy.log>)
+  - [x] Recover the low bits of initialized Win64 register-home slots. A
+    narrower read at the exact start of an ABI home slot can reuse its
+    wider scalar local. The existing path-sensitive initialization and
+    save/restore checks still apply. High-byte reads, overlapping writes,
+    potentially uninitialized bytes, and nonvolatile save slots retain
+    Evidence in the controls. A trace of all 83 baseline stack refusals
+    found 42 at memory provenance checks and seven at range overlaps.
+    Frozen `/Od` `musl_memccpy`, `musl_memchr`, and `musl___strchrnul` gain
+    C in both symbol modes. Rebuilt C matched 5,184 comparisons at `/Od`
+    and `/O2`, including 576 guard-page cases. The replay checked pointer
+    offsets and buffer bytes and connected the `__strchrnul` helper with
+    an explicit pointer-to-integer cast at its Win64 call boundary. Frozen
+    C coverage reaches 199/470 stripped and 201/470 with matching PDBs. All
+    940 lifts and prior C bodies matched. Stack projection refusals fell to 80.
+    The core library passed 1,572 tests with nine ignored. All 98 MSVC
+    integration tests and strict Clippy passed.
+    [Baseline trace](<D:/Aletheia-build/c-stack-projection-20261202/trace-map.json>) ·
+    [Focused controls](<D:/Aletheia-build/c-stack-projection-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-stack-projection-20261202/05-native.json>) ·
+    [Guard pages](<D:/Aletheia-build/c-stack-projection-20261202/05-guards.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-stack-projection-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-stack-projection-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-stack-projection-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-stack-projection-20261202/09-clippy.log>)
+  - [x] Preserve Win64 stack evidence across catalogued CRT character calls.
+    The renderer matches the pinned UCRT `ctype.h` integer signature for
+    `isspace`, `isdigit`, and `tolower`. Returning calls preserve private
+    spills outside their ABI home area. The original CRT hooks remain in C
+    and resolve to the same runtime entries used by the frozen DLLs.
+    The instruction trace distinguishes 45 memory-operand checks and 16
+    guarded frame checks among the 80 baseline stack refusals. The change
+    recovers seven frozen exports in each symbol mode. Three `/Od` parsers
+    and the `/Od` and `/O2` builds of two case-insensitive comparisons emit
+    C. Rebuilt C passed 34,056 native comparisons across `/Od`, `/O2`, the
+    `C` locale, and the English UTF-8 locale. Frozen C coverage is 206/470
+    stripped and 208/470 with matching PDBs. All 940 lifts and prior C
+    bodies match. Stack refusals fell to 70, including three `/O2` parsers
+    that now reach saved-register joins in C projection. The core library
+    passed 1,573 tests with nine ignored. All 98 MSVC integration tests and
+    strict Clippy passed.
+    [CRT interface](https://learn.microsoft.com/en-us/cpp/c-runtime-library/character-classification) ·
+    [Case conversion](https://learn.microsoft.com/en-us/cpp/c-runtime-library/to-functions) ·
+    [Instruction trace](<D:/Aletheia-build/c-stack-addresses-20261202/trace-map.json>) ·
+    [Native replay](<D:/Aletheia-build/c-stack-addresses-20261202/05-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-stack-addresses-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-stack-addresses-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-stack-addresses-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-stack-addresses-20261202/09-clippy.log>) ·
+    [Remaining parser joins](<D:/Aletheia-build/c-stack-addresses-20261202/10-next-joins.json>)
+  - [x] Recover Win64 UCRT `toupper` calls with the original runtime binding.
+    The pinned UCRT 10.0.26100.0 header gives the `int(int)` signature.
+    The renderer preserves spills outside the outgoing call's home area
+    and keeps the runtime call so locale handling follows the loaded UCRT.
+    The native fixture matched 1,028 comparisons over EOF and every byte
+    value across both MSVC rebuild levels and both the C and English UTF-8
+    locales. Frozen `upper_pad_copy` advances from a call refusal to a
+    stack projection refusal in both optimization and symbol modes.
+    All 940 frozen lifts and existing C bodies match. Coverage remains
+    259/470 stripped and 261/470 with matching PDBs. All 1,496 named
+    fixture projections match.
+    [Native replay](<E:/Aletheia-build/t04-win64-toupper-20261203/native-replay.json>) ·
+    [Frozen audit](<E:/Aletheia-build/t04-win64-toupper-20261203/ordinary-comparison.json>) ·
+    [Remaining call refusals](<E:/Aletheia-build/t04-win64-toupper-20261203/candidate-call-blockers.json>) ·
+    [Fixture projections](<E:/Aletheia-build/t04-win64-toupper-20261203/win64-fixture-projection.json>)
+  - [x] Report the instruction that blocked Win64 stack projection.
+    Instruction-level stack checks and initialization failures reuse the
+    optional refusal address. Workbench can open the corresponding
+    assembly instruction. Whole-frame checks keep the stack-stage
+    diagnostic without an address.
+    In each frozen symbol mode, 70 of 77 stack refusals now identify an
+    instruction inside the function's truth chunks. The 62 explicit
+    memory operands include 40 register-based operands, 13 indexed
+    operands, and nine with a recorded frame slot. Seven instructions
+    are calls and one is a repeated byte operation. Optimized
+    `upper_pad_copy` stops at `strlen` and optimized `abs_histogram` stops at
+    `calloc`. Optimized `run_stack_machine` and `musl_strverscmp` stop at
+    indexed byte reads. The unoptimized
+    `upper_pad_copy` stops at a byte load from a reloaded input pointer.
+    All 940 frozen reports match after removing the new addresses, and
+    all 1,496 fixture projections match.
+    [Frozen instruction map](<E:/Aletheia-build/t04-stack-refusals-20261203/stack-refusal-audit.json>) ·
+    [Operand groups](<E:/Aletheia-build/t04-stack-refusals-20261203/operand-groups.json>) ·
+    [Assembly excerpts](<E:/Aletheia-build/t04-stack-refusals-20261203/watched-instructions.log>) ·
+    [Fixture projections](<E:/Aletheia-build/t04-stack-refusals-20261203/win64-fixture-projection.json>)
+  - [x] Verify read-only CRT calls across Win64 private spills.
+    `strlen`, `strcmp`, `strchr`, and `memcmp` preserve spill evidence
+    when the original IAT binding is read-only, the ABI frame is balanced,
+    and each pointer comes from an entry object. The C hook keeps the
+    original binding and uses the original pointer values.
+    The four native fixtures gained C and matched 3,288 guard-page
+    comparisons across `/Od` and `/O2`. Writable code, writable IAT
+    slots, and references into the caller's private frame keep Evidence.
+    Optimized
+    `upper_pad_copy` now passes the `strlen` call at RVA `0x158a` and
+    stops at the indexed byte read at `0x15b2` in both symbol modes.
+    All 940 frozen lifts, all prior C bodies, and all 1,496 pinned
+    fixture projections match. Frozen C coverage holds at 259/470
+    stripped and 261/470 with matching PDBs.
+    [Native replay](<E:/Aletheia-build/t04-crt-read-calls-20261203/native-replay.json>) ·
+    [Writable code controls](<E:/Aletheia-build/t04-crt-read-calls-20261203/writable-code-control.json>) ·
+    [Frozen comparison](<E:/Aletheia-build/t04-crt-read-calls-20261203/ordinary-comparison.json>) ·
+    [Remaining refusals](<E:/Aletheia-build/t04-crt-read-calls-20261203/watched-rows.json>)
+  - [x] Project a clamped Win64 byte transform and its trailing CRT fill.
+    The unsigned clamp proves `used < capacity` on the nonzero capacity
+    path. The fill reuses that exact value in both `destination + used`
+    and `capacity - used`. The byte loop preserves the full-width pointer
+    difference and applies the verified scalar CRT call between the native
+    load and store. The renderer checks the reaching definition at the
+    join and keeps the saved countdown register's materialized result.
+    Optimized `upper_pad_copy` emits C in both symbol modes, with a
+    destination pointer recovered from the matching PDB. Both outputs
+    matched 5,968 native comparisons in total across both C optimization
+    levels and both locales, including 1,008 guard-page and 4,608 overlap
+    cases. Eight byte-patched controls stayed in Evidence.
+    Frozen C coverage reached 260/470 stripped and 262/470 with matching
+    PDBs. All 940 lifts, prior C bodies, and 1,496 fixture projections
+    matched. The unoptimized `upper_pad_copy` still reaches a stack
+    refusal at the read through the reloaded source pointer.
+    [Qualification](<E:/Aletheia-build/t04-clamped-padding-20261203/qualification.json>) ·
+    [Stripped native replay](<E:/Aletheia-build/t04-clamped-padding-20261203/native-replay-stripped.json>) ·
+    [Matching PDB replay](<E:/Aletheia-build/t04-clamped-padding-20261203/native-replay-matching-pdb.json>) ·
+    [Mutation controls](<E:/Aletheia-build/t04-clamped-padding-20261203/mutation-controls.json>) ·
+    [Frozen comparison](<E:/Aletheia-build/t04-clamped-padding-20261203/ordinary-comparison.json>)
+  - [x] Preserve Win64 argument bounds across private spills and returning calls.
+    Unsigned comparisons carry bounds through intermediate counts. A proved
+    returning call preserves slot facts above its outgoing stack area and
+    discards register facts. Imports also require a verified binding. The
+    range pass invalidates slots that overlap validated indexed buffer writes.
+    Unoptimized `upper_pad_copy` and `mix_with_calls` emit C in both symbol
+    modes. The padding proof verifies that the same eight-byte count
+    reaches the fill address and length in one straight-line suffix.
+    Recompiled C matched 5,976 native comparisons for `upper_pad_copy`
+    and 560 for `mix_with_calls` across both MSVC rebuild levels. The copy
+    replay included guard pages and overlapping buffers. Twelve machine-code
+    controls retained Evidence. C preview coverage reached 262/470 stripped
+    and 264/470 with matching PDBs. All 940 lifted reports, prior C bodies,
+    and 1,496 fixture projections matched. The core library passed 1,640 tests
+    with nine ignored, the MSVC integration suite passed all 115, and strict
+    core Clippy and all 11 policy tests passed.
+    [Qualification](<E:/Aletheia-build/t04-spilled-padding-20261203/qualification.json>) ·
+    [Frozen comparison](<E:/Aletheia-build/t04-spilled-padding-20261203/ordinary-comparison.json>) ·
+    [Copy replay, stripped](<E:/Aletheia-build/t04-spilled-padding-20261203/native-replay-stripped.json>) ·
+    [Copy replay, matching PDB](<E:/Aletheia-build/t04-spilled-padding-20261203/native-replay-matching-pdb.json>) ·
+    [Local-call replay](<E:/Aletheia-build/t04-spilled-padding-20261203/mix-native-replay.json>)
+  - [x] Recover joins of computed Win64 nonvolatile register values. A
+    worklist checks for a whole-register C definition on every incoming
+    path and clears availability after an elided restore. Partial writes
+    require an initialized value. The stack and active frame-base checks
+    still apply. Controls cover a path carrying the original caller value
+    and a read of a restored value after a second save. The frozen `/O2`
+    builds of `atoi`, `atol`, and `atoll` gain C in both symbol modes.
+    Rebuilt C passed 8,040 native comparisons at `/Od` and `/O2` in the `C`
+    and English UTF-8 locales, including 576 guard-page cases. Coverage
+    reaches 209/470 stripped and 211/470 with matching PDBs. All 940 lifts
+    and all prior C bodies match. The core library passed 1,574 tests with
+    nine ignored. All 98 MSVC integration tests and strict Clippy passed.
+    One join refusal remains in the sweep. `parse_mode_flags` needs two
+    `R8` copies on jump-table edges from `0x1653` to `0x167c` and `0x1684`.
+    [Focused controls](<D:/Aletheia-build/c-saved-joins-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-saved-joins-20261202/05-native.json>) ·
+    [Guard pages](<D:/Aletheia-build/c-saved-joins-20261202/05-guards.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-saved-joins-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-saved-joins-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-saved-joins-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-saved-joins-20261202/09-clippy.log>) ·
+    [Remaining switch joins](<D:/Aletheia-build/c-saved-joins-20261202/10-parse-mode-flags.json>)
+  - [x] Emit register copies on verified Win64 jump-table edges. The
+    selected cases perform their copies before transferring control.
+    Selectors sharing a target use the same copy, and the guard's default
+    path retains its own edge. The optimized `parse_mode_flags` gains C
+    and clears the last join refusal in the frozen sweep. The output
+    retains explicit case transfers where needed. Rebuilt C matched
+    14,840 native comparisons at `/Od` and `/O2` in both symbol modes,
+    including 2,112 guard-page cases. C coverage is 210/470 stripped and
+    212/470 with matching PDBs. All 940 lifts and all prior C bodies
+    match. The core library passed 1,575 tests with nine ignored. All 98
+    MSVC integration tests and strict Clippy passed. The call coverage
+    map identifies 94 direct and 18 indirect instructions among the
+    remaining 112 call-related first refusals.
+    [Case selection regression](<D:/Aletheia-build/c-switch-edge-copies-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-switch-edge-copies-20261202/05-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-switch-edge-copies-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-switch-edge-copies-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-switch-edge-copies-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-switch-edge-copies-20261202/09-clippy.log>) ·
+    [Call coverage map](<D:/Aletheia-build/c-switch-edge-copies-20261202/11-call-refusals.json>)
+  - [x] Recover Win64 calls to read-only leaves that advance a cursor
+    derived from an entry argument. Carry its origin through registers
+    and private spills, verify each memory operand, and retain the
+    original pointer address. A cursor supplies no finite extent and
+    cannot be used to relocate a caller's buffer. Finite caller-specific
+    footprints keep precedence. The `/Od` and `/O2` builds of
+    `musl_strnlen` now render C with a closed `memchr` call. Recompiled
+    caller-and-callee pairs matched 100,256 native comparisons, including
+    336 guard-page comparisons and 64-bit count cases. Frozen C coverage
+    reaches 212/470 stripped and 214/470 with matching PDBs. All 940
+    lifts and prior C bodies match. The core library passed 1,576 tests
+    with nine ignored. All 98 MSVC integration tests and strict Clippy
+    passed. Of the 110 remaining first call refusals in the stripped
+    sweep, 58 have open callee effects, 49 have no local call-site
+    record, and three depend on incoming volatile state. Ten recursive
+    functions have no local call-site record because recursive effect
+    verification stopped.
+    [Cursor proof regression](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/02-focused.log>) ·
+    [Native replay](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/05-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/09-clippy.log>) ·
+    [Call evidence](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/11-call-gaps.json>) ·
+    [Recursive effects evidence](<D:/Aletheia-build/c-leaf-cursor-reads-20261202/12-recursive-gaps.json>)
+  - [x] Prove branch-local nonvolatile register saves in Win64 recursive
+    functions. Match full-width moves to the same fixed private or home
+    slot and check the saved register state through every return. Refuse
+    overlapping writes, a missing restore, and saves in a nested call's
+    home or stack argument area. The optimized `fibonacci_u32` and both
+    Hofstadter functions now render C in both symbol modes. The complete
+    recursive C bodies matched 2,424 native comparisons at `/Od` and
+    `/O2`, including the original functions' argument guards. Each
+    comparison checked RBX and RDI preservation with 64-bit canaries.
+    Frozen C coverage reaches 215/470 stripped and 217/470 with matching
+    PDBs. All 940 lifts and all prior C bodies match. First call refusals
+    fell from 110 to 107. The seven remaining recursive rows whose call
+    verification stopped all access memory through pointer arguments.
+    The CLI cases for read-only loops now check both the 15-byte finite
+    footprint and the 31-byte loop with an unknown extent. Both retain
+    their original pointer addresses.
+    The core library passed 1,576 tests with nine ignored. All 41 CLI
+    tests, 98 MSVC integration tests, and strict Clippy passed.
+    [CLI controls](<D:/Aletheia-build/c-conditional-home-saves-20261202/02-focused.log>) ·
+    [CLI suite](<D:/Aletheia-build/c-conditional-home-saves-20261202/04-cli.log>) ·
+    [Native replay](<D:/Aletheia-build/c-conditional-home-saves-20261202/05-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-conditional-home-saves-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-conditional-home-saves-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-conditional-home-saves-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-conditional-home-saves-20261202/09-clippy.log>) ·
+    [Call evidence](<D:/Aletheia-build/c-conditional-home-saves-20261202/11-call-gaps.json>) ·
+    [Nested stack-argument controls](<D:/Aletheia-build/c-conditional-home-saves-20261202/12-stack-argument-controls.json>)
+  - [x] Verify fixed pointer effects across recursive Win64 calls.
+    Reprove each component member against the previous round's effects
+    and publish its footprint only when every member verifies a stable
+    result. Call-site checks bind each footprint to an entry object.
+    The CLI controls cover a mutually recursive forwarder, a pointer
+    that advances on every call, and a pointer into the caller's frame.
+    The `/Od` and `/O2` builds of `ackermann_bounded` now render C with
+    a four-byte read/write effect on the original budget pointer.
+    Recompiled C matched 10,512 native return and memory comparisons,
+    including 128 guard-page cases. Frozen C coverage reached 217/470
+    stripped and 219/470 with matching PDBs. All 940 lifts and prior
+    C bodies match. Five recursive rows still stop at call verification.
+    All 43 CLI tests, 1,576 core tests, 98 MSVC integration tests, and
+    strict Clippy passed.
+    [Recursive CLI controls](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/02-focused.log>) ·
+    [CLI suite](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/04-cli.log>) ·
+    [Native replay](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/05-native.json>) ·
+    [Frozen sweep](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/06-corpus.log>) ·
+    [Core tests](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/07-core.log>) ·
+    [MSVC integration](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/08-msvc.log>) ·
+    [Clippy](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/09-clippy.log>) ·
+    [Call evidence](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/11-call-gaps.json>) ·
+    [Remaining recursive operands](<D:/Aletheia-build/c-recursive-fixed-objects-20261202/12-residual-recursion.json>)
   - [x] Follow exclusive full-width volatile register copies of a private
     stack address into a proven local call. Link every folded setup
     instruction to the C call. Verify a two-copy MSVC fixture and reject
@@ -3239,7 +4031,7 @@ and four packaged worker tests passed.
       [Native comparisons](<D:/Aletheia-build/c-closed-indirect-summary-20261129/native-recompile.log>) ·
       [Frozen preview audit](<D:/Aletheia-build/c-closed-indirect-summary-20261129/comparison.json>) ·
       [Retained C outputs](<D:/Aletheia-build/c-closed-indirect-summary-20261129/retained-c-comparison.json>)
-    - [ ] Preserve function boundaries at compiler-generated local tail
+    - [x] Preserve function boundaries at compiler-generated local tail
       jumps. Verify the target entry from executable metadata, matched
       symbols, or independent code references. Preserve Win64 tail argument
       setup and the return contract. Cover the `XXH32_digest` `/O2` jump to
@@ -3251,9 +4043,16 @@ and four packaged worker tests passed.
       both rebuild levels. The validator caught a changed target. Callee
       writes through pointer arguments and wrapper writes to a forwarded
       stack slot stay in Evidence. All 470 default audit rows and all 127
-      prior C projections match. `XXH32_digest` retains its 22 caller
-      instructions and tail reference in Evidence. Its helper has four
-      path-dependent reads of incoming RCX that the leaf proof refuses.
+      prior C projections match. At that checkpoint `XXH32_digest` retained
+      its 22 caller instructions and tail reference in Evidence. Later
+      bounded-read and shared-export proofs enabled C with and without a PDB.
+      The `51c9695` replay checked that every caller instruction remains
+      inside the frozen extent, the jump at `0x1148` stays within the caller,
+      and the jump at `0x1165` binds the separate helper at `0x1170` as a
+      read-only tail call. Both symbol modes emitted identical C. Native
+      streaming, native one-shot, and both C rebuilds matched 2,250 results.
+      [Current native replay](<D:/Aletheia-build/t04-current-tail-qualification-20261203/digest-native-replay.json>) ·
+      [Current stripped report](<D:/Aletheia-build/t04-current-tail-qualification-20261203/digest-default.json>) ·
       [Native recompile comparisons](<D:/Aletheia-build/c-proved-local-tail-20261129/native-comparison.log>) ·
       [Tail argument and replay tests](<D:/Aletheia-build/c-proved-local-tail-20261129/msvc-final.log>) ·
       [Default C comparison](<D:/Aletheia-build/c-proved-local-tail-20261129/retained-c-comparison.json>) ·
@@ -3313,6 +4112,44 @@ and four packaged worker tests passed.
       [Matched-PDB audit](<D:/Aletheia-build/c-bounded-call-reads-20261129/matched-pdb-audit.json>) ·
       [Shared file checks](<D:/Aletheia-build/c-bounded-call-reads-20261129/shared-apply.log>) ·
       [Shared core compile](<D:/Aletheia-build/c-bounded-call-reads-20261129/shared-check.log>)
+  - [x] Prove a bounded read-only helper with a matched nonvolatile save.
+      The footprint enumerates a five-bit length mask while the separate
+      Win64 save proof checks both accesses to the RBX home slot. Under
+      A1, caller-owned argument objects are separate from those saved bytes.
+      The proof retains the argument address and bounds the helper's 64-bit,
+      32-bit, and byte loads to the first 31 bytes of argument 2.
+      Optimized `XXH64_digest` emits identical C in both symbol modes,
+      with 65 caller instructions inside the frozen procedure and its
+      separate helper at `0x1730`. Both functions were recompiled together
+      at `/Od` and `/O2`. Their C matched 2,250 streaming digest results
+      and 960 helper comparisons at a guard page. At that checkpoint, the
+      one-shot `XXH64` entry still needed its caller frame proof.
+      The `XXH64_digest` gain was the only changed report in each 470-row
+      symbol mode. All prior C previews and all 1,496 pinned fixture
+      projections matched the previous build.
+      [Native replay](<D:/Aletheia-build/t04-bounded-saved-reads-20261203/native-replay.json>) ·
+      [Both symbol modes](<D:/Aletheia-build/t04-bounded-saved-reads-20261203/tail-reports.json>) ·
+      [Proof regressions](<D:/Aletheia-build/t04-bounded-saved-reads-20261203/focused.log>) ·
+      [Frozen corpus comparison](<D:/Aletheia-build/t04-bounded-saved-reads-20261203/ordinary-comparison.json>)
+  - [x] Follow RBP's reaching value when it is used in an address.
+      A full scalar definition replaces the incoming frame uncertainty.
+      Copies preserve the source provenance, frame-relative values retain
+      their offsets, and an unresolved incoming or restored RBP remains
+      conservative. The optimized one-shot `XXH64` now emits identical C
+      in both symbol modes and keeps all 92 instructions within its frozen
+      chunks. The caller and its rebuilt helper matched 2,100 one-shot native
+      comparisons at `/Od` and `/O2`, including 1,340 at a guard page.
+      The audits reached 259 of 470 stripped and 261 of 470 matched-PDB C
+      previews. All prior C and all 1,496 pinned fixture projections match.
+      Nine other optimized functions cleared frame recovery. Their next
+      refusals are five calls, three stack projections, and one unresolved
+      transfer. `inflate` remains in Evidence and now also reports a possible
+      stack alias. The frozen lifts match for every changed report.
+      [One-shot and helper replay](<D:/Aletheia-build/t04-rbp-frame-role-20261203/native-replay.json>) ·
+      [Tail proof](<D:/Aletheia-build/t04-rbp-frame-role-20261203/tail-reports.json>) ·
+      [Frozen corpus comparison](<D:/Aletheia-build/t04-rbp-frame-role-20261203/ordinary-comparison.json>) ·
+      [Frame report changes](<D:/Aletheia-build/t04-rbp-frame-role-20261203/frame-deltas.json>) ·
+      [Remaining refusals](<D:/Aletheia-build/t04-rbp-frame-role-20261203/next-frame-blockers.json>)
   - [x] Integrate C projection for guarded tables with register selectors.
       The lookup folds only when each read comes from the proved immutable
       table or remap, all in-range selectors have a case, and the dispatch
@@ -3734,8 +4571,8 @@ and four packaged worker tests passed.
       [Matched-PDB audit](<D:/Aletheia-build/c-division-call-proof-exact-20261129/matched-pdb-audit.json>)
   - [x] Use proved call liveness for safe hardware division in C previews.
       Hardware division can use the argument registers and clobbers of
-      fully recovered calls. The renderer still rejects unsupported call
-      effects, live undefined divide flags, and two live divide results.
+      fully recovered calls. This checkpoint required one live result
+      and dead divide flags.
       The isolated candidate reaches 155 of 470 C previews with `gcd_u64`
       at `/Od` as its only gain. Its rebuilt C and native DLL match an
       independent GCD implementation on 4,283 cases at each optimization
@@ -3753,6 +4590,750 @@ and four packaged worker tests passed.
       [Core tests](<D:/Aletheia-build/c-division-proved-call-liveness-exact-20261129/review-core-full.log>) ·
       [MSVC integration test](<D:/Aletheia-build/c-division-proved-call-liveness-exact-20261129/review-msvc.log>) ·
       [Independent review](<D:/Aletheia-build/claude-evidence/division-call-liveness-review/REVIEW.md>)
+  - [x] Render a proved hardware division with two live results.
+      Snapshot the dividend and divisor before writing either register
+      and emit the quotient and remainder at the native width. Reuse
+      the nonfaulting operand proof and require dead divide flags.
+      Five Win64 fixtures cover 32- and 64-bit signed and unsigned
+      division, including a guarded private stack divisor. Their
+      rebuilt C matched 11,344 native comparisons at `/Od` and `/O2`,
+      including result buffers and zero-divisor branches. The 32-bit
+      ASTs matched the lift on 1,536 generated inputs. The 64-bit
+      fixtures matched on 1,024 supplied inputs with writable result
+      buffers. Automatic validation reaches unmapped output pointers
+      in those 64-bit fixtures. All 940 lifts and previous C bodies match
+      across the frozen sweeps. The eight unguarded division rows stay
+      in Evidence in both symbol modes.
+      The C counts are 217/470 stripped and 219/470 with matching PDBs.
+      The 44 CLI, 1,576 core, and 98 MSVC integration tests passed,
+      along with strict Clippy.
+      [CLI controls](<D:/Aletheia-build/c-dual-hardware-division-20261202/02-focused.log>) ·
+      [Direct and recursive call controls](<D:/Aletheia-build/c-dual-hardware-division-20261202/03-call-effects.log>) ·
+      [CLI suite](<D:/Aletheia-build/c-dual-hardware-division-20261202/04-cli.log>) ·
+      [Native replay](<D:/Aletheia-build/c-dual-hardware-division-20261202/05-native.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-dual-hardware-division-20261202/06-corpus.log>) ·
+      [Core tests](<D:/Aletheia-build/c-dual-hardware-division-20261202/07-core.log>) ·
+      [MSVC integration](<D:/Aletheia-build/c-dual-hardware-division-20261202/08-msvc.log>) ·
+      [Clippy](<D:/Aletheia-build/c-dual-hardware-division-20261202/09-clippy.log>) ·
+      [Unguarded division inventory](<D:/Aletheia-build/c-dual-hardware-division-20261202/11-unguarded-divisions.json>) ·
+      [AST validation](<D:/Aletheia-build/c-dual-hardware-division-20261202/12-ast-qualification.json>) ·
+      [AST output-pointer controls](<D:/Aletheia-build/c-dual-hardware-division-20261202/13-ast-pointer-controls.json>) ·
+      [AST validation with supplied buffers](<D:/Aletheia-build/c-dual-hardware-division-20261202/14-ast-supplied.log>)
+  - [x] Preserve Win64 divide faults in C previews.
+      Admit 32- and 64-bit DIV and IDIV with a proved zero or sign-extended
+      high half and a register or initialized private stack divisor. The
+      preview checks the captured operands before computing any live results.
+      The [Win64 runtime hook](../rust/aletheia-core/runtime/divide_error.asm)
+      reproduces the native divide-by-zero and signed overflow exception
+      codes, including divisions whose results are both dead. Windows
+      exception-handler functions still use Evidence.
+      The rebuilt C matched 12,240 native comparisons at `/Od` and `/O2`,
+      including 200 divide-by-zero and 16 signed-overflow cases. An
+      ordering fixture checks which stores took effect before each fault.
+      The frozen sweep gained all four optimized musl division rows in
+      both symbol modes. C previews rose to 221/470 stripped and 223/470
+      with matching PDBs, with all 940 lifts and previous C bodies unchanged.
+      The targeted frozen scorer validated all 426 planned cases in each
+      symbol mode with both C optimization levels.
+      The unoptimized 32-bit rows still need stack aggregate recovery.
+      The unoptimized 64-bit rows first refuse the `rep movsb` copy.
+      [Native comparisons](<D:/Aletheia-build/c-checked-hardware-division-20261202/05-native.json>) ·
+      [Stripped sweep](<D:/Aletheia-build/c-checked-hardware-division-20261202/04-stripped.json>) ·
+      [Matching-PDB sweep](<D:/Aletheia-build/c-checked-hardware-division-20261202/04-matching-pdb.json>) ·
+      [Targeted scorer](<D:/Aletheia-build/c-checked-hardware-division-20261202/07-score.log>)
+  - [x] Reassemble wide reads from adjacent private Win64 stack fields.
+      A wide read can use the same C locals as its component stores when
+      whole, disjoint fields cover every byte. Each field must be initialized
+      on every path to the read. C assembles the value in little-endian order
+      from the current field values. The controls cover mixed field widths,
+      reordered writes, a conditional overwrite, and refusal for missing
+      initialization, overlapping writes, and escaped frame addresses.
+      The rebuilt C matched 16,136 native comparisons including 88 divide
+      exceptions. The frozen sweep gained `musl_div`, `musl_ldiv`, and
+      `array_min_max` at `/Od` in both symbol modes. It reached 224/470
+      stripped and 226/470 with matching PDBs. All 940 lifts and all prior
+      C bodies matched. All 274 frozen cases for the three new functions
+      passed the targeted scorer at both rebuild levels in each symbol
+      mode. The unoptimized 64-bit division routines still need a proof
+      for their `rep movsb` copy.
+      [CLI controls](<D:/Aletheia-build/c-joined-stack-fields-20261202/01-focused.log>) ·
+      [Native replay](<D:/Aletheia-build/c-joined-stack-fields-20261202/03-native.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-joined-stack-fields-20261202/04-frozen.log>) ·
+      [Targeted scorer](<D:/Aletheia-build/c-joined-stack-fields-20261202/05-score.log>) ·
+      [Repeated byte copy inventory](<D:/Aletheia-build/c-joined-stack-fields-20261202/09-repeat-byte-inventory.json>)
+  - [x] Project fixed forward `rep movsb` copies from private Win64 locals.
+      Prove a fixed byte count, initialized source fields, a destination
+      rooted in an entry argument, and dead count and pointer results. The
+      renderer preserves the byte store order. It proves the direction from
+      `cld` on every path or from the Win64 clear-at-return convention for
+      a direction-preserving leaf with a straight exit. Home-space
+      save/restore inference now requires a matching pair for one register.
+      [Win64 ABI](https://learn.microsoft.com/en-us/cpp/build/x64-software-conventions#register-volatility-and-preservation)
+      The rebuilt C matched 17,822 native comparisons, including 238 page
+      faults with exact written prefixes and 88 divide faults. The frozen
+      sweep gained `rect_intersect`, `musl_lldiv`, and `musl_imaxdiv` at
+      `/Od` in both symbol modes. It reached 227/470 stripped and 229/470
+      with matching PDBs. All 940 lifts and previous C bodies matched.
+      The targeted scorer validated all 300 planned cases for the three
+      new functions in each symbol mode at both rebuild levels.
+      `map_iter_` has an unproved four-byte gap in the source span.
+      `musl_hsearch` copies from an entry object into the frame.
+      [CLI controls](<D:/Aletheia-build/c-repeat-stack-copy-20261202/02-focused.log>) ·
+      [Native replay](<D:/Aletheia-build/c-repeat-stack-copy-20261202/03-native.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-repeat-stack-copy-20261202/04-frozen.log>) ·
+      [Targeted scorer](<D:/Aletheia-build/c-repeat-stack-copy-20261202/09-score.log>) ·
+      [Remaining copy sites](<D:/Aletheia-build/c-repeat-stack-copy-20261202/10-remaining-movsb.json>)
+  - [x] Carry mapped image data effects through proved Win64 local calls.
+      Close direct RIP-relative accesses within one mapped data section and
+      indexed reads from file-backed read-only data when the base comes from
+      a proved RIP-relative LEA and the index bounds hold after rebasing.
+      Require writable data for stores and exclude loader-owned import slots.
+      Preserve image effects through nested and recursive summaries. Image
+      writes invalidate caller pointee assumptions and prevent stack-cookie
+      elision across the call.
+      The frozen sweep gained `crc32_combine64` and `crc32_combine_gen64`
+      at `/Od` and `/O2` in both symbol modes, reaching 231/470 stripped and
+      233/470 with matching PDBs. All 940 lifts and existing C bodies matched.
+      Recompiling the `/Od` previews with MSVC `/Od` and `/O2` matched native
+      returns and writable image state in all 928 comparisons. Recompiling
+      the complete `/O2` call chains requires the optimized helper's live
+      shift flags for the loop latch. The optimized `musl_srand48` callee
+      gained a proved image read/write effect. Its caller needed a
+      separate home-space projection for the six-byte seed object.
+      [Frozen sweep](<D:/Aletheia-build/c-local-call-effects-20261202/final/04-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-local-call-effects-20261202/image-replay-l6ey_5xu/results.json>)
+  - [x] Recover adjacent zero branches after a Win64 arithmetic right shift.
+      Use the exact W32 or W64 result of `sar` by one for the following
+      sole-predecessor `je` or `jne`. The renderer requires ZF to be the
+      only live flag. Tests cover signed boundaries, high input bits for
+      W32, loop termination, and refusal for other counts, flags, and an
+      intervening write through a coalesced register.
+      This closes the optimized `x2nmodp` loop latch. The complete emitted
+      call chains for `crc32_combine64` and `crc32_combine_gen64` now
+      recompile at `/Od` and `/O2` from both frozen build levels and both
+      symbol modes. All 1,856 native comparisons matched. The frozen
+      preview counts remain 231/470 stripped and 233/470 with matching
+      PDBs. All 940 lifts and prior C bodies matched.
+      [Native replay](<D:/Aletheia-build/c-local-call-effects-20261202/image-replay-c8u1au2u/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-shift-zero-branch-20261202/final/05-frozen.log>)
+  - [x] Project fixed read-only call buffers in Win64 register home space.
+      Require the full object to lie at entry RSP offsets `[8, 40)`, outside
+      the outgoing area reserved for the callee, with every byte written on every
+      reaching path. Use the existing relocatable-pointer proof and a
+      returning call. Keep the home buffer distinct from a below-entry
+      local at the same absolute offset. CLI controls exercise skipped
+      and missing stores, the incoming-argument boundary, and a writer
+      whose buffer remains valid below the entry stack pointer.
+      The frozen `/O2` `musl_srand48` call chain recompiles and matches
+      native state in all 360 comparisons with both PDB modes and both
+      C compiler optimization levels. Coverage reached 232/470 stripped
+      and 234/470 with matching PDBs. All 940 lifts and prior C bodies
+      matched. The `/Od` helper required a separate fixed-size `memcpy`
+      proof to preserve disjoint stack spills and compose through local calls.
+      [Native replay](<D:/Aletheia-build/c-home-call-buffer-20261202/seed-replay-ynhqhvah/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-home-call-buffer-20261202/05-frozen.log>) ·
+      [Copy-effect inventory](<D:/Aletheia-build/c-home-call-buffer-20261202/od-copy-follow-on.json>)
+  - [x] Preserve disjoint Win64 spills across fixed CRT copies into image data.
+      Bind the catalogued CRT routine and prove the full destination and
+      fixed byte count from relocated image operands and reaching integer
+      definitions. Reads can come from mapped image data or a proved entry
+      object. Rule out writes to the import binding along the reaching CFG
+      paths and retain the original copy hook. The verified linear helper
+      summary follows entry pointers through full-width private home spills
+      and retains their bounded read effects when composing the caller.
+      Both `/Od` `musl_seed48` and `musl_srand48` reach C in both symbol
+      modes. Rebuilt C matched native execution in 628 comparisons, including
+      ordered copy spans, the writable image, and the returned image RVA.
+      The frozen sweep reached 234/470 stripped and 236/470 with matching
+      PDBs, with all 940 lifts and existing C bodies preserved.
+      [Native replay](<D:/Aletheia-build/c-bounded-copy-20261202/copy-replay-y4i4a94g/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-bounded-copy-20261202/final/05-frozen.log>)
+  - [x] Preserve private Win64 spills across proved CRT rotate thunks.
+      Carry the verified `_rotl` and `_rotl64` sites into reaching stack
+      definitions. A spill must lie entirely outside the callee's 32-byte
+      home area. The proof refuses an unchecked pointer write that could
+      change the import slot. Tests cover an outgoing home slot, a different
+      DLL, and a different IAT slot.
+      On the frozen `/Od` xxHash build, `XXH32_digest` passes its accumulator
+      call and next stops at `XXH32_finalize` in both PDB modes. `XXH64_digest`
+      still stops at its accumulator call. The helper C matched native
+      execution in 336 comparisons. Coverage stayed at 234/470 stripped and
+      236/470 with matching PDBs, with all 940 lifts and existing C bodies
+      preserved.
+      [Digest replay](<D:/Aletheia-build/c-rotate-spills-20261202/digest-replay-1m_p8787/results.json>) ·
+      [Helper replay](<D:/Aletheia-build/c-rotate-spills-20261202/digest-replay-7yz8b2ay/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-rotate-spills-20261202/05-frozen.log>)
+  - [x] Compose fixed Win64 call effects on mapped image arguments.
+      Start from a verified RIP-relative data address and follow full-width
+      register copies and immediate address adjustments to the call. Keep
+      each finite callee footprint inside one mapped section, with writes
+      confined to writable data outside loader-owned slots. Incomplete
+      import walks block the write proof. Summaries carry these accesses
+      as image effects and retain the separate bounds on entry objects.
+      The `/Od` `musl_lrand48` and `musl_mrand48` builds now emit C in both
+      PDB modes. The native oracle matched the emitted code's returns and
+      writable image in 2,240 newly covered cases and 2,240 optimized
+      control cases across both PDB modes and both C rebuild levels.
+      The frozen sweep reached 236/470 stripped and 238/470 with matching
+      PDBs. All 940 lifts and previous C bodies matched, and first call
+      refusals dropped from 101 to 99 in each mode.
+      [Native replay](<D:/Aletheia-build/c-mapped-local-args-replay-20261202/candidate-replay-9yh3rj_j/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-mapped-local-args-20261202/05-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-mapped-local-args-20261202/01-tests.log>)
+  - [x] Compose read-only Win64 cursor and sentinel calls on entry pointers.
+      Require the same full-width entry pointer on every path to a dynamic
+      child read. Carry its read effect through nested calls without a finite
+      span or permission to relocate the pointer. Preserve initialized spills
+      above the outgoing home area and require the composed cursor proof to
+      remain read-only. The controls cover shifted and truncated inputs,
+      pointees, frame pointers, mixed roots, and unsafe spill reads.
+      Frozen `/O2` `musl_strchr` emits C in both symbol modes. Recompiled
+      `strchr`, `strchrnul`, and `strlen` matched native behavior in 576
+      comparisons, including exact pointer offsets, intact input bytes, and
+      guard-page layouts. Coverage reaches 237/470 stripped and 239/470 with
+      matching PDBs. All 940 lifts and previous C bodies matched. First call
+      refusals fell from 99 to 97 in each mode. `/Od` `musl_strchr` now has a
+      closed call summary and still needs a stack-projection proof for the
+      spilled result. Both `strndup` variants and `/Od` `strlcat` also pass
+      their first string-read calls and still stop at later calls.
+      [Native replay](<D:/Aletheia-build/c-strchr-replay-20261202/6391d4d1495c7a4d/O2/evidence.json>) ·
+      [Spill controls](<D:/Aletheia-build/c-read-only-cursor-calls-20261202/spill-controls/evidence.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-read-only-cursor-calls-20261202/05-frozen.log>)
+  - [x] Read through a Win64 local return pointer after an exact private spill.
+      Bind full-width register copies and a unique reaching stack store to
+      the modeled RAX result of a closed local call. Require the load and
+      store to cover the same private slot and rule out frame address
+      escape. Check intervening writes against the tracked stack operands
+      and preserve the slot across proved calls only above their home area.
+      The regression rejects partial overwrites, alternative reaching
+      stores, outgoing home slots, and unaccounted writes.
+      Frozen `/Od` `musl_strchr` now emits C in both symbol modes. Its full
+      three-function chain and the existing `/O2` chain passed 1,152 native
+      comparisons across both symbol modes and C rebuild levels, including
+      guard pages and exact return offsets. Coverage reaches 238/470 stripped
+      and 240/470 with matching PDBs. All 940 lifts and existing C bodies
+      matched. Core, CLI, native MSVC, strict Clippy, and workspace format
+      checks passed with the formatting-only repair to `call_effects.rs`.
+      [Native replay](<D:/Aletheia-build/c-strchr-replay-20261202/47efa005317d8b9a/both/evidence.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-spilled-local-results-20261202/05-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-spilled-local-results-20261202/01-tests.log>)
+  - [x] Retry acyclic Win64 call summaries after proved predicate reduction.
+      Rebuild the callee's frame and call facts from the reduced IR. Match
+      each surviving call against its complete original instruction before
+      reusing its target binding. Keep the original lifted instructions and
+      nested call records for reporting. The tests preserve the exact import
+      source, thunk, and slot, and refuse live or input-dependent paths,
+      mismatched import bindings, and unproved upper result bits.
+      Frozen `/Od` `XXH64_digest` now proves its accumulator reads 32 bytes
+      at the input object and advances to the finalizer at RVA `0x1825` in
+      both symbol modes. `XXH64_update` still stops at its existing call.
+      Recompiled accumulator helpers matched 336 native comparisons. The
+      frozen sweep preserved all 940 lifts and existing C bodies at 238/470
+      stripped and 240/470 with matching PDBs.
+      [Call evidence](<D:/Aletheia-build/c-nested-predicate-summaries-20261202/06-xxh64-edges.json>) ·
+      [Native helper replay](<D:/Aletheia-build/c-rotate-spills-20261202/digest-replay-mp3a8kxm/results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-nested-predicate-summaries-20261202/05-frozen.log>)
+  - [x] Compose runtime-sized Win64 buffer copies through local calls.
+      Trace each byte cursor to an exact entry pointer and keep the machine's
+      runtime copy count, access order, and fault behavior. Apply the existing
+      Win64 frame model that separates entry objects from private slots. Bind the
+      verified CRT `memcpy` wrapper through a read-only import slot with
+      one loader write and no overlapping relocation. Preserve the precise
+      forwarder signature when it proves a copy into a fixed private buffer.
+      Refuse indirect calls to runtime-sized writers and later calls whose
+      target could depend on memory changed by a writer.
+      Both frozen `mempcpy` builds and `/Od` `memmove` and `strcpy` now emit
+      C, reaching 242/470 stripped and 244/470 with matching PDBs. The sweep
+      preserved 940 lifts and every previous C body. Recompiled C matched
+      3,264 native comparisons, including guard pages, exact copy spans,
+      overlapping `memmove` buffers, and the `strcpy` terminator.
+      [Frozen sweep](<D:/Aletheia-build/c-direct-copy-release-20261202/05-frozen.log>) ·
+      [Mempcpy replay](<D:/Aletheia-build/c-direct-copy-release-20261202/06-mempcpy-native.log>) ·
+      [Memmove replay](<D:/Aletheia-build/c-direct-copy-release-20261202/08-memmove-native.log>) ·
+      [Strcpy replay](<D:/Aletheia-build/c-direct-copy-release-20261202/09-strcpy-native.log>)
+  - [x] Recover the optimized Win64 copy paths across a composed tail call.
+      Apply the existing integer call graph proof to the independently
+      decoded tail target. Require a restored caller stack, an intact return
+      slot, and stable target code and bindings. For the inline copy loops,
+      prove a positive full-width entry count, a one-byte step per iteration,
+      and the invariant `src - dst` address adjustment. The C preview keeps
+      the original branch, byte access order, and `memcpy` wrapper target.
+      Frozen `/O2` `musl_memmove` now emits C in both symbol modes, reaching
+      243/470 stripped and 245/470 with matching PDBs. The sweep preserved
+      all 940 lifts and every previous C body. Recompiled C matched 736
+      native comparisons across both rebuild levels, including forward and
+      backward overlap, shared disjoint spans, and guard pages. The emitted
+      C still has two `goto` statements.
+      [Frozen sweep](<D:/Aletheia-build/c-counted-tail-copy-final-20261202/05-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-composed-tail-20261202/dd389512a82a14a4/evidence.json>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-counted-tail-copy-final-20261202/01-tests.log>)
+  - [x] Structure C branches around a verified native tail return.
+      After the C call plan binds the tail target, reuse the conditional-arm
+      proof with the original native branch and entry evidence. The renderer
+      keeps edge actions in their original arms and selects the structured
+      tree only after AST, source-mapping, and C projection checks pass.
+      Optimized `musl_memmove` drops from two gotos to zero in each symbol
+      mode. The frozen sweep matches all 940 lifts and frame reports, with
+      all other C text reproduced. C coverage stays at 243/470 stripped
+      and 245/470 with matching PDBs. Both recompilation levels matched
+      736 native comparisons. Reversing the first guard in a scratch C
+      build was detected on the destination bytes.
+      [Frozen sweep](<D:/Aletheia-build/c-tail-conditionals-20261202/05-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-composed-tail-20261202/cd0596bc50696a6f/evidence.json>) ·
+      [Branch mutation](<D:/Aletheia-build/c-tail-conditionals-20261202/09-native-mutation.log>)
+  - [x] Carry optimized NUL-terminated copy effects through local calls.
+      Share the affine byte-address proof between the C renderer and
+      local call summaries. Verify the leading copy and its NUL test, the
+      full-width `src - dst` difference, and the exact byte stored before
+      each loop test. Keep the pointer extents unbounded and preserve the
+      original byte access order and pointer values.
+      Frozen `/O2` `musl_strcpy` now emits C through `__stpcpy` in both
+      symbol modes. Coverage is 244/470 stripped and 246/470 with matching
+      PDBs, with all 940 lifts and prior C bodies reproduced. `/O2`
+      `musl_strcat` now proves both local calls and stops at stack projection.
+      The optimized copy and helper matched 1,008 native comparisons plus
+      416 shared-buffer comparisons. The unoptimized recheck matched all
+      1,008 comparisons. The replay checks the whole destination and the
+      distinct return pointers of `strcpy` and `__stpcpy`.
+      [Frozen sweep](<D:/Aletheia-build/c-affine-string-copy-20261202/05-frozen.log>) ·
+      [Optimized native replay](<D:/Aletheia-build/c-affine-string-copy-20261202/06-strcpy-o2-native.log>) ·
+      [Unoptimized native replay](<D:/Aletheia-build/c-affine-string-copy-20261202/08-strcpy-od-native.log>) ·
+      [Shared-buffer replay](<D:/Aletheia-build/c-affine-string-copy-20261202/shared-buffers.json>)
+  - [x] Preserve entry-buffer provenance through exact NUL offsets.
+      A verified byte scan records which input supplies its full-width
+      length result. Follow that precise call result into `ADD` or `LEA`
+      and check that the base is the same entry buffer, including when it
+      is reloaded from a preserved home slot. Use the proof for rendering
+      and composing the next copy call, with stable read-only code.
+      Both frozen `musl_strcat` builds now emit C, for 246/470 stripped
+      and 248/470 with matching PDBs. The sweep reproduced all 940 lifts
+      and prior C bodies. The root and its three emitted helpers matched
+      912 native comparisons across both build and recompilation levels,
+      including 456 guard-page comparisons. The regression refuses a
+      different base, scaled or truncated sums, a clobbered offset register,
+      an altered scan result, and writable code.
+      [Frozen sweep](<D:/Aletheia-build/c-string-append-20261202/05-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-string-append-20261202/da0abf52de0aca1b/evidence.json>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-string-append-20261202/01-tests.log>)
+  - [x] Recover guarded byte accesses at the end of an entry buffer.
+      Require a full-width index no greater than the original entry count
+      and a lower bound at least as large as the negative displacement.
+      Preserve the exact byte operand and its order in C, including when
+      an ADD computes the indexed address or private slots hold the inputs.
+      Refuse opaque writes in the guarded path and drop spilled bounds at
+      absolute stores. The fixture covers stale guards, partial-width
+      checks and address calculations, and off-by-one and wider accesses.
+      Replay checked 1,056 native comparisons at both MSVC rebuild
+      levels, including 528 guard-page comparisons. The frozen sweep
+      reproduced all 940 lifts and all previous C bodies. Coverage is
+      246/470 stripped and 248/470 with matching PDBs.
+      [Frozen sweep](<D:/Aletheia-build/c-end-indexed-bytes-20261202/05-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-end-indexed-bytes-20261202/fixture-native.json>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-end-indexed-bytes-20261202/01-tests.log>)
+  - [x] Prove returning Win64 CRT fills over an aligned entry-buffer span.
+      Bind the same full-width masked offset to the destination adjustment
+      and the count subtraction. Require a dominating unsigned length check,
+      exact rounding mask, Win64 home space, a read-only code mapping, and a
+      unique read-only CRT import slot. Keep the original byte stores and
+      call in C, and track the fill as a write through the entry buffer.
+      The regression covers the guard, the mask, mismatched offsets,
+      writable slots, and call ordering. Optimized `musl_memset` now emits C
+      in both symbol modes. Both MSVC rebuild levels matched 5,328 native
+      comparisons, including 2,664 guard-page comparisons and all four
+      destination alignments. The audit preserved all 940 lifts and all
+      prior C bodies. Coverage is 247/470 stripped and 249/470 with
+      matching PDBs. Three positive controls and eight input mutations
+      verified the proof on copies of the frozen DLL.
+      [Frozen sweep](<D:/Aletheia-build/c-aligned-crt-fill-20261202/05-frozen.log>) ·
+      [Native replay](<D:/Aletheia-build/c-aligned-crt-fill-20261202/memset-native.json>) ·
+      [Static controls](<D:/Aletheia-build/c-aligned-crt-fill-20261202/static-controls.json>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-aligned-crt-fill-20261202/01-tests.log>)
+  - [x] Recover counted byte-fill loops that spill the cursor and count.
+      Prove that the setup derives both W64 spills from the same bounded
+      adjustment and that the guarded count cannot underflow. The loop
+      checks the live count before one exact byte store, then advances
+      the cursor and decrements the count through disjoint private slots.
+      Unoptimized `musl_memset` now emits C in both symbol modes. Both MSVC
+      rebuild levels matched 5,328 native comparisons, including 2,664
+      guard-page comparisons across all four destination alignments. The
+      emitted C trace matched all 4,206,624 decoded store addresses and
+      byte values in order. The frozen audit preserved all 940 lifts and
+      prior C bodies. Coverage is 248/470 stripped and 250/470 with
+      matching PDBs.
+      [Frozen sweep](<D:/Aletheia-build/c-spilled-byte-fill-20261202/05-frozen.log>) ·
+      [Native replay and store trace](<D:/Aletheia-build/c-spilled-byte-fill-20261202/memset-native.json>) ·
+      [Static controls](<D:/Aletheia-build/c-spilled-byte-fill-20261202/static-controls.json>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-spilled-byte-fill-20261202/01-tests.log>)
+  - [x] Compose guarded byte-fill effects through direct Win64 calls.
+      Keep exact fields recovered by the guarded stack walk. Carry
+      indexed bytes and the counted loop as writes through the original
+      entry buffer, with no finite size or relocation permission. The
+      closed leaf requires stable read-only code and exact typed operands.
+      Unoptimized `musl_bzero` now emits C using the closed `musl_memset`
+      summary in both symbol modes. MSVC /Od and /O2 rebuilds agreed on
+      1,232 native comparisons, including 616 guard-page comparisons.
+      The C replay verified each call's destination, zero fill, and
+      count, along with 742,704 byte stores. Static controls reject
+      writable code, corrupted loop guards, and private caller storage
+      passed to the non-relocatable pointer.
+      The frozen sweep preserved all 940 lifts and all prior C bodies.
+      Coverage is 249/470 stripped and 251/470 with matching PDBs. The
+      stripped ranking records 85 first call refusals, 71 stack projection
+      refusals, and 29 partial frames for the next batches.
+      [Frozen sweep](<D:/Aletheia-build/c-guarded-fill-summary-20261202/05-frozen.log>) ·
+      [Call and store replay](<D:/Aletheia-build/c-guarded-fill-summary-20261202/bzero-native.json>) ·
+      [Static controls](<D:/Aletheia-build/c-guarded-fill-summary-20261202/static-controls.json>) ·
+      [Blocker ranking](<D:/Aletheia-build/c-guarded-fill-summary-20261202/blocker-ranking.json>)
+  - [x] Recover the indexed Win64 stack table in optimized `musl_strspn`
+      and `musl_strcspn`. Logical right shifts preserve the known unsigned
+      input bounds. An indexed LEA carries the register value sampled when
+      it executed, and each later access must fit in the active frame at
+      its own instruction. A regression checks index overwrites before and
+      after the LEA and a read after stack release.
+      Both frozen `/O2` functions now recover all three 64-bit table
+      transfers in entry-RSP offsets `[-40, -8)`. The first C refusals
+      advance to zeroing XMM0 for `strspn` and the table fill call for
+      `strcspn`. The latter still has a separate unwind conflict.
+      The `/Od` builds still need quotient and spill bounds.
+      The frozen sweep preserved all 940 lifts and all prior C output.
+      The number of first partial-frame refusals fell from 29 to 27 in
+      both symbol modes.
+      [Pinned span reports](<D:/Aletheia-build/c-bounded-stack-tables-20261202/optimized-spans.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-bounded-stack-tables-20261202/05-frozen.log>) ·
+      [Core tests](<D:/Aletheia-build/c-bounded-stack-tables-20261202/02-core-lib.log>) ·
+      [CLI and MSVC tests](<D:/Aletheia-build/c-bounded-stack-tables-20261202/03-cli-msvc.log>)
+  - [x] Match grouped MSVC unwind saves at the final stack allocation.
+      The prologue proof binds each entry home slot to a distinct
+      nonvolatile register and keeps the encoded unwind offsets. It
+      checks the intervening pushes and leaves RSP out of the saved
+      register set. All 48 affected optimized functions now match in
+      both symbol modes, including `musl_strcspn`. At 264 instruction
+      positions, the Windows unwinder recovered the expected caller
+      state and the same save locations. The frozen sweep preserved
+      all 940 lifts and all prior C output. `musl_strcspn` still needs
+      the table initialization call in its C preview.
+      [Windows unwind replay](<D:/Aletheia-build/c-grouped-unwind-saves-20261202/native-grouped-unwind.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-grouped-unwind-saves-20261202/05-frozen.log>) ·
+      [Core tests](<D:/Aletheia-build/c-grouped-unwind-saves-20261202/04-core-lib.log>) ·
+      [CLI and MSVC tests](<D:/Aletheia-build/c-grouped-unwind-saves-20261202/06-cli-msvc.log>)
+  - [x] Project captured indexed stack addresses into a private C buffer.
+      The C renderer keeps the address as evaluated at the LEA. It
+      binds each later dereference to that definition and the same
+      buffer. A control-flow check rejects any observable pointer use,
+      including returning it or storing it as data. The existing
+      per-byte initialization proof still gates reads.
+      A native fixture overwrites the index after the LEA and reads and
+      modifies the selected element. The exact C preview matched 4,096
+      inputs at each MSVC rebuild level, /Od and /O2. Both pointer-escape
+      mutations stay in Evidence. The frozen sweep preserved all 940
+      lifts and all prior C output. The optimized string-span functions
+      still need their vector or call-based initialization modeled.
+      [Native replay](<D:/Aletheia-build/c-captured-stack-lea-20261202/native-results.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-captured-stack-lea-20261202/05-frozen.log>) ·
+      [Core tests](<D:/Aletheia-build/c-captured-stack-lea-20261202/03-core-lib.log>) ·
+      [CLI and MSVC tests](<D:/Aletheia-build/c-captured-stack-lea-20261202/06-cli-msvc.log>)
+  - [x] Preview optimized `musl_strspn` with a matching PDB.
+      The C renderer proves the full XMM value is zero on every path
+      to each private 16-byte stack store. Aligned stores require a
+      matching Win64 stack address. The two scalar C stores initialize
+      the same bytes, and the buffered cursor proof retains each
+      original input load. XMM0 zeroing requires a matched integer
+      return declaration because XMM0 can otherwise carry an ABI
+      result. The stripped function and the mismatched-PDB control stay
+      in Evidence.
+      Native replay matched all 80 frozen inputs and 1,278 controls at
+      both ends of read-only pages at each C rebuild level, /Od and /O2.
+      C coverage is 249/470 stripped and 252/470 with matching PDBs.
+      All 940 lifts and all prior C bodies are unchanged.
+      [Native guard-page replay](<D:/Aletheia-build/c-private-zero-stores-20261202/native-strspn.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-private-zero-stores-20261202/09-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-private-zero-stores-20261202/05-core-cli-tests.log>) ·
+      [MSVC integration tests](<D:/Aletheia-build/c-private-zero-stores-20261202/06-msvc.log>)
+  - [x] Recover bounded Win64 stack-table indexes through unsigned division and spills.
+      The range proof tracks a constant positive divisor and a zero dividend
+      high half. A reloaded index inherits the bounds from its exact
+      reaching store. Overlapping or unresolved writes, unproved calls,
+      and reclaimed frame storage stop the spill proof.
+      Both frozen `/Od` musl string-span functions now recover all three
+      accesses to their 32-byte private tables in both symbol modes.
+      The C renderer reaches `REP STOSB` in `strspn` and call-based
+      stack initialization in `strcspn`. Optimized `rotate_buffer_left`
+      also reaches stack projection with a complete frame.
+      A separate MASM fixture exercises
+      the full C path and matches the original for 4,096 inputs at each
+      rebuild level, `/Od` and `/O2`. The frozen sweep preserves all 940
+      lifts and every previous C body. Coverage remains 249/470 stripped
+      and 252/470 with matching PDBs.
+      [Frozen spans](<D:/Aletheia-build/c-divide-spill-index-20261203/03-spans.log>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-divide-spill-index-20261203/04-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-divide-spill-index-20261203/05-core-cli.log>) ·
+      [Native replay](<D:/Aletheia-build/c-divide-spill-index-20261203/native-results.json>)
+  - [x] Preview unoptimized `musl_strspn` with bounded private `REP STOSB`.
+      The preview proves a fixed byte and count, an active private destination,
+      and dead register results. The direction proof uses a dominating
+      `CLD` or the clear-DF normal-return convention for a closed leaf that
+      preserves DF. The byte-initialization proof tracks the exact fill.
+      Confined fills and indexed writes preserve pointer spills outside
+      their write ranges. A one-byte overlap invalidates the spill.
+      [Win64 ABI](https://learn.microsoft.com/en-us/cpp/build/x64-software-conventions#register-volatility-and-preservation)
+
+      The stripped and matching-PDB previews emit identical C. Recompiling
+      at `/Od` and `/O2` matched native execution on 5,432 comparisons,
+      including both ends of read-only input pages. A separate odd-length
+      nonzero fixture matched on 8,192 comparisons. All 940 lifts and
+      prior C bodies are unchanged. The frozen sweep reached 250/470
+      stripped and 253/470 with matching PDBs.
+      [Native string replay](<D:/Aletheia-build/c-private-repeat-fill-20261203/native-strspn.json>) ·
+      [Native nonzero fill replay](<D:/Aletheia-build/c-private-repeat-fill-20261203/native-nonzero-fixture.json>) ·
+      [Adjacent spill](<D:/Aletheia-build/c-private-repeat-fill-20261203/adjacent.json>) ·
+      [Overlapping spill](<D:/Aletheia-build/c-private-repeat-fill-20261203/overlap.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-private-repeat-fill-20261203/03-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-private-repeat-fill-20261203/05-core-cli.log>) ·
+      [MSVC integration tests](<D:/Aletheia-build/c-private-repeat-fill-20261203/06-msvc.log>)
+  - [x] Preview unoptimized `musl_strcspn` through its local table initializer.
+      At a direct call with a fixed byte and count, the callee proof keeps
+      the destination and frame addresses symbolic. It checks every
+      relevant destination alignment, writes exactly the proved extent,
+      and returns the original destination. The renderer folds the
+      call when its result is dead and the full extent belongs to the
+      caller's active private frame. The stack proof invalidates the
+      call's Win64 home area and the exact write span.
+
+      The stripped and matching-PDB previews agree. The rebuilt C,
+      including both generated string helpers, matched native execution
+      on 5,440 comparisons at the ends of read-only input pages.
+      An independent test of the pinned native fill covered all 16
+      low-bit alignment classes and counts from 1 to 64 in 3,072
+      comparisons with canaries. The frozen sweep preserves all 940 lifts
+      and prior C bodies, with 251/470 stripped and 254/470 with matching PDBs.
+      [Native string replay](<D:/Aletheia-build/c-local-private-fill-20261203/native-strcspn.json>) ·
+      [Native fill alignments](<D:/Aletheia-build/c-local-private-fill-20261203/native-fill-residues.json>) ·
+      [Frozen sweep](<D:/Aletheia-build/c-local-private-fill-20261203/06-frozen.log>) ·
+      [Core and CLI tests](<D:/Aletheia-build/c-local-private-fill-20261203/08-core-cli.log>) ·
+      [MSVC integration tests](<D:/Aletheia-build/c-local-private-fill-20261203/09-msvc.log>)
+  - [x] Compose read-only Win64 callees with initialized private lookup tables.
+      Call analysis and C projection share the byte-initialization walk.
+      The call proof checks the exact private ranges of indexed reads, local
+      fills, and stack writes. A materialized address must stay private.
+      Register-count shifts account for CL and the flags retained when the
+      count is zero. Exact fill ranges exclude outgoing home and saved lanes.
+
+      Both symbol modes qualify six read-only calls into unoptimized musl
+      string-span helpers. The four frozen callers advance to stack
+      projection at the dereference of a derived pointer. Frozen C preview
+      totals are 262/470 stripped and 264/470 with matching PDBs. All 940
+      lifts and prior C bodies match.
+
+      A wrapper using both span helpers emits C. Recompiling it with all four
+      generated callees matched 11,512 native comparisons in both symbol modes
+      and at both MSVC rebuild levels. Eight modified callees lose their
+      proofs. The fixture sweep gains 12 C previews across 1,496 exports.
+      Their recompiled code matched 188,480 native comparisons. Strict core
+      Clippy, 1,642 core tests, 115 MSVC integration tests, and 11 policy tests
+      passed.
+      [Qualification](<E:/Aletheia-build/t04-span-summaries-20261203/qualification.json>) ·
+      [Frozen callers](<E:/Aletheia-build/t04-span-summaries-20261203/aletheia-summary.json>) ·
+      [Wrapper replay](<E:/Aletheia-build/t04-span-summaries-20261203/aletheia-wrapper-replay.json>) ·
+      [Fixture replay](<E:/Aletheia-build/t04-span-summaries-20261203/aletheia-fixture-roundtrip.json>) ·
+      [Negative controls](<E:/Aletheia-build/t04-span-summaries-20261203/aletheia-mutation-controls.json>)
+  - [x] Project Win64 byte reads through offsets returned by closed local calls.
+      A read-only callee can report a byte cursor or its offset from a specific
+      entry argument. A caller must preserve the same full-width root and
+      offset through register copies and exact private spills. Partial writes
+      and incompatible joins remove the proof. The renderer keeps the byte
+      read at the original instruction with its original address arithmetic.
+
+      The frozen unoptimized `musl_strpbrk` emits C in both symbol modes.
+      Frozen C preview totals reach 263/470 stripped and 265/470 with matching
+      PDBs. All 940 lifts and prior C bodies match. Recompiling the emitted
+      function and its three emitted callees under /Od and /O2 matched
+      13,552 native comparisons across both symbol modes, including aliased
+      inputs and both ends of a guarded page. Seven controls keep Evidence
+      when the caller or callee loses the required pointer provenance.
+      The 1,496 fixture projections also match.
+      [Qualification](<E:/Aletheia-build/t04-byte-results-20261203/qualification.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-byte-results-20261203/ordinary-comparison.json>) ·
+      [Native replay](<E:/Aletheia-build/t04-byte-results-20261203/aletheia-strpbrk-replay.json>) ·
+      [Negative controls](<E:/Aletheia-build/t04-byte-results-20261203/aletheia-mutation-controls.json>)
+  - [x] Project optimized Win64 byte spans through initialized private tables.
+      The constant-fill proof follows a read-only VCRuntime binding and
+      verifies every address alignment, the exact destination bytes, the
+      returned pointer, and saved registers. The call summary and C renderer
+      share the check that computed table addresses stay private. Proven
+      direct reads can coexist with checked register saves in Win64 home
+      space. A displaced byte read supports a returned cursor only after
+      the matching full-width advance.
+
+      The frozen optimized `musl_strcspn` and `musl_strpbrk` emit C with
+      and without matching PDBs. Recompiling both call chains matched
+      27,104 native comparisons across /Od, /O2, aliasing, and both ends
+      of a guarded page. Eight controls retain Evidence when a binding,
+      save, range, private address, or cursor advance cannot be proved.
+      Both symbol modes gain two C previews, reaching 265/470 stripped
+      and 267/470 with matching PDBs. All 940 lifts, prior C bodies, and
+      1,496 fixture projections match the previous build.
+      [Qualification](<E:/Aletheia-build/t04-optimized-private-init-20261203/qualification.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-optimized-private-init-20261203/ordinary-comparison.json>) ·
+      [Span replay](<E:/Aletheia-build/t04-optimized-private-init-20261203/sealed-musl_strcspn-replay.json>) ·
+      [Pointer replay](<E:/Aletheia-build/t04-optimized-private-init-20261203/sealed-musl_strpbrk-replay.json>) ·
+      [Negative controls](<E:/Aletheia-build/t04-optimized-private-init-20261203/sealed-optimized-controls.json>)
+  - [x] Project Win64 byte spans based on a loaded pointer.
+      The proof associates the span with the exact full-width value passed
+      to the local helper. A different load, an overwritten spill, a
+      narrowed register, or a scaled index cannot establish the same byte
+      address. With a private frame and read-only callees, the renderer
+      keeps the byte store and the update of the original pointer field
+      in machine order.
+
+      Both frozen `musl_strsep` builds emit C with and without matching
+      PDBs. Recompiling the full chain matched 159,136 native calls across
+      repeated splits, guard-page placements, and aliased delimiter inputs.
+      Each comparison checks the returned pointer, the updated pointer
+      field, the string bytes, and the surrounding padding. Seven controls
+      retain Evidence when an address, spill, or store cannot be proved.
+      Frozen C coverage reaches 267/470 stripped and 269/470 with matching
+      PDBs. All 940 lifts, prior C bodies, and 1,496 fixture projections
+      match the previous build.
+      [Qualification](<E:/Aletheia-build/t04-strsep-20261203/qualification.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-strsep-20261203/ordinary-comparison.json>) ·
+      [Unoptimized replay](<E:/Aletheia-build/t04-strsep-20261203/guarded-strsep-od-replay.json>) ·
+      [Optimized replay](<E:/Aletheia-build/t04-strsep-20261203/guarded-strsep-o2-replay.json>) ·
+      [Negative controls](<E:/Aletheia-build/t04-strsep-20261203/guarded-controls.json>)
+  - [x] Preserve a conditional read immediately before a Win64 input pointer.
+      The pointer must come from a full-width entry argument. The read
+      must fit entirely before that pointer at a bounded fixed displacement.
+      The header bytes are subject to conventional Win64 frame separation.
+      A single control-flow walk excludes reads that can follow an opaque
+      effect, exposed stack address, or write outside verified register saves.
+      The emitted C keeps the load in its original branch.
+
+      The pinned canary heap wrapper now emits C with the 32-bit
+      `HeapFree` return. Ghidra 12.2 recovered the same conditional load
+      and displayed the wrapper as void. The canary gains one C preview
+      (5 to 6 of 257); its 15 identified callers still emit Evidence.
+      At /Od and /O2, rebuilt C matched 2,112 pairs of native fixture
+      calls across guarded loads and valid heap frees. Another 1,408
+      calls checked import order, arguments, and the exact 32-bit return.
+      All 940 frozen reports and 1,496 existing Win64 fixture projections
+      match the previous build.
+      [Ghidra output](<E:/Aletheia-build/t04-canary-call-20261203/ghidra-1235.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-canary-call-20261203/canary-comparison.json>) ·
+      [Native replay](<E:/Aletheia-build/t04-canary-call-20261203/prefix-replay.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-canary-call-20261203/ordinary-comparison.json>)
+  - [x] Recover the direct-call interface of a Win64 import-tail wrapper.
+      Verify the wrapper's independent unwind range, read-only code
+      pages, return slot, and file-backed read-only import bindings.
+      Reuse the validated C projection to recover positional integer
+      parameters and the tail's result width. The caller retains the
+      local target and treats memory
+      effects as opaque. The known `GetProcessHeap` query can precede
+      the tail. The shared IR does not grant a closed-call summary.
+
+      Two known-source callers now emit C. Rebuilt /Od and /O2 matched
+      1,920 native comparisons. Another 120 cases checked the exact
+      32-bit result and ordered import arguments. Undefined high result
+      bits and a live private slot across the call retain Evidence.
+      All 940 frozen reports and 1,496 prior fixture projections match.
+      The 15 canary callers advance past the wrapper call. Parent unwind
+      maps identify all 15 as cleanup funclets. Ten report unresolved
+      returns and five still require stack coverage.
+      [Replay](<E:/Aletheia-build/t04-import-tail-interface-20261203/qualification.json>) ·
+      [Writable-page control](<E:/Aletheia-build/t04-import-tail-interface-20261203/code-page-control.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-import-tail-interface-20261203/ordinary-comparison.json>) ·
+      [Caller refusals](<E:/Aletheia-build/t04-import-tail-interface-20261203/wrapper-callers.json>) ·
+      [Unwind map audit](<E:/Aletheia-build/t04-import-tail-interface-20261203/cleanup-parent-audit.json>)
+  - [x] Recover the Win64 C++ cleanup funclet return interface.
+      A validated active unwind action in a parent function can give a
+      standalone C preview a void cleanup interface. The preview names
+      the unwind record and parent RVA. Ordinary IR, call summaries,
+      and Evidence retain the machine return observation. Exported
+      entries, competing catch roles, FH4 object-destructor entries,
+      inactive states, and mutable handler bindings keep Evidence.
+
+      FH3 and FH4 fixtures matched 3,072 native comparisons of event
+      state and captured memory across /Od and /O2. Another 256
+      comparisons put the skipped handle read on a protected page.
+      Ten cleanup funclets now emit C on the pinned canary, for 16 of
+      257 previews. Five still need parent-frame or indirect reads.
+      All 940 frozen reports and 1,496 fixture projections match the
+      previous build.
+      [FH3 replay](<E:/Aletheia-build/t04-cxx-cleanup-interface-20261203/qualification-fh3.json>) ·
+      [FH4 replay](<E:/Aletheia-build/t04-cxx-cleanup-interface-20261203/qualification-fh4.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-cxx-cleanup-interface-20261203/canary-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-cxx-cleanup-interface-20261203/ordinary-comparison.json>) ·
+      [Remaining stack refusals](<E:/Aletheia-build/t04-cxx-cleanup-interface-20261203/remaining-cleanup-stack.json>)
+  - [x] Preserve fixed reads through a Win64 cleanup's parent frame.
+      Follow full-width reaching definitions from RDX through copies,
+      constant address arithmetic, and pointer loads. Keep every
+      original load at its native control-flow position. The proof
+      uses the cleanup's verified unwind role and conventional frame
+      separation, with no field-layout inference. Incoming stack
+      slots, preceding opaque effects, and exposed private stack
+      addresses stay outside the proof.
+
+      Both known-source forms match 3,584 native comparisons across
+      /Od and /O2. Another 256 comparisons put the skipped load on a
+      protected page. The narrowed-base, negative-offset, and
+      post-call controls retain Evidence, as does the exported entry.
+      All five remaining cleanup callers of the heap wrapper now emit
+      C on the pinned canary, bringing it to 21 of 257 previews.
+      All 940 frozen reports and 1,496 fixture projections match the
+      previous build.
+      [Native replay](<E:/Aletheia-build/t04-cleanup-parent-reads-20261203/qualification.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-cleanup-parent-reads-20261203/canary-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-cleanup-parent-reads-20261203/ordinary-comparison.json>) ·
+      [Remaining canary gaps](<E:/Aletheia-build/t04-cleanup-parent-reads-20261203/canary-next-gaps.json>)
+  - [x] Recognize private Win64 XMM saves around verified calls.
+      Match each 128-bit unwind save to its decoded register, slot, and
+      instruction end. The C preview elides legacy saves and restores only
+      after the stack walk proves that both happen on each returning path,
+      the slot stays live, and calls cannot clobber it. Matched imports
+      need a read-only binding. Verified local import wrappers confine
+      their own writes and tail into an API with documented frame effects.
+
+      Three MASM fixtures matched 5,376 native comparisons of event
+      state, parent memory, and the XMM6 and XMM7 lanes across /Od and /O2.
+      A separate HeapFree wrapper matched 896 native comparisons of the
+      result and saved lanes. Another 384 comparisons skipped a load on a
+      protected page. The
+      controls retain Evidence for a skipped restore, wrong slot or
+      unwind register, scalar or call-home overlap, a materialized slot
+      address, genuine vector computation, an opaque wrapper, and a
+      writable import binding.
+
+      Two more cleanup funclets emit C on the pinned canary, from 21 to
+      23 of 257. Four other rows advance to stack projection refusals.
+      All 940 frozen reports and 1,496 fixture projections are unchanged.
+      [Native replay](<E:/Aletheia-build/t04-frame-census-20261203/qualification.json>) ·
+      [Heap wrapper replay](<E:/Aletheia-build/t04-frame-census-20261203/heap-vector-replay.json>) ·
+      [Import binding control](<E:/Aletheia-build/t04-frame-census-20261203/import-binding-control.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-frame-census-20261203/canary-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-frame-census-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-frame-census-20261203/fixture-comparison.json>)
+  - [x] Preserve ordered scalar effects through a Win64 cleanup's parent frame.
+      Trace full-width parent addresses and captured pointees through SSA.
+      Keep direct parent reads and stores in order across calls with a
+      verified Win64 frame and confined effects. A pointee must be
+      captured before any call or external write on a path to that load.
+      Increment and decrement use one native memory operation at the
+      original width and remain conditional on dead arithmetic flags.
+      The exact read-only ReleaseMutex binding participates in the same
+      call proof as the other verified kernel handle APIs.
+
+      Eleven known-source MASM fixtures matched 6,144 native comparisons
+      across /Od and /O2, 216 protected-page faults with matching access type
+      and address, and 152 skipped accesses. The order controls preserve
+      the event and mutex state around a failing parent store and a failing
+      parent load. Late or overwritten captures, opaque control-flow joins,
+      live flags, unrelated pointers and locked updates retain Evidence.
+
+      Twelve cleanup functions now emit C on the pinned canary, from 23
+      to 35 of 257. All 940 frozen reports and 1,496 fixture projections
+      matched the preceding build.
+      [Native replay](<E:/Aletheia-build/t04-cleanup-parent-effects-20261203/qualification.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-cleanup-parent-effects-20261203/canary-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-cleanup-parent-effects-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-cleanup-parent-effects-20261203/fixture-comparison.json>)
   - [x] Preserve a scheduled dividend multiply in reciprocal division previews.
       The preview can keep an immediate register multiply scheduled between
       the reciprocal literal and the wide multiply. The retained multiply
@@ -4823,6 +6404,359 @@ and four packaged worker tests passed.
       [Verification](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/carry-arithmetic/verification.json>) ·
       [Native comparison](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/carry-arithmetic/native-carry-results.json>) ·
       [Coverage map](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/carry-arithmetic/coverage-map.json>)
+  - [x] Project Win64 ADC and SBB through carry chains and control-flow joins.
+      Capture CF at every reaching definition and retain it across
+      flag-preserving operations. Use unsigned arithmetic at the decoded
+      width for register and local results. Addressable memory
+      destinations use one native operation, with the original access
+      width and fault behavior. Conditional consumers can read the
+      arithmetic flags, and closed local summaries accept ADC and SBB
+      when their entry data and flags are proved.
+
+      Fifty-two known-source procedures matched 1,090,560 native cases
+      and 302 protected-page faults across /Od and /O2. The replay covers
+      register, immediate and memory operands, condition codes, joined
+      carry, loop-carried flags, and a caller of a closed ADC callee.
+      Entry CF and an unproved alternate predecessor retain Evidence.
+
+      Four pinned canary rows reach separate unproved calls after the
+      carry checks. The date helper at RVA 0x2de0 now emits C. It sits
+      outside the pinned set of 257, which still contains 35 C previews.
+      Of the 79 unsupported-instruction first refusals, 70 point at
+      call sites (62 direct and 8 indirect) and nine point at XMM loads.
+      All 940 frozen reports and all 1,496 fixture lifts and dialects
+      matched. One fixture now points at the variable shift that can
+      retain unknown carry at count zero.
+      [Native replay](<E:/Aletheia-build/t04-call-cohort-20261203/native-replay.json>) ·
+      [Canary refusals](<E:/Aletheia-build/t04-call-cohort-20261203/changed-first-refusals.json>) ·
+      [Callee census](<E:/Aletheia-build/t04-call-cohort-20261203/direct-callee-census.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-call-cohort-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-call-cohort-20261203/fixture-comparison.json>)
+  - [x] Prove read-only table accesses in closed Win64 callees with composed selectors.
+      Bound both choices of a register CMOV, then propagate the interval
+      through LEA, low-byte SETcc, and full or zero-extending ADC and SBB.
+      The carry input may be either bit. A wrapping interval widens to the
+      full operand width. The existing image check requires the entire
+      accessed span to fit in one backed read-only section.
+
+      A known-source caller gained C output through its table-reading
+      callee. The caller and leaf matched 264,212 native comparisons
+      across /Od and /O2. Writable tables, unknown selectors, and
+      wrapping selectors retain Evidence. The frozen comparison matched
+      all 940 reports, and all 1,496 named fixture projections matched.
+      The canary stayed at 35 of 257 C previews. The date helper now
+      proves eight of its ten image reads. Its previous-entry read at
+      RVA 0x2e9d and byte load inside the loop at RVA 0x2ec3 still
+      prevent the two callers from gaining closed call proofs.
+      [Native replay](<E:/Aletheia-build/t04-callee-index-20261203/native-replay.json>) ·
+      [Callee image proof trace](<E:/Aletheia-build/t04-callee-index-20261203/image-proof-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-callee-index-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-callee-index-20261203/fixture-comparison.json>)
+  - [x] Preserve bounded Win64 image reads across joins and unscaled address operands.
+      Join bounds from every reaching register definition at a branch
+      merge. Loop-header ranges use the separate induction proof. An incoming
+      entry value or an unproved arm prevents the bound. A read can use a
+      proved RIP-relative image pointer in either encoded operand when
+      its coefficient is one. The proof preserves the original operand
+      for rendering and call effects.
+
+      Two known-source callers gained C output for the two address
+      encodings. Their callees and callers matched native results in
+      528,424 comparisons across /Od and /O2. An unknown arm, a scaled
+      image pointer, and a writable table retained Evidence. A static
+      control ending the date helper before its scan completes the
+      read-only leaf proof for both callers. The two original callers
+      still require a loop-carried index proof. The standalone suffix
+      prototype explored all 56 bounded selectors with the byte contents
+      and early-exit input kept unknown. All 940 static frozen reports
+      and 1,496 named fixture projections matched.
+      [Native replay](<E:/Aletheia-build/t04-callee-image-loop-20261203/native-replay.json>) ·
+      [Control before the cursor loop](<E:/Aletheia-build/t04-callee-image-loop-20261203/isolated-prefix-comparison.json>) ·
+      [Cursor proof prototype](<E:/Aletheia-build/t04-callee-image-loop-20261203/cursor-suffix-exploration.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-callee-image-loop-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-callee-image-loop-20261203/fixture-comparison.json>)
+  - [x] Prove Win64 image cursors driven by bounded adjacent table entries.
+      Start at a lookup that dominates the pending reads and enumerate
+      its bounded integer selector. Check the table against PE loader
+      writes and relocations before using its bytes. Reuse the lifted
+      integer evaluator with unrelated inputs and other read values
+      unknown. Explore both successors of an unknown branch. Only a
+      complete traversal can contribute image read effects. The renderer
+      keeps the runtime loads.
+
+      The original date helper now has a closed read-only call proof
+      at both call sites on the pinned canary. Their caller results
+      remain unresolved because some paths define only AL. This leaves
+      35 of 257 canary functions with C previews.
+
+      The known-source cursor leaf and caller matched 264,212 native
+      comparisons across /Od and /O2. Reversed limits, writable tables,
+      base relocations through the limits, and a TLS index in the
+      table retain Evidence or an unproved call. All 940 frozen reports
+      and 1,496 fixture projections matched.
+      [Native replay](<E:/Aletheia-build/t04-callee-cursor-proof-20261203/native-replay.json>) ·
+      [Canary call proofs](<E:/Aletheia-build/t04-callee-cursor-proof-20261203/canary-call-proofs.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-callee-cursor-proof-20261203/ordinary-comparison.json>) ·
+      [Fixture comparison](<E:/Aletheia-build/t04-callee-cursor-proof-20261203/fixture-comparison.json>)
+  - [x] Recover narrow integer results at closed Win64 call sites.
+      Check which accumulator lanes are defined on every returning path,
+      then check caller liveness against the available result. An AL or
+      AX result can supply the corresponding low bits. Wider consumers
+      require a wider proof, including through nested calls. A standalone
+      narrow signature still needs a matched declaration.
+
+      The authored assembly caller passed 132,102 native comparisons
+      across /Od and /O2. With matching PDBs, Aletheia emitted both the
+      caller and its byte-returning callee from the known-source fixture.
+      Rebuilding both at /Od and /O2 for each input optimization level
+      passed 528,408 native comparisons. Controls cover unwritten AL,
+      dependence on incoming AH, and wider direct and nested reads.
+
+      Two call sites in canary function `0x1400127a8` now have closed
+      byte-result proofs. Its standalone result is still unresolved.
+      C preview coverage remains 35 of 257. All 940 frozen reports and
+      1,496 named fixture projections matched. The next frame proof
+      has a separate control that isolates an unused, unwind-matched RBP
+      setup in a callee.
+      [Assembly replay](<E:/Aletheia-build/t04-callee-cursor-proof-20261203/narrow-native-replay.json>) ·
+      [Matched-PDB replay](<E:/Aletheia-build/t04-callee-narrow-result-20261203/typed-native-replay.json>) ·
+      [Corpus comparison](<E:/Aletheia-build/t04-callee-narrow-result-20261203/cohort-comparison.json>) ·
+      [Frame anchor control](<E:/Aletheia-build/t04-callee-narrow-result-20261203/frame-anchor-before.json>)
+  - [x] Prove unused Win64 frame anchors in closed local calls.
+      Match the recorded frame setup to the lifted address calculation
+      and its stack state. Elide the calculation only when its value
+      is dead and the nonvolatile save and restore are proved. An
+      observed frame address or conflicting unwind record keeps the
+      call unproved.
+
+      The authored caller passed 132,102 native comparisons after C
+      rebuilds at /Od and /O2. Both original framed canary callees have
+      closed read-only byte-result proofs in synthetic callers. The
+      pinned canary has 35 C previews out of 257. Its original callers
+      still stop frame analysis at BSR. All 940 frozen reports and
+      1,496 named fixture projections matched.
+      [Native replay](<E:/Aletheia-build/t04-callee-frame-anchor-20261203/native-replay.json>) ·
+      [Canary wrapper comparison](<E:/Aletheia-build/t04-callee-frame-anchor-20261203/canary-wrappers-12b3db36b997.json>) ·
+      [Cohort comparison](<E:/Aletheia-build/t04-callee-frame-anchor-20261203/cohort-comparison.json>)
+  - [x] Lift and render Win64 bit scan reverse at 16, 32, and 64 bits.
+      Handle register and memory forms, retaining the operation and source
+      location in Evidence. Compute the highest set-bit index on nonzero
+      inputs and track zero through ZF. The C path either proves the source
+      nonzero at the operand width or proves the undefined zero result
+      unobserved. The guarded-division analysis supplies nonzero facts
+      through a reaching OR and checks them across branch joins.
+
+      The 15 forward and reverse scan fixtures matched 2,090,970 native
+      comparisons after /Od and /O2 rebuilds. Controls cover aliased
+      operands, exact-width memory loads, skipped or replaced nonzero
+      definitions, and flags that the scan leaves undefined. The 940
+      frozen reports and 1,496 fixture projections matched the baseline.
+
+      The two distinct BSR instructions on the pinned canary now lift.
+      Both target callers have zero unknown IR operations and still
+      report partial frames. A static zero-index control clears the
+      frame warning at both sites. The range of the original scan-derived
+      stack index remains an open proof. Canary C coverage is 35 of 257.
+      [Native replay](<E:/Aletheia-build/t04-callee-frame-anchor-20261203/bsr-recompiled-oracle.json>) ·
+      [Cohort comparison](<E:/Aletheia-build/t04-bit-scan-reverse-20261203/cohort-comparison.json>) ·
+      [Stack provenance controls](<E:/Aletheia-build/t04-bit-scan-reverse-20261203/stack-zero-controls.json>)
+  - [x] Recover Win64 stack spans indexed by a defined bit scan.
+      Reuse the all-path, width-specific nonzero proof to classify scan
+      results as integers. Bound the scan result and carry that bound
+      through XOR and shifts. A 16-bit scan preserves the destination's
+      upper bits. Unknown zero results and spans outside the allocated
+      frame still fail the frame proof.
+
+      The pinned canary callers at `0x1400027d0` and `0x140007dea`
+      now recover all four indexed writes and report complete frames.
+      Their next C refusals concern the relative jump table and the
+      direct call at `0x140007fab`. The canary emitted C for 35 of 257
+      functions. All 940 frozen reports and 1,496 named fixture
+      projections matched the preceding build.
+
+      The initialized stack fixture emitted C and matched 132,102 native
+      comparisons across /Od and /O2. The fixture that initializes bytes
+      through the dynamic index itself reached the separate stack
+      initialization check. Controls with an out-of-frame index or an
+      unproved zero input retained the partial-frame refusal.
+      [Canary and corpus audit](<E:/Aletheia-build/t04-bit-scan-stack-20261203/cohort-comparison.json>) ·
+      [Fixture controls](<E:/Aletheia-build/t04-bit-scan-stack-20261203/candidate-probes.json>) ·
+      [Recompiled C replay](<E:/Aletheia-build/t04-bit-scan-stack-20261203/recompiled-oracle.json>)
+  - [x] Use proved Win64 call effects when projecting jump tables.
+      Retry setup liveness when the native dispatch domain is proved and
+      a call leaves setup registers or flags live. Reuse the C plan's
+      verified call contracts and keep the conservative return register
+      set for the table proof. The retry retains every previously proved
+      dispatch. A callee that reads dispatch scratch registers keeps its
+      Evidence rendering.
+
+      The known-source caller now emits C even when the native table
+      reaches a closed call with scratch registers still set. It and the
+      explicit-reset control matched 1,052 recompiled native comparisons
+      across /Od and /O2. The strict cohort audit matched 257 canary
+      reports, 940 frozen reports, and 1,496 named fixture projections.
+      Both canary callers still need closed summaries for
+      `0x140002a90` and `0x140002d00`. Static controls isolate missing
+      bounds through a left shift and an immediate add before their
+      first unproved image accesses.
+      [Recompiled C replay](<E:/Aletheia-build/t04-table-call-liveness-20261203/focused-msvc.log>) ·
+      [Cohort comparison](<E:/Aletheia-build/t04-table-call-liveness-20261203/cohort-comparison.json>) ·
+      [Canary call dependencies](<E:/Aletheia-build/t04-table-call-liveness-20261203/canary-call-dependencies.json>) ·
+      [Index controls](<E:/Aletheia-build/t04-table-call-liveness-20261203/leaf-prefix-controls.json>)
+  - [x] Bound Win64 lookup indexes through shifts and constant offsets.
+      Propagate intervals through left shifts and immediate additions and
+      subtractions at the destination width. Widen the bound when the
+      interval crosses the wrap boundary. The existing read-only image
+      proof still checks the whole computed access span.
+
+      Both known-source lookup callers gained C. Their emitted C and
+      both lookup leaves matched 528,424 native comparisons across /Od
+      and /O2. Writable tables, wrapping ranges, and unbounded input
+      indexes retained Evidence.
+
+      The pinned canary proves read-only call effects for
+      `0x140002a90` at both original call sites. The next refusal in
+      `0x140007dea` points to its call to `0x140002d00` at
+      `0x140007fd7`. That helper still needs a proof for the byte scan
+      after its packed-table lookup. The 35 existing canary C previews,
+      940 frozen reports, and 1,496 named fixture projections matched.
+      [Canary call evidence](<E:/Aletheia-build/t04-callee-index-arithmetic-20261203/canary-lookup-arithmetic.json>) ·
+      [Recompiled C replay](<E:/Aletheia-build/t04-callee-index-arithmetic-20261203/native-replay.json>) ·
+      [Cohort audit](<E:/Aletheia-build/t04-callee-index-arithmetic-20261203/cohort-comparison.json>) ·
+      [Remaining cursor bounds](<E:/Aletheia-build/t04-table-call-liveness-20261203/leaf-packed-selector-proof.json>)
+  - [x] Render Win64 vector moves through matched GPR frames and relocated image data.
+      Prove a full-width incoming argument origin through reaching LEA and
+      register-copy definitions. Check exact RIP-relative access widths and
+      mapped section permissions, then resolve the image operands at runtime.
+      Keep each vector operation at its original width and in machine order.
+      The stack proof still verifies the private frame and prevents a vector
+      store through an argument from invalidating a promoted stack parameter.
+
+      Canary function `0x140010ff0` now renders two 16-byte loads, two
+      16-byte stores, and the native 64-bit increment in the original
+      order. Canary C coverage went from 35 to 36 of 257, with every other
+      canary report unchanged. The MASM fixture matched 2,048 recompiled C
+      results across /Od and /O2, with overlapping and separate inputs.
+      Controls reject narrowed pointers, private stack pointers, read-only
+      stores, a store crossing the mapped section, and a store that can
+      alias a captured incoming argument. The corresponding mapped-image
+      store with a stack argument still renders C. All 940 frozen reports
+      and 1,496 named Win64 fixture reports match the preceding build. The
+      CLI cursor fixture now checks a proved extent of 31 as well as the
+      cursor-only result for mask 63, confirmed on both predecessor builds.
+      [Canary report](<E:/Aletheia-build/t04-framed-packed-image-20261203/qualified/canary-final.json>) ·
+      [Recompiled C replay](<E:/Aletheia-build/t04-framed-packed-image-20261203/qualified/focused-final.log>) ·
+      [Incoming argument alias witness](<E:/Aletheia-build/t04-framed-packed-image-20261203/incoming-alias-witness.json>) ·
+      [Cohort comparison](<E:/Aletheia-build/t04-framed-packed-image-20261203/qualified/cohort-comparison.json>) ·
+      [CLI extent controls](<E:/Aletheia-build/t04-framed-packed-image-20261203/cursor-mask-audit.json>)
+  - [x] Render Win64 SIMD moves around proved local integer calls.
+      Reuse the C plan's call contract and verify the returning frame.
+      Invalidate known vector bytes at each call, then require each observed
+      byte to have a reaching definition on every path. Preserve vector
+      width, alignment, and the original memory order. Projecting floating
+      environment effects requires a separate call contract.
+
+      The direct call, composed call, and branch-reload fixtures each
+      passed 512 native comparisons at /Od and 512 at /O2. The callees
+      update the source before the vector load, and the cases include
+      overlapping buffers. Controls retain Evidence for a stale vector,
+      a missing reload on one path, a callee that consumes XMM0, and an
+      MXCSR observation. All 257 pinned canary reports match the preceding
+      build, including its 36 C previews. The 940 frozen ordinary reports
+      and 1,496 named Win64 fixture reports match the preceding build.
+      [Recompiled C replay](<E:/Aletheia-build/t04-packed-proved-calls-20261203/focused-msvc.log>) ·
+      [Composed call C](<E:/Aletheia-build/t04-packed-proved-calls-20261203/packed_after_nested.json>) ·
+      [Cohort comparison](<E:/Aletheia-build/t04-packed-proved-calls-20261203/cohort-comparison.json>)
+  - [x] Render Win64 reads through pointers captured from entry objects.
+      Trace the pointer and limit to distinct qword fields of the same
+      entry object, then require a full-width unsigned guard for an
+      indexed byte read. Keep each read at its original instruction
+      position and width. Capture carry and borrow from register ADD and
+      SUB when their reaching flag values control a later branch.
+
+      Fixed and indexed reads, an exit on carry after ADD, and an exit
+      on borrow after SUB passed 4,096 recompiled comparisons at
+      /Od and /O2. Six controls still return Evidence for an unchecked
+      path, a changed index, a narrow guard, fields from different entry
+      objects, a capture after an unproved store, and a partial pointer.
+      Another 5,560 replay cases passed when the data pointer aliases
+      the cursor object's size or position field.
+      The pinned 257-function canary increased from 36 to 37 C
+      previews, with `0x140006891` newly rendered. The 1,496 named
+      fixture reports gained C for `live_carry32`, which passed another
+      528 recompiled comparisons. Across both sets and 940 frozen
+      ordinary reports, every previous C preview stayed
+      byte-identical. The first refusal advanced in `musl___tsearch_balance`
+      in both symbol modes. Canary caller `0x140008551` still reports
+      its 128-bit load as unsupported.
+      The gates passed 1,663 core tests, 49 CLI tests, 120 MSVC tests,
+      11 policy tests, formatting, and strict core all-target Clippy.
+      [Recompiled C replay](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/focused-final.log>) ·
+      [32-bit carry replay](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/carry32-replay.log>) ·
+      [Aliasing replay](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/captured-field-alias-replay.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/canary-comparison.json>) ·
+      [Frozen comparison](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/ordinary-comparison.json>) ·
+      [Named fixture comparison](<E:/Aletheia-build/t04-captured-pointee-guards-20261203/fixture-comparison.json>)
+  - [x] Compose Win64 calls that read guarded, captured pointees.
+      Share the renderer's proof of a captured pointer and full-width
+      limit with local call analysis. Keep the cursor object at its
+      original address and carry its unknown extent through the summary.
+      Track fixed writes to the cursor and require read-only code before
+      composing a writer. The original framed caller now renders C.
+      The direct caller and two-level wrapper passed 2,048 recompiled
+      comparisons at /Od and /O2 and another 2,780 with the data pointer
+      aliasing cursor fields. Three caller controls retain Evidence for a
+      narrow guard, a late capture, and a cursor in promoted stack storage.
+      The 257 pinned canary reports, 940 frozen ordinary reports, and
+      1,496 named fixture reports reproduced their prior results. A paired
+      fixture isolates wide multiplication as a separate gap in call
+      analysis.
+      The gates passed 1,664 core tests, 49 CLI tests, 120 MSVC tests,
+      11 policy tests, formatting, and strict core all-target Clippy.
+      [Framed caller report](<E:/Aletheia-build/t04-captured-read-calls-20261203/caller-final.json>) ·
+      [Recompiled calls](<E:/Aletheia-build/t04-captured-read-calls-20261203/focused-recheck.log>) ·
+      [Aliased cursor calls](<E:/Aletheia-build/t04-captured-read-calls-20261203/caller-aliased-cursor-replay.json>) ·
+      [Wide-product caller](<E:/Aletheia-build/t04-captured-read-calls-20261203/next-final-call_product_wide.json>)
+  - [x] Carry Win64 wide multiplication through local call analysis.
+      Check the factor with the same register and memory operand proof
+      as other integer operations. Retain the existing accumulator and
+      flag effects. The guarded-product fixture now renders C through
+      its caller and passed 1,024 native comparisons at /Od and /O2.
+      Signed and unsigned 32- and 64-bit memory factors
+      passed 4,096 native comparisons of recompiled callers and callees.
+      The canary retained all 37 C previews. Two callers,
+      `0x140005b4e` and `0x140008551`, now have closed call effects
+      and reach the stack projection stage. Both pass a private result
+      buffer. A smaller tagged-result fixture reproduces the refusal.
+      All 940 frozen and 1,496 named fixture reports reproduced their
+      prior results.
+      The gates passed 1,665 core tests, 49 CLI tests, 120 MSVC tests,
+      11 policy tests, formatting, and strict core all-target Clippy.
+      [Canary comparison](<E:/Aletheia-build/t04-wide-multiply-calls-20261203/canary-comparison.json>) ·
+      [Recompiled guarded product](<E:/Aletheia-build/t04-wide-multiply-calls-20261203/focused-msvc.log>) ·
+      [Memory-factor replays](<E:/Aletheia-build/t04-wide-multiply-calls-20261203/memory-factor-replay.json>) ·
+      [Tagged-result baseline](<E:/Aletheia-build/t04-wide-multiply-calls-20261203/next-tagged-result-native.json>)
+  - [x] Prove private Win64 call results with byte tags.
+      A closed callee records which bytes it writes on every return for
+      each tag. The caller can relocate a write-only result buffer once
+      it binds the other pointers to entry objects and confines all uses
+      of the buffer address, including through a saved register. Exact
+      comparisons of the original tag select the initialized bytes.
+
+      Both caller shapes passed 1,344 recompiled comparisons at /Od and
+      /O2. The controls cover a wrong arm, a replaced tag, an aliased call
+      argument, and a saved address used as data. A same-tag control
+      omits the value write on one path and retains only the tag byte in
+      its initialization mask. All previously rendered C reproduced
+      across 2,693 comparison reports. The canary retains 37 C previews.
+      At `0x140005b4e`, projection reaches the byte read guarded by a
+      memory limit. The stack refusal at `0x140008551` remains open.
+      The gates passed 1,665 core tests, 49 CLI tests, 121 MSVC tests,
+      11 policy tests, formatting, and strict core all-target Clippy.
+      [Recompiled tagged callers](<E:/Aletheia-build/t04-tagged-call-results-20261203/focused-msvc.log>) ·
+      [Same-tag control](<E:/Aletheia-build/t04-tagged-call-results-20261203/same-tag-partial-write.json>) ·
+      [Canary comparison](<E:/Aletheia-build/t04-tagged-call-results-20261203/canary-comparison.json>) ·
+      [Memory-limit reproduction](<E:/Aletheia-build/t04-tagged-call-results-20261203/next-memory-limit.json>)
   - [x] Return oversized Evidence trees by compacting unused arena entries.
       Retain the body, duplicate-statement originals and idiom originals,
       then validate the remapped tree against the lift before rendering
@@ -5025,6 +6959,25 @@ and four packaged worker tests passed.
       [Default preview audit](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/final-evidence-conditionals/default-preview-proof.json>) ·
       [Matching-PDB preview audit](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/final-evidence-conditionals/matched-pdb-preview-proof.json>) ·
       [Case predecessor audit](<D:/Aletheia-build/irreducible-ast-baseline-20261129/structure-comparator/early-case-placement/comparison.json>)
+  - [x] Verify T04-M8 on all 470 frozen function pairs.
+      The opt-in Ghidra export preserves the single-instruction
+      `musl_srandom` tail boundary and gets its source anchors from the
+      original jump instruction. The scorer checks the encoded jump and
+      target against the frozen PE and function range. Repeat exports
+      matched byte for byte. The default wrapper output before and after
+      the retry also matched, and the other 469 comparator reports matched
+      their recorded hashes. Aletheia's scorecard rows matched the
+      baseline. A noncanonical Ghidra jump reference was left intact.
+      Two strict scorecard runs agree. Aletheia renders 255 gotos to
+      Ghidra 12.2's 269, with 100 versus 109 at `/Od` and 155 versus
+      160 at `/O2`. The wrong-byte, outside-anchor, and empty-anchor
+      controls remain outside the complete totals. Both MASM irreducible
+      fixtures render one `MultiEntryLoop` goto and retain both native
+      entries. The seeded 10,000-block test passes on a 256 KiB stack.
+      [Scorecard](<D:/Aletheia-build/t04-thunk-boundary-20261203/verified-scorecard.json>) ·
+      [Verification](<D:/Aletheia-build/t04-thunk-boundary-20261203/verification.json>) ·
+      [MASM replay](<D:/Aletheia-build/t04-thunk-boundary-20261203/08-msvc-irreducible.log>) ·
+      [Library tests](<D:/Aletheia-build/t04-thunk-boundary-20261203/07-library-tests.log>)
   - [x] Structure ordinary loops outside Win64 exception regions.
       The loop reducer checks the full instruction span and continuation
       against SEH scopes, C++ IP-state ranges, and recorded exceptional
@@ -5304,6 +7257,512 @@ and four packaged worker tests passed.
       [MSVC integration tests](<D:/Aletheia-build/cpp-member-expressions-20261201/pdb-catalog-final.log>) ·
       [Ordinary-corpus AST and IR](<D:/Aletheia-build/cpp-member-expressions-20261201/ordinary-matched-pdb.json>) ·
       [Ordinary-corpus C preview](<D:/Aletheia-build/cpp-member-expressions-20261201/ordinary-c-matched-pdb.json>)
+  - [x] Annotate Win64 FNV-1, FNV-1a, and djb2 byte loops (T04-M11).
+      The recognizer requires a zero-length guard, a single-entry
+      byte loop with an unsigned cursor bound, and the final accumulator
+      as the return value. It checks the byte load, width, seed,
+      multiplier, and arithmetic order. Workbench links the contributing
+      instructions and displays exact 64-bit constants.
+      Both `/O1` and `/O2` recognized the four fixtures. Eight
+      source-level near misses and ten machine-code controls produced
+      no annotation. All 16 fixture reports matched their baselines
+      after removing the new evidence field. All 940 ordinary-v1 reports
+      matched across stripped and matching-PDB runs.
+      T04-M11 also tracks CRC32, Murmur, and the remaining memory-loop
+      idioms.
+      [CLI verification](<D:/Aletheia-build/t04-hash-recurrences-20261203/verification.json>) ·
+      [MSVC fixture](<D:/Aletheia-build/t04-hash-recurrences-20261203/01-msvc.log>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-hash-recurrences-20261203/ordinary-comparison.json>) ·
+      [Workbench tests](<D:/Aletheia-build/t04-hash-recurrences-20261203/06-workbench.log>)
+  - [x] Annotate reflected IEEE CRC-32 and CRC-32C bit recurrences (T04-M11).
+      The Win64 proof checks the zero-length exit, unsigned byte cursor,
+      all-ones seed, final complement, and data dependency from each
+      loaded byte through eight steps with a single known polynomial.
+      MSVC `/O1` uses a counted inner loop and `/O2` unrolls it.
+      The CLI and Workbench link the seed, polynomial sites, loop edges,
+      and final complement to decoded instructions.
+      Four positive fixtures matched their baselines after removing
+      the annotation. Two altered-polynomial builds and sixteen
+      machine-code controls produced no evidence. The fixture DLLs
+      matched 432 native comparisons. All 940 ordinary-v1 reports
+      matched their stripped and matching-PDB baselines.
+      [CLI verification](<D:/Aletheia-build/t04-crc-recognition-20261203/verification.json>) ·
+      [Native fixtures](<D:/Aletheia-build/t04-crc-fixture-baseline-20261203/native-baseline.json>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-crc-recognition-20261203/ordinary-comparison.json>) ·
+      [Workbench tests](<D:/Aletheia-build/t04-crc-recognition-20261203/02-workbench.log>)
+  - [x] Annotate zero-seeded MurmurHash3 x86-32 on Win64 (T04-M11).
+      The proof follows the aligned block count, four-byte little-endian
+      load, modular update, every tail length, and the finalizer. It
+      checks the decoded Win64 home-slot saves and restores. The CLI
+      and Workbench link exact constants, loads, and control-flow evidence
+      to native instructions.
+      Both MSVC optimization levels recognized the complete implementation.
+      Four source-level changes and twenty machine-code controls produced
+      no annotation. All six fixture reports matched after removing the
+      annotation. The fixtures passed 498 native comparisons, and all 940
+      ordinary-v1 reports matched their stripped and matching-PDB baselines.
+      [CLI verification](<D:/Aletheia-build/t04-murmur-recognition-20261203/verification.json>) ·
+      [Native fixtures](<D:/Aletheia-build/t04-murmur-fixture-baseline-20261203/baseline.json>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-murmur-recognition-20261203/ordinary-comparison.json>) ·
+      [Workbench tests](<D:/Aletheia-build/t04-murmur-recognition-20261203/02-workbench.log>)
+  - [x] Recognize Win64 scalar memory loops and verify the T04-M11 fixture gate.
+      The CLI and Workbench cite the guard, loop edge, and proved byte
+      access order for forward copies, fills, NUL-terminated lengths,
+      and unsigned comparisons. The proof checks the zero-count and normal
+      returns, the length scan's initial read, and the comparison's
+      exact first differing byte result. The emitted C preserves the
+      original reads and writes, including overlapping forward copies.
+      MSVC `/O1` and `/O2` recognized all eight positive rows.
+      Four source-level near misses and eighteen machine-code mutations
+      were refused. All twelve fixture reports matched their baselines
+      after removing the evidence field. The original and recompiled C
+      fixtures each passed 1,170 cases, with 1,044 guard-page cases
+      across both sets and 7,682 ordered byte accesses checked in C.
+      The ordinary-v1 sweep matched all 940 reports after removing the
+      evidence field. Optimized `musl_strlen` earned the length annotation
+      in both symbol modes, and its recompiled C matched the frozen native
+      function on 257 cases with the terminator next to a guard page.
+      [CLI verification](<D:/Aletheia-build/t04-memory-loop-recognition-20261203/verification.json>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-memory-loop-recognition-20261203/ordinary-comparison.json>) ·
+      [Native `musl_strlen` replay](<D:/Aletheia-build/t04-memory-loop-recognition-20261203/musl_strlen-native-replay.json>) ·
+      [C replay](<D:/Aletheia-build/t04-memory-loop-fixture-baseline-20261203/replay-results.json>) ·
+      [Guard pages](<D:/Aletheia-build/t04-memory-loop-fixture-baseline-20261203/guard-pages.json>) ·
+      [Access traces](<D:/Aletheia-build/t04-memory-loop-fixture-baseline-20261203/access-trace-results.json>)
+  - [ ] Recompile every Win64 `ir_msvc.rs` fixture on its M3 inputs (T04-M12).
+    - [x] Share the Win64 C replay ABI between the MSVC fixtures and corpus scorer.
+      `runtime/aletheia_rt.h` defines the fixed-width types and hook declarations
+      without system headers or macro definitions. The two runners also share
+      the volatile scalar memory hooks and the scorer uses the checked-in
+      divide-error stub. Fixture-specific hooks still trace call and memory
+      effects where the input plan requires them.
+    - [x] Replay all six `ast_memory_loops.c` exports through the shared runtime.
+      The `/O1` and `/O2` source DLLs and their `/Od` and `/O2` C rebuilds
+      agree on 3,904 paired cases, including 1,044 with guard pages.
+      The cases verify exact returns, destination bytes, forward-copy
+      overlap order, and the last permitted read at the guard page.
+      All 103 Win64 fixture tests passed. The corpus scorer also validated
+      2,000 input cases over 20 division and aggregate rows across the
+      default and matching-PDB runs.
+      [Native replay](<D:/Aletheia-build/t04-shared-c-runtime-20261203/01-msvc-recompile.log>) ·
+      [Win64 suite](<D:/Aletheia-build/t04-shared-c-runtime-20261203/02-msvc-full.log>) ·
+      [Corpus scorer](<D:/Aletheia-build/t04-shared-c-runtime-20261203/05-score-native.log>)
+    - [x] Replay `ir_integer.c` through the shared runtime at both build levels.
+      Register `BTC` emits a width-masked XOR when its flags are dead. The
+      register write preserves the untouched lanes for a 16-bit destination
+      and clears the high dword for a 32-bit destination. The renderer keeps
+      Evidence when the flags are live or the operand is in memory.
+      The `/Od` and `/O2` source builds and both C rebuild levels passed all
+      106 M3 inputs, matching the return and three output words in each of
+      424 comparisons. Dedicated MASM fixtures added 5,640 comparisons of
+      wrapped indices, partial writes, and a register serving as both
+      destination and index. Replacing XOR with OR changed both the return
+      and the final output word on the existing signed-minimum input.
+      All 940 ordinary-v1 CLI reports matched their baselines across the two
+      symbol modes.
+      [Integer replay](<D:/Aletheia-build/t04-integer-replay-20261203/02-integer-attempt.log>) ·
+      [Bit-complement replay](<D:/Aletheia-build/t04-integer-replay-20261203/03-bit-complement-native.log>) ·
+      [Mutation check](<D:/Aletheia-build/t04-integer-replay-20261203/08-integer-mutation.json>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-integer-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the Win64 switch fixtures on their M3 inputs.
+      The C renderer proves nested table setup jointly when a setup register
+      is used only by another projected dispatch. It requires dead setup
+      outputs on every case edge and requires every table in the joint proof
+      to appear in the emitted C. Remapped cases retain their recovered order
+      and fallthrough. The simple, nested, remapped,
+      and loop fixtures matched native returns and output words where present
+      in 1,336 comparisons across `/Od` and `/O2` rebuilds. The two nested
+      controls kept both tables in IR and fell back to Evidence when a case
+      consumed the table base or a flag set by dispatch. All 940 ordinary-v1
+      reports matched their baselines. The previous and current CLI both add
+      repeated Evidence mappings for one epilogue in the generated `/Od`
+      remapped DLL.
+      [Switch replay](<D:/Aletheia-build/t04-switch-replay-20261203/08-switch-replay.log>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-switch-replay-20261203/ordinary-comparison.json>) ·
+      [Epilogue mapping observation](<D:/Aletheia-build/t04-switch-replay-20261203/04-switch-replay-final.log>)
+    - [x] Replay the short-circuit and loop-control fixtures on their M3 inputs.
+      For joined branch flags, the C renderer proves a supported integer
+      comparison reaches the branch on every path and captures its result at
+      the comparison. The capture survives register changes and supplies
+      `posttest_controls`' loop condition on both paths to the latch.
+      The three loop-control and three short-circuit exports matched native
+      returns in 2,124 comparisons across `/Od` and `/O2` C rebuilds, including
+      null inputs on short-circuited memory reads. Another 1,128 comparisons
+      covered joins with different operand widths and a later register write.
+      A path with flags from an arithmetic update retained Evidence. All 940
+      ordinary-v1 CLI reports matched their baselines.
+      [Loop replay](<D:/Aletheia-build/t04-loop-replay-20261203/01-loop-attempt.log>) ·
+      [Short-circuit replay](<D:/Aletheia-build/t04-loop-replay-20261203/02-short-circuit.log>) ·
+      [Joined comparisons](<D:/Aletheia-build/t04-loop-replay-20261203/03-joined-comparisons.log>) ·
+      [Ordinary corpus](<D:/Aletheia-build/t04-loop-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the multi-hop and mixed-width Win64 call fixtures.
+      The multi-hop replay links the emitted entry, middle function, and
+      five-argument leaf. The stack-call replay links both emitted bodies,
+      including the 64-bit sixth argument and return. On 70 multi-hop and
+      72 stack-call inputs, the traced native builds matched the original
+      untraced returns. The C rebuilds matched those returns and the ordered
+      call identities and arguments in 568 comparisons across `/Od` and
+      `/O2` source and replay builds. A control that truncated only the
+      recorded sixth argument changed the trace while preserving the return.
+      The production CLI's SHA-256 matched the binary from the loop replay.
+      [Multi-hop replay](<D:/Aletheia-build/t04-call-chain-replay-20261203/02-call-chain-trace.log>) ·
+      [Stack-call replay](<D:/Aletheia-build/t04-call-chain-replay-20261203/03-stack-call-trace.log>) ·
+      [Trace truncation control](<D:/Aletheia-build/t04-call-chain-replay-20261203/07-wide-trace-mutation.json>)
+    - [x] Extend native C replay to the signed and unsigned division fixtures.
+      All eight 8-, 16-, 32-, and 64-bit exports emit C and replay at
+      `/Od` and `/O2`. The 1,948 existing normal cases and 20 new fault cases
+      matched for 3,936 comparisons. The replay compares the full exported
+      quotient, the stored remainder, the Windows exception class, and
+      memory written before the fault. The narrow assembly exports
+      explicitly extend their quotients to EAX to establish the result
+      width without debug information. The unsigned 128-by-64-bit path
+      uses the shared Win64 division runtime. All 940 frozen ordinary
+      reports were identical as JSON across the two symbol modes.
+      [Native division replay](<D:/Aletheia-build/t04-division-replay-20261203/01-division-native.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-division-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the eight wide multiply exports with live carry and overflow.
+      The 576 existing native input pairs matched both `/Od` and `/O2` C
+      rebuilds for 1,152 comparisons of the low product and full 24-byte
+      output buffer, including the high half, carry, and overflow. The
+      narrow assembly exports explicitly zero-extend their low product
+      into EAX. C derives the shared carry and overflow value from the
+      captured halves and requires a product definition on every reaching
+      path. Native SETcc and CMOV controls added 1,072 comparisons,
+      including a join of signed and unsigned products.
+      All 940 frozen ordinary reports were identical as JSON.
+      [Native multiplication replay](<D:/Aletheia-build/t04-wide-multiply-replay-20261203/01-multiply-native.log>) ·
+      [Flag controls](<D:/Aletheia-build/t04-wide-multiply-replay-20261203/06-flag-controls.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-wide-multiply-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the seven Win64 bit-scan-forward exports.
+      The 476 native inputs matched both `/Od` and `/O2` C rebuilds in
+      952 comparisons. C reads the operand once, captures ZF, and uses
+      ordinary fixed-width integer operations to recover the lowest set
+      bit index. The zero-input proof follows the known flag through the
+      CFG and requires every undefined destination lane to stay unobserved
+      until overwritten. The three memory widths matched 408 boundary reads
+      and six access faults at the first inaccessible byte. All 940 frozen
+      ordinary reports were identical as JSON.
+      [Native bit-scan replay](<D:/Aletheia-build/t04-bit-scan-replay-20261203/01-bit-scan-native.log>) ·
+      [Protected-page controls](<D:/Aletheia-build/t04-bit-scan-replay-20261203/06-guard-controls.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-bit-scan-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the 16 legacy packed-dword and XMM byte-shift exports.
+      The 1,024 original inputs matched both C rebuild levels in 2,048
+      comparisons of the full 256-bit result. C tracks which vector bytes
+      are defined and retains the original upper lanes on legacy XMM
+      writes. The runtime issues one native 128-bit or 256-bit access at
+      each memory operand, with the original alignment rule. Another 192
+      guard-page, unaligned, and overlap comparisons matched, including
+      88 access faults.
+      The frozen C inventory gained `XXH32_copyState` and `XXH64_reset`
+      in both symbol modes. Both passed the native scorer on 40 frozen
+      inputs per mode. The other 936 reports matched the baseline.
+      [Packed-dword replay](<D:/Aletheia-build/t04-packed-vector-replay-20261203/01-packed-native.log>) ·
+      [Memory controls](<D:/Aletheia-build/t04-packed-vector-replay-20261203/06-packed-controls.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-packed-vector-replay-20261203/ordinary-comparison.json>) ·
+      [Native score](<D:/Aletheia-build/t04-packed-vector-replay-20261203/05-packed-score.log>)
+    - [x] Replay the six legacy packed memory copies and the 12 VEX packed
+      move forms. The complete output buffers matched in another 240
+      comparisons at `/Od` and `/O2`, including the upper-half clearing
+      of VEX 128-bit loads and copies.
+      [Win64 fixture suite](<D:/Aletheia-build/t04-packed-vector-replay-20261203/02-fixtures-final.log>)
+    - [x] Replay `avx_zero_upper` and `avx_zero_all` with private XMM saves.
+      The proof tracks full 16-byte save slots across fixed stack adjustments
+      and intersects the saved and restored facts at every join. Each return
+      must preserve XMM6 through XMM15. Both exports and three controls matched
+      their complete output buffers in 160 native comparisons across `/Od`
+      and `/O2`. The controls cover an aligned save across a nested stack
+      adjustment, a branch that bypasses the save and restore, and the upper
+      lane clearing of a VEX restore. The native caller seeded all ten
+      nonvolatile registers and caught a deliberately omitted XMM15 restore.
+      All five functions passed the scorer's C grammar and runtime contract.
+      All 940 frozen ordinary reports matched the preceding projection.
+      [Compiled C replay](<D:/Aletheia-build/t04-avx-nonvolatile-replay-20261203/06-frame-controls.log>) ·
+      [Native ABI control](<D:/Aletheia-build/t04-avx-nonvolatile-replay-20261203/00-abi-control.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-avx-nonvolatile-replay-20261203/07-contract-check.log>) ·
+      [Win64 fixture suite](<D:/Aletheia-build/t04-avx-nonvolatile-replay-20261203/02-fixtures-native.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-avx-nonvolatile-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the 56 AVX packed arithmetic and square-root exports.
+      The native runtime preserves lane order, the 128-bit forms' cleared
+      upper lanes, and MXCSR controls and status. Each memory source is read
+      once at the original width. Both rebuild levels matched all 10,752
+      original cases, including NaN payloads, denormals, rounding modes and
+      EFLAGS observations. The constant flags from `cmp reg, reg` matched
+      native execution for all 16 SETcc conditions at both rebuild levels.
+      Another 32 comparisons checked aliasing, guard
+      pages and FP exceptions, including 20 matching faults and access-fault
+      precedence over an unmasked divide. All 56 emitted units passed the
+      scorer's C grammar and hook checks. All 940 frozen ordinary reports
+      matched the preceding projection.
+      [Win64 replay](<D:/Aletheia-build/t04-avx-packed-float-replay-20261203/01-focused.log>) ·
+      [Constant flag controls](<D:/Aletheia-build/t04-avx-packed-float-replay-20261203/06-constant-flags.log>) ·
+      [Fault and overlap controls](<D:/Aletheia-build/t04-avx-packed-float-replay-20261203/02-fp-fault-controls-final.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-avx-packed-float-replay-20261203/07-contract-check.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-avx-packed-float-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the 28 AVX scalar arithmetic and square-root exports, two
+      AVX scalar-move exports, and a legacy scalar load followed by an XMM
+      store. The proof follows the exact scalar and merge lanes through
+      register aliases and clears the VEX upper lanes. The 4,688 comparisons
+      at `/Od` and `/O2` matched the complete native records. The memory
+      arithmetic forms also matched the XMM0 return bits. A separate caller
+      checked 36 raw `float` and `double` returns directly in XMM0, including
+      signaling NaNs. The 52 guard-page, aliasing and exception comparisons
+      included 28 matching faults. All 31 units passed the scorer's C grammar
+      and hook checks. `XXH64_copyState` gained C in both frozen symbol modes
+      and validated all 18 cases in each. The other 938 reports matched.
+      [Win64 replay](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/02-fixtures.log>) ·
+      [Raw XMM returns](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/02-scalar-return.log>) ·
+      [Memory and FP fault controls](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/02-fp-fault-controls.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/07-contract-check-final.log>) ·
+      [Frozen replay](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/08-frozen-score-final.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-avx-scalar-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay all 448 legacy SSE and AVX floating-point comparison-mask
+      exports. Each helper uses the original immediate predicate, and the C
+      projection preserves legacy upper lanes, AVX scalar merge lanes and
+      AVX upper-lane clearing. All 64,512 comparisons at `/Od` and `/O2`
+      matched the native result, integer flags and MXCSR records. The 144
+      additional checks covered legacy alignment, exact scalar and packed
+      reads, aliasing and FP exceptions, including 84 matching faults.
+      All 448 emitted units passed the scorer's C grammar and hook checks.
+      All 940 frozen ordinary reports matched the preceding projection.
+      [Win64 replay](<D:/Aletheia-build/t04-float-mask-replay-20261203/01-focused.log>) ·
+      [Alignment and FP fault controls](<D:/Aletheia-build/t04-float-mask-replay-20261203/02-mask-fault-controls.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-float-mask-replay-20261203/07-contract-check.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-float-mask-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay all 20 SSE and AVX reciprocal and reciprocal-square-root
+      estimate exports. The C runtime executes the matching native estimate
+      opcode and keeps the original memory width and alignment. It preserves
+      legacy destination lanes, keeps the VEX scalar merge, and clears VEX
+      upper lanes. Both rebuild levels matched all 57,680 native vector,
+      flags, and MXCSR records. The 120 fault and aliasing checks included
+      44 matching faults. Six lane tests verified where C can observe the
+      result and where unknown source or merge lanes require Evidence.
+      All 20 emitted units passed the scorer's C grammar and hook checks.
+      All 940 frozen ordinary reports matched the preceding projection.
+      [Win64 replay](<D:/Aletheia-build/t04-float-estimate-replay-20261203/01-focused-final.log>) ·
+      [Memory and lane controls](<D:/Aletheia-build/t04-float-estimate-replay-20261203/02-guards.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-float-estimate-replay-20261203/07-contract-check.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-float-estimate-replay-20261203/ordinary-comparison.json>)
+    - [x] Inventory C projection across the Win64 fixture DLLs listed in the
+      AST integration log. Across 178 distinct fixture identities, 996
+      named export rows emit C and 500 emit Evidence, including deliberate
+      refusal controls. The inventory records each binary hash, export RVA,
+      IR operation counts and diagnostics. The packed conversion, F16C and
+      FMA3 families account for 48, 36 and 192 Evidence rows respectively.
+      Recompilation and native validation remain tracked by fixture input plan.
+      [Fixture projection inventory](<D:/Aletheia-build/t04-float-estimate-replay-20261203/win64-fixture-projection.json>)
+    - [x] Replay all 48 SSE2 and AVX packed conversion exports. The C runtime
+      uses the matching native conversion and reads each memory operand at
+      its original 8-, 16-, or 32-byte width. The lane proof checks the exact
+      register input width and accounts for narrowed results, legacy upper
+      lanes, and VEX zeroing. Both rebuild levels matched 49,152 native
+      vector, flags, and MXCSR records. The 420 boundary, aliasing and
+      exception checks included 240 matching faults. Seven lane controls
+      checked partial inputs, preserved lanes, and a register alias.
+      All 48 emitted units passed the scorer's C grammar and hook checks.
+      The fixture inventory rose to 1,044 C rows of 1,496, with all 1,448
+      other rows unchanged. All 940 frozen ordinary reports matched.
+      [Win64 replay](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/01-focused.log>) ·
+      [Memory, exceptions and lane controls](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/02-guards.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay all 36 F16C register and memory exports. Both rebuild
+      levels matched 143,360 native result, destination, flags, and MXCSR
+      records, including every binary16 bit pattern at both widening widths.
+      The 8- and 16-byte `vcvtps2ph` stores use the native memory form at
+      the mapped destination. The 384 relocated-address comparisons
+      included 276 matching faults and checked access-fault precedence
+      over invalid-operation and inexact exceptions. Eight lane controls
+      checked the exact widening input, upper-lane zeroing, and preservation
+      of the source across narrowing stores. All 36 emitted units passed
+      the scorer's C grammar and hook checks. The fixture inventory rose
+      to 1,080 C rows of 1,496, with all 1,460 other rows unchanged.
+      All 940 frozen ordinary reports matched the preceding build.
+      [Win64 replay](<D:/Aletheia-build/t04-f16c-replay-20261203/01-focused.log>) ·
+      [Mapped memory, exceptions and lane controls](<D:/Aletheia-build/t04-f16c-replay-20261203/02-guards.log>) ·
+      [F16C store ordering controls](<D:/Aletheia-build/t04-packed-conversion-replay-20261203/f16c-native-store-order.json>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-f16c-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-f16c-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-f16c-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay all 192 FMA3 exports with the encoded operand order.
+      Three scalar encodings and their swapped-multiplicand controls agreed
+      on the finite input. Swapping the multiplicands changed the selected
+      NaN in all four multiple-NaN inputs. The emitted C keeps those operand
+      roles, the original memory read width, and scalar merge lanes.
+      Both rebuild levels matched 49,152 native vector, flags, and MXCSR
+      records. Another 1,536 relocated memory and exception comparisons
+      included 768 matching faults. The six register-alias forms matched
+      384 records, and nine lane controls checked exact input requirements.
+      All 192 emitted units passed the scorer's C grammar and hook checks.
+      The fixture inventory rose to 1,272 C rows of 1,496, with all 1,304
+      other rows unchanged. All 940 frozen ordinary reports matched.
+      [Win64 replay](<D:/Aletheia-build/t04-fma3-replay-20261203/01-focused.log>) ·
+      [Relocated memory and lane controls](<D:/Aletheia-build/t04-fma3-replay-20261203/02-guards.log>) ·
+      [Register alias replay](<D:/Aletheia-build/t04-fma3-replay-20261203/06-register-alias.log>) ·
+      [Native FMA operand-order controls](<D:/Aletheia-build/t04-f16c-replay-20261203/fma-operand-order.json>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-fma3-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-fma3-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-fma3-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay the 42 named scalar exports in the move, arithmetic,
+      comparison, conversion, and selection fixtures. Both rebuild levels
+      matched 7,736 native records on the original input plans, including
+      scalar returns, exact memory widths, MXCSR, branches and SETcc.
+      Another 196 relocated-memory comparisons covered all 16 conditions
+      and matched 86 faults. The 36 raw ABI comparisons retained exact
+      NaN payloads, including signaling NaNs. The scalar comparison join
+      matched 32 additional native records, and a join mixing integer and
+      scalar flag definitions retained Evidence. The scorer accepted all
+      42 emitted units. The fixture inventory rose to 1,314 C rows of
+      1,496, with the other 1,454 rows unchanged. All 940 frozen ordinary
+      reports matched the preceding build.
+      [Win64 replay](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/01-focused.log>) ·
+      [Relocated memory and condition controls](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/02-guards.log>) ·
+      [Raw scalar ABI](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/06-scalar-abi.log>) ·
+      [Flag join controls](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/10-flags-join.log>) ·
+      [Scorer contract check](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-legacy-scalar-replay-20261203/ordinary-comparison.json>)
+    - [ ] Replay the 56 unsigned scalar conversion exports. All 56 now
+      emit C and build with the shared runtime at `/Od` and `/O2`.
+      Decoding the original exports and all 44 runtime helpers verified
+      the integer and scalar widths, embedded rounding, and SAE. The
+      reference checks matched 45,440 cases, including 4,010 modeled
+      traps. Native replay of the original and both C rebuilds still
+      requires an AVX-512F host.
+      The projection map rose to 1,370 C rows of 1,496. The other 1,440
+      export rows and all 940 ordinary-v1 reports matched their baselines.
+      All 56 emitted functions passed the scorer's C and runtime contract.
+      [Fixture build and reference cases](<D:/Aletheia-build/t04-unsigned-scalar-replay-20261203/01-unsigned.log>) ·
+      [Runtime encoding audit](<D:/Aletheia-build/t04-unsigned-scalar-replay-20261203/encoding-audit.json>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-unsigned-scalar-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-unsigned-scalar-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-unsigned-scalar-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay Win64 narrow register shifts, rotates, and standalone
+      dividend sign extensions. The C renderer masks CL, saturates narrow
+      arithmetic right shifts, and reduces rotate counts for the result while
+      IR retains the count used to determine which flags are defined.
+      Branches can reuse comparisons across a rotate when all their flags
+      survive it, including at a join. The carry and undefined-overflow
+      controls retain Evidence. Standalone CBW, CWD, CDQ, and CQO preserve
+      the register lanes specified by each instruction.
+      Return recovery follows the lanes preserved by partial accumulator
+      writes on every return path. Matching PDBs can still give the function
+      its declared narrower result when the required lanes are proved.
+      The 29 exports matched 315,096 native comparisons at `/Od` and `/O2`,
+      including every CL byte. The rotate flag probe matched 576 records.
+      Coverage rose from 1,370 to 1,376 of 1,496 existing fixture rows.
+      The stripped ordinary corpus gained `checked_mul_u32` and retained its
+      previous C rows. Its 81 frozen cases matched returns and output bytes
+      at both rebuild levels in both symbol modes. The same replay checked
+      263 image-backed inputs for `word_result` in each configuration.
+      Of 940 ordinary reports, 937 matched exactly. In addition to the new
+      projection, two `quicksort_i32` reports cite the next unsupported
+      instruction and retain the same Evidence text.
+      [Register fixture replay](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/01-shifts.log>) ·
+      [Native rotate flags](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/rotate-flags-native.json>) ·
+      [Return-width replay](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/return-width-native-replay.json>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-narrow-shift-replay-20261203/ordinary-comparison.json>)
+    - [x] Replay Win64 memory shifts and rotates. Each external memory
+      operand goes through one native read-modify-write instruction.
+      Private stack locals use width-bounded C expressions. A masked-zero
+      immediate retains the reaching flags and can still fault as a write.
+      The recompiled fixtures matched 153,120 native comparisons at
+      `/Od` and `/O2`, including 1,728 matching write faults. The matrix
+      covered all five operations at all four widths, every CL byte,
+      immediate zero and overshift cases, and the original `shl_memory`
+      export. A separate replay matched 2,560 comparisons of returns and
+      memory bytes in a relocated image. Coverage rose to 1,377 of 1,496
+      fixture exports. The other 1,495 rows and all 940 ordinary reports
+      matched the previous build.
+      [Native fixture replay](<D:/Aletheia-build/t04-memory-shift-replay-20261203/02-memory-shifts.log>) ·
+      [Helper encoding audit](<D:/Aletheia-build/t04-memory-shift-replay-20261203/helper-encodings.json>) ·
+      [Relocated image replay](<D:/Aletheia-build/t04-memory-shift-replay-20261203/image-replay.json>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-memory-shift-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-memory-shift-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-memory-shift-replay-20261203/ordinary-comparison.json>)
+    - [x] Lift and replay the Win64 BMI2 shifts SHLX, SHRX and SARX.
+      The IR represents a separate source and count, and preserves the
+      flags that reach later instructions. C projection covers 32- and
+      64-bit register and memory source forms, including a local stack
+      operand and a destination that aliases its count. Recompiled C
+      matched 167,476 native comparisons at /Od and /O2 across 11
+      exports. Another 43,764 comparisons covered all six memory forms
+      and a dead-result load, including 252 matching read faults.
+      The pinned fixture inventory gained SHLX in the original
+      `ast_variable_shifts` DLL, for 1,378 of 1,496 exports. The other 1,495
+      rows and all 940 ordinary-v1 reports matched the prior build.
+      [BMI2 fixture replay](<D:/Aletheia-build/t04-bmi2-shift-replay-20261203/native-replay.log>) ·
+      [Protected-page replay](<D:/Aletheia-build/t04-bmi2-shift-replay-20261203/guard-replay.log>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-bmi2-shift-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-bmi2-shift-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-bmi2-shift-replay-20261203/ordinary-comparison.json>)
+    - [x] Lift Win64 SHLD and SHRD and replay count-proved forms. The IR
+      models the result and defined flags for all three operand widths.
+      C requires a proven effective count at most 16 for variable
+      16-bit forms. An immediate masked to zero keeps the reaching
+      flags. A nonzero immediate can feed an adjacent zero test.
+      A masked-zero memory count still executes one native
+      read-modify-write. Recompiled C matched 112,136 register
+      comparisons and 43,764 memory comparisons at /Od and /O2,
+      including 504 matching write faults. Another 10,240 comparisons
+      matched returns and writes to relocated image data. The pinned
+      fixture inventory gained SHLD for 1,379 of 1,496 exports, and
+      all 940 frozen ordinary reports matched the prior build. Native
+      probes verified 38,880 register and flag cases and 414 guarded memory cases.
+      [Fixture replay](<D:/Aletheia-build/t04-double-shift-replay-20261203/native-focused.log>) ·
+      [Relocated image replay](<D:/Aletheia-build/t04-double-shift-replay-20261203/image-replay.json>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-double-shift-replay-20261203/07-contract-check.log>) ·
+      [Fixture projection delta](<D:/Aletheia-build/t04-double-shift-replay-20261203/fixture-projection-delta.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-double-shift-replay-20261203/ordinary-comparison.json>) ·
+      [Register probe](<D:/Aletheia-build/t04-double-shift-semantics-20261203/native-results.json>) ·
+      [Memory probe](<D:/Aletheia-build/t04-double-shift-semantics-20261203/native-memory-results.json>)
+    - [x] Project additional live-flag consumers of SHLD and SHRD.
+      At a known nonzero effective count, C can use CF, SF, ZF, and PF in
+      branches, SETcc, and CMOVcc. It can also use OF when the count is one, and
+      forward CF to a rotate through carry. The memory helper returns flags
+      from the same read-modify-write. Undefined overflow and unproved
+      variable counts retain Evidence output.
+      Recompiled C matched 922,240 native comparisons across all 440
+      nonzero, defined immediate-count combinations of direction, width,
+      and operand form at `/Od` and `/O2`. The targeted register and
+      memory fixtures matched another 67,896 comparisons, including
+      48 protected-page write faults. All 1,496 prior fixture projections
+      and 940 frozen ordinary reports matched the previous build exactly.
+      [All defined immediate counts](<D:/Aletheia-build/t04-double-shift-flags-20261203/all-flags-replay.json>) ·
+      [Targeted native replay](<D:/Aletheia-build/t04-double-shift-flags-20261203/focused.log>) ·
+      [Scorer runtime contract](<D:/Aletheia-build/t04-double-shift-flags-20261203/scorer-contract.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-double-shift-flags-20261203/ordinary-comparison.json>)
+    - [x] Lift and replay RCL and RCR, with CLC, STC and CMC. C uses
+      the reaching carry from supported comparisons, bit tests, control
+      instructions and rotates. It can use outgoing carry in another
+      rotate or a carry predicate. Evidence covers unsupported incoming
+      carry and live overflow. Memory hooks preserve write access when
+      the effective distance is zero. Recompiled C matched 212,904
+      register comparisons, 62,520 guarded memory comparisons including
+      720 write faults, and 10,240 comparisons on relocated image data.
+      The new fixture projects 25 of its 27 exports to C. The pinned
+      1,496 fixture rows and 940 frozen ordinary reports all matched
+      the prior build.
+      [Fixture replay](<D:/Aletheia-build/t04-carry-rotate-replay-20261203/focused.log>) ·
+      [Relocated image replay](<D:/Aletheia-build/t04-carry-rotate-replay-20261203/image-replay.json>) ·
+      [Scorer contract](<D:/Aletheia-build/t04-carry-rotate-replay-20261203/07-contract-check.log>) ·
+      [Fixture projections](<D:/Aletheia-build/t04-carry-rotate-replay-20261203/carry-fixture-projection.json>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-carry-rotate-replay-20261203/ordinary-comparison.json>) ·
+      [Carry-rotate register probe](<D:/Aletheia-build/t04-carry-rotate-semantics-20261203/native-results.json>) ·
+      [Carry-rotate memory probe](<D:/Aletheia-build/t04-carry-rotate-semantics-20261203/native-memory-results.json>)
+    - [x] Lift and replay BMI2 RORX through IR evaluation and C preview.
+      The native probe checked 6,144 results and flag states. Recompiled C
+      matched 16,944 native comparisons at `/Od` and `/O2` across every
+      immediate, both operand widths, and register and memory sources.
+      The memory fixtures covered 16 read faults on protected pages,
+      including masked-zero counts and unused results. The 1,496 pinned
+      fixture projections and 940 frozen ordinary reports matched the
+      prior build exactly.
+      [All encoded counts](<D:/Aletheia-build/t04-rorx-replay-20261203/all-encoding-replay.json>) ·
+      [Native fixture replay](<D:/Aletheia-build/t04-rorx-replay-20261203/focused.log>) ·
+      [Frozen report comparison](<D:/Aletheia-build/t04-rorx-replay-20261203/ordinary-comparison.json>) ·
+      [Native RORX probe](<D:/Aletheia-build/t04-rorx-semantics-20261203/native-results.json>)
 - [x] Accept the `ordinary-v1` Win64 corpus freeze for decompiler qualification.
   The accepted record pins 19 programs, 38 variants, and 470 exact identity
   rows, with 235 at each optimization level. Both rows for each of the two

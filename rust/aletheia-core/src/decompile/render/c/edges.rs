@@ -1,5 +1,6 @@
 //! Edge transfers for register classes that could not be coalesced.
 
+use super::TableSwitches;
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::decompile::ast::{RegisterFlow, VarId};
 use crate::ir::liveness::Liveness;
@@ -22,6 +23,7 @@ impl Copies {
         flow: &RegisterFlow,
         layout: &Layout<'_>,
         live: &Liveness,
+        tables: &TableSwitches,
         cancel: Cancellation<'_>,
     ) -> Result<Option<Self>, Cancelled> {
         let mut assignments = BTreeMap::<Edge, Vec<_>>::new();
@@ -67,15 +69,19 @@ impl Copies {
             if !successors.contains(&target) {
                 return Ok(None);
             }
-            // A predicate can run its copy after evaluating the branch but
-            // before the selected arm. Other admitted edges have one successor.
+            // The predicate runs its copy only after selecting the branch arm.
             if matches!(
                 layout.function.instructions[source].operation,
                 Operation::Branch { .. }
             ) {
                 continue;
             }
-            if successors != [target] {
+            let table_edge = tables.get(from).is_some()
+                && layout
+                    .function
+                    .jump_table(from)
+                    .is_some_and(|table| table.cases.iter().any(|case| case.target_va == edge.to));
+            if successors != [target] && !table_edge {
                 return Ok(None);
             }
             markers.push(edge);

@@ -1,11 +1,19 @@
+//! Discover and summarize local Win64 calls.
+//!
+//! Narrow results use separate callee and caller evidence, following the
+//! distinction in Ghidra 12.2 coreaction.cc between ActionReturnRecovery
+//! and ActionActiveReturn.
+
 use super::{
-    CallFunction, CallResultWidth, Callee, leaf, observed_result, recover, recursive, stack,
+    CallFunction, CallResultWidth, Callee, MappedCopy, call_input, leaf,
+    narrow_integer_result_defined, observed_result, recover, recursive, scalar_read, stack,
     summary,
 };
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::flow::{Layout, Ssa};
 use crate::ir::frame::{Analysis, StackState};
-use crate::ir::{Function, Operation};
+use crate::ir::liveness;
+use crate::ir::{Address, Function, Operation, Target, Width};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
@@ -14,14 +22,50 @@ pub(crate) struct LocalFunction {
     pub function: Function,
     pub frame: Analysis,
     pub stack_states: Vec<StackState>,
+    pub image: ImageCallFacts,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ImageCallFacts {
+    pub accesses: BTreeMap<u64, (Address, Width)>,
+    pub arguments: BTreeMap<(u64, usize), ImageArgument>,
+    pub code_is_read_only: bool,
+    pub fill_thunks: BTreeSet<u64>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ImageArgument {
+    pub readable: u32,
+    pub writable: u32,
 }
 
 pub(super) type Sites = BTreeMap<u64, Vec<(usize, u64)>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThunkEffect {
+    Rotate(Width),
+    ReadOnlyIatCopy,
+}
+
+pub(crate) struct SummaryOptions<F> {
+    pub limited: bool,
+    pub reduce_callee: F,
+}
 
 #[derive(Default)]
 pub(crate) struct Graph {
     pub sites: Sites,
     pub functions: BTreeMap<u64, LocalFunction>,
+    pub linear_procedures: BTreeSet<u64>,
+    pub copy_targets: BTreeSet<u64>,
+    pub mapped_copies: BTreeMap<u64, BTreeMap<usize, MappedCopy>>,
+    pub imported_thunks: BTreeMap<u64, ThunkEffect>,
+}
+
+pub(super) struct FunctionSummaries {
+    pub(super) callees: BTreeMap<u64, Callee>,
+    pub(super) original_sites: BTreeMap<u64, Vec<super::CallSite>>,
+    refused_recursion: bool,
 }
 
 impl Graph {
@@ -63,14 +107,15 @@ impl Graph {
         }
     }
 
-    pub(crate) fn summarize(
+    pub(crate) fn summarize<E: From<Cancelled>>(
         mut self,
         root: &Function,
         mut frame: Analysis,
         stack_states: &[StackState],
-        limited: bool,
+        root_image: ImageCallFacts,
+        options: SummaryOptions<impl Fn(&LocalFunction) -> Result<Option<LocalFunction>, E>>,
         cancel: Cancellation<'_>,
-    ) -> Result<Analysis, Cancelled> {
+    ) -> Result<Analysis, E> {
         let root_va = root.entry_va;
         let sites = self.sites.get(&root_va).map_or(&[][..], Vec::as_slice);
         let has_bit_copies = !frame.partial
@@ -92,7 +137,7 @@ impl Graph {
             return Ok(frame);
         }
 
-        let mut groups = groups(&self.sites, cancel)?;
+        let groups = groups(&self.sites, cancel)?;
         let root_group = groups
             .iter()
             .find(|group| group.contains(&root_va) && is_recursive(group, &self.sites))
@@ -110,12 +155,85 @@ impl Graph {
                     function: root.clone(),
                     frame: frame.clone(),
                     stack_states: stack_states.to_vec(),
+                    image: root_image,
                 },
             );
         }
 
+        let FunctionSummaries {
+            mut callees,
+            mut original_sites,
+            refused_recursion,
+        } = self.summarize_functions(groups, options, cancel)?;
+        let sites = &self.sites[&root_va];
+        if let Some(callee) = callees.remove(&root_va) {
+            frame = callee.local.frame;
+        } else {
+            let retained: Vec<_> = sites
+                .iter()
+                .copied()
+                .filter(|&(_, target)| !root_group.contains(&target))
+                .collect();
+            frame.call_sites = recover(
+                &layout,
+                &ssa,
+                &retained,
+                &callees,
+                stack_states,
+                &mut frame,
+                cancel,
+            )?;
+        }
+        if refused_recursion {
+            frame
+                .warnings
+                .push("Local call evidence stopped at unproven recursive call edges.".into());
+        }
+        let mut reachable = BTreeSet::from([root_va]);
+        let mut pending: Vec<_> = frame.call_sites.iter().map(|site| site.target_va).collect();
+        while let Some(target) = pending.pop() {
+            cancel.check()?;
+            if reachable.insert(target)
+                && let Some(callee) = callees.get(&target)
+            {
+                pending.extend(
+                    original_sites
+                        .get(&target)
+                        .unwrap_or(&callee.local.frame.call_sites)
+                        .iter()
+                        .map(|site| site.target_va),
+                );
+            }
+        }
+        frame.call_functions = callees
+            .into_iter()
+            .filter_map(|(entry_va, callee)| {
+                let call_sites = original_sites
+                    .remove(&entry_va)
+                    .unwrap_or(callee.local.frame.call_sites);
+                (reachable.contains(&entry_va) && !call_sites.is_empty()).then_some(CallFunction {
+                    entry_va,
+                    entry_rva: callee.local.rva,
+                    call_sites,
+                })
+            })
+            .collect();
+        Ok(frame)
+    }
+
+    pub(super) fn summarize_functions<E: From<Cancelled>>(
+        &mut self,
+        mut groups: Vec<Vec<u64>>,
+        options: SummaryOptions<impl Fn(&LocalFunction) -> Result<Option<LocalFunction>, E>>,
+        cancel: Cancellation<'_>,
+    ) -> Result<FunctionSummaries, E> {
+        let SummaryOptions {
+            limited,
+            reduce_callee,
+        } = options;
         let mut resolved = BTreeSet::new();
         let mut callees = BTreeMap::new();
+        let mut original_sites = BTreeMap::new();
         let mut refused_recursion = false;
         while !groups.is_empty() {
             cancel.check()?;
@@ -148,65 +266,89 @@ impl Graph {
                         .copied()
                         .filter(|&(_, target)| !recursive || !group.contains(&target))
                         .collect();
-                    let callee = summarize_callee(function, &sites, &callees, cancel)?;
+                    let mut callee = summarize_callee(
+                        function,
+                        &sites,
+                        &callees,
+                        &self.imported_thunks,
+                        cancel,
+                    )?;
+                    if !recursive
+                        && callee
+                            .leaf_proof
+                            .as_ref()
+                            .is_none_or(|proof| !proof.image_memory.observed())
+                        && (!callee.closed_integer_summary
+                            || callee.leaf_proof.as_ref().is_some_and(|proof| {
+                                proof.fixed_pointer_effects && !proof.memory.writes
+                            }))
+                        && self.linear_procedures.contains(&va)
+                        && let Some(proof) = scalar_read::prove(&callee, &self.copy_targets)
+                            .or_else(|| {
+                                scalar_read::prove_image_copies(
+                                    &callee,
+                                    self.mapped_copies.get(&va)?,
+                                )
+                            })
+                    {
+                        callee.leaf_proof = Some(proof);
+                        callee.closed_integer_summary = true;
+                        callee.reads_incoming_volatile = false;
+                    }
+                    if !recursive
+                        && !limited
+                        && !callee.closed_integer_summary
+                        && callee.leaf_proof.is_none()
+                        && let Some(reduced) = reduce_callee(&callee.local)?
+                        && let Some(retained) =
+                            retained_sites(&callee.local.function, &reduced.function, &sites)
+                    {
+                        let retry = summarize_callee(
+                            reduced,
+                            &retained,
+                            &callees,
+                            &self.imported_thunks,
+                            cancel,
+                        )?;
+                        if retry.closed_integer_summary || retry.leaf_proof.is_some() {
+                            // Closure and ABI facts come from one function view.
+                            // The report still lists calls found in the original lift.
+                            original_sites.insert(va, callee.local.frame.call_sites);
+                            callee = retry;
+                        }
+                    }
                     callees.insert(va, callee);
                 }
             }
         }
 
-        if let Some(callee) = callees.remove(&root_va) {
-            frame = callee.local.frame;
-        } else {
-            let retained: Vec<_> = sites
-                .iter()
-                .copied()
-                .filter(|&(_, target)| !root_group.contains(&target))
-                .collect();
-            frame.call_sites = recover(
-                &layout,
-                &ssa,
-                &retained,
-                &callees,
-                stack_states,
-                &mut frame,
-                cancel,
-            )?;
-        }
-        if refused_recursion {
-            frame
-                .warnings
-                .push("Local call evidence stopped at unproven recursive call edges.".into());
-        }
-        let mut reachable = BTreeSet::from([root_va]);
-        let mut pending: Vec<_> = frame.call_sites.iter().map(|site| site.target_va).collect();
-        while let Some(target) = pending.pop() {
-            cancel.check()?;
-            if reachable.insert(target)
-                && let Some(callee) = callees.get(&target)
-            {
-                pending.extend(
-                    callee
-                        .local
-                        .frame
-                        .call_sites
-                        .iter()
-                        .map(|site| site.target_va),
-                );
-            }
-        }
-        frame.call_functions = callees
-            .into_iter()
-            .filter_map(|(entry_va, callee)| {
-                (reachable.contains(&entry_va) && !callee.local.frame.call_sites.is_empty())
-                    .then_some(CallFunction {
-                        entry_va,
-                        entry_rva: callee.local.rva,
-                        call_sites: callee.local.frame.call_sites,
-                    })
-            })
-            .collect();
-        Ok(frame)
+        Ok(FunctionSummaries {
+            callees,
+            original_sites,
+            refused_recursion,
+        })
     }
+}
+
+fn retained_sites(
+    original: &Function,
+    reduced: &Function,
+    sites: &[(usize, u64)],
+) -> Option<Vec<(usize, u64)>> {
+    let mut retained = Vec::new();
+    for &(at, target) in sites {
+        let instruction = &original.instructions[at];
+        if let Ok(index) = reduced
+            .instructions
+            .binary_search_by_key(&instruction.source.va, |i| i.source.va)
+        {
+            if reduced.instructions[index] != *instruction {
+                return None;
+            }
+            retained.push((index, target));
+        }
+    }
+    Some(retained)
 }
 
 fn is_recursive(group: &[u64], sites: &Sites) -> bool {
@@ -216,7 +358,7 @@ fn is_recursive(group: &[u64], sites: &Sites) -> bool {
             .any(|&(_, target)| target == group[0])
 }
 
-fn groups(sites: &Sites, cancel: Cancellation<'_>) -> Result<Vec<Vec<u64>>, Cancelled> {
+pub(super) fn groups(sites: &Sites, cancel: Cancellation<'_>) -> Result<Vec<Vec<u64>>, Cancelled> {
     // The graph has a small fixed callee limit. Group mutually reachable
     // members before removing any edges from failed recursive proofs.
     let mut pending: BTreeSet<_> = sites.keys().copied().collect();
@@ -263,10 +405,26 @@ pub(super) fn summarize_callee(
     mut function: LocalFunction,
     sites: &[(usize, u64)],
     callees: &BTreeMap<u64, Callee>,
+    imported_thunks: &BTreeMap<u64, ThunkEffect>,
     cancel: Cancellation<'_>,
 ) -> Result<Callee, Cancelled> {
     let layout = Layout::new(&function.function, cancel)?;
     let ssa = Ssa::build(&layout, cancel)?;
+    let mut imported_calls = BTreeMap::new();
+    if !layout.overlapping && !function.frame.partial {
+        for &(at, target) in sites {
+            cancel.check()?;
+            let instruction = &layout.function.instructions[at];
+            if let Some(&effect) = imported_thunks.get(&target)
+                && matches!(instruction.operation, Operation::Call { target: Target::Direct { va }, .. } if va == target)
+            {
+                for register in summary::import_arguments(effect) {
+                    call_input(&mut function.frame, &layout, &ssa, at, register, true);
+                }
+                imported_calls.insert(instruction.source.va, effect);
+            }
+        }
+    }
     function.frame.call_sites = recover(
         &layout,
         &ssa,
@@ -276,25 +434,52 @@ pub(super) fn summarize_callee(
         &mut function.frame,
         cancel,
     )?;
-    let result = observed_result(
+    let call_result_width = |source, allow_projection| {
+        if let Some(&effect) = imported_calls.get(&source) {
+            let width = match effect {
+                ThunkEffect::Rotate(width) => width,
+                ThunkEffect::ReadOnlyIatCopy => Width::W64,
+            };
+            return Some(CallResultWidth::Imported(width));
+        }
+        let index = function
+            .frame
+            .call_sites
+            .binary_search_by_key(&source, |site| site.source.va)
+            .ok()?;
+        let site = &function.frame.call_sites[index];
+        let width = if allow_projection {
+            site.result_width()
+        } else {
+            site.observed_result.as_ref().map(|result| result.width)
+        };
+        width.map(CallResultWidth::Local)
+    };
+    let observation = observed_result(
         &layout,
         &ssa,
-        |source| {
-            let index = function
-                .frame
-                .call_sites
-                .binary_search_by_key(&source, |site| site.source.va)
-                .ok()?;
-            Some(CallResultWidth::Local(
-                function.frame.call_sites[index]
-                    .observed_result
-                    .as_ref()?
-                    .width,
-            ))
-        },
+        |source| call_result_width(source, false),
         cancel,
-    )?
-    .integer();
+    )?;
+    let mut projected_result = None;
+    if matches!(observation, super::ReturnObservation::Unresolved)
+        && !layout.overlapping
+        && !function.frame.partial
+        && function.frame.scalar_result.is_none()
+    {
+        for width in [Width::W16, Width::W8] {
+            if narrow_integer_result_defined(
+                &layout,
+                width,
+                |source| call_result_width(source, true),
+                cancel,
+            )? {
+                projected_result = Some(width);
+                break;
+            }
+        }
+    }
+    let result = observation.integer();
     let inputs = stack::incoming_arguments(
         &layout,
         &ssa,
@@ -305,23 +490,100 @@ pub(super) fn summarize_callee(
     )?;
     let mut leaf_proof = None;
     let mut closed_integer_summary = false;
-    if result.is_some() {
+    if result.is_some() || projected_result.is_some() {
         if function
             .function
             .instructions
             .iter()
             .any(|instruction| matches!(instruction.operation, Operation::Call { .. }))
         {
-            closed_integer_summary = summary::prove(&function, &layout, &ssa, &inputs, cancel)?;
+            let pointer_effects = |target| {
+                callees
+                    .get(&target)
+                    .and_then(|callee| callee.leaf_proof.as_ref())
+                    .and_then(leaf::Proof::pointer_effects)
+            };
+            if let Some(proof) = summary::proof(
+                &function,
+                (&layout, &ssa),
+                &inputs,
+                projected_result,
+                &pointer_effects,
+                &imported_calls,
+                cancel,
+            )? {
+                closed_integer_summary = true;
+                if proof.memory.reads || proof.memory.writes || proof.image_memory.observed() {
+                    leaf_proof = Some(proof);
+                }
+            }
         } else {
-            leaf_proof = leaf::prove(&function, &layout, &ssa, &inputs, None, cancel)?;
+            leaf_proof = leaf::prove_body(
+                &function,
+                &layout,
+                &ssa,
+                &inputs,
+                None,
+                leaf::NestedEffects {
+                    narrow_result: projected_result,
+                    ..leaf::NestedEffects::default()
+                },
+                cancel,
+            )?;
         }
     }
+    if leaf_proof.is_none() && !closed_integer_summary {
+        projected_result = None;
+    }
+    // Only callees that failed both proofs can reach the unproven-call
+    // fallback, so only they pay for the entry-liveness pass. Calls get
+    // precise Win64 effects here: the generic barrier would mark every
+    // volatile register live at each call site and flag every non-leaf
+    // callee, while a call only reads its argument registers and clobbers
+    // the volatile set.
+    let reads_incoming_volatile = leaf_proof.is_none()
+        && !closed_integer_summary
+        && match layout.index(function.function.entry_va) {
+            Some(entry) => {
+                let unmodeled = liveness::RegSet::gpr(crate::ir::Gpr::Rax)
+                    .union(liveness::RegSet::gpr(crate::ir::Gpr::R10))
+                    .union(liveness::RegSet::gpr(crate::ir::Gpr::R11))
+                    .union(liveness::RegSet::FLAGS);
+                let clobbered =
+                    super::INTEGER_CALL_CLOBBERS.union(liveness::RegSet::gpr(crate::ir::Gpr::Rax));
+                let live = liveness::Liveness::compute_with_effects(
+                    &layout,
+                    liveness::RegSet::WIN64_RETURN,
+                    |instruction| match instruction.operation {
+                        Operation::Call { .. } => Some(liveness::Effects {
+                            uses: liveness::RegSet::gpr(crate::ir::Gpr::Rcx)
+                                .union(liveness::RegSet::gpr(crate::ir::Gpr::Rdx))
+                                .union(liveness::RegSet::gpr(crate::ir::Gpr::R8))
+                                .union(liveness::RegSet::gpr(crate::ir::Gpr::R9))
+                                .union(liveness::RegSet::gpr(crate::ir::Gpr::Rsp)),
+                            defs: clobbered,
+                            kills: clobbered,
+                            reads_memory: true,
+                            writes_memory: true,
+                            untracked: true,
+                            control: liveness::Control::Next,
+                        }),
+                        _ => None,
+                    },
+                    cancel,
+                )?
+                .live_in(entry);
+                live.intersects(unmodeled)
+            }
+            None => true,
+        };
     Ok(Callee {
         local: function,
         observed_result: result,
+        projected_result,
         stack_inputs: inputs,
         leaf_proof,
         closed_integer_summary,
+        reads_incoming_volatile,
     })
 }

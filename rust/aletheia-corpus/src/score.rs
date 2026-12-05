@@ -2032,7 +2032,21 @@ fn link_batch(
             hooks.insert(hook.prototype.name.clone(), definition);
         }
     }
-    let text = runtime::source(
+    use aletheia_core::decompile::c_runtime;
+
+    let memory_shift = contracts
+        .iter()
+        .flat_map(|contract| &contract.hooks)
+        .any(|hook| hook.family == HookFamily::MemoryShift);
+    let vector_memory = contracts
+        .iter()
+        .flat_map(|contract| &contract.hooks)
+        .any(|hook| hook.family == HookFamily::VectorMemory);
+    let vector_float = contracts
+        .iter()
+        .flat_map(|contract| &contract.hooks)
+        .any(|hook| hook.family == HookFamily::VectorFloat);
+    let mut text = runtime::source(
         base,
         size,
         executable,
@@ -2041,6 +2055,15 @@ fn link_batch(
         &hooks,
         &dispatch,
     );
+    if memory_shift {
+        text.push_str(c_runtime::MEMORY_SHIFT_HOOKS);
+    }
+    if vector_memory {
+        text.push_str(c_runtime::VECTOR_MEMORY_HOOKS);
+    }
+    if vector_float {
+        text.push_str(c_runtime::VECTOR_FLOAT_HOOKS);
+    }
     let runtime_stem = format!("{stem}_runtime");
     let runtime_object = compiler
         .compile(dir, &runtime_stem, &text, level)
@@ -2062,6 +2085,61 @@ fn link_batch(
             .map(|local| local.objects[level.index()].clone()),
     );
     objects.push(runtime_object);
+    if memory_shift {
+        objects.push(
+            compiler
+                .assemble_runtime(dir, "memory_shift", c_runtime::MEMORY_SHIFT_X64)
+                .map_err(|failure| {
+                    ScoreError::Harness(format!(
+                        "the Win64 memory-shift runtime did not assemble: {}\n{}",
+                        failure.codes, failure.log
+                    ))
+                })?,
+        );
+    }
+    if contracts.iter().any(|contract| {
+        contract.hooks.iter().any(|hook| {
+            matches!(
+                hook.family,
+                HookFamily::DivideError | HookFamily::UnsignedWideDivide
+            )
+        })
+    }) {
+        objects.push(
+            compiler
+                .assemble_runtime(dir, "divide_error", c_runtime::DIVIDE_ERROR_X64)
+                .map_err(|failure| {
+                    ScoreError::Harness(format!(
+                        "the Win64 divide-error runtime did not assemble: {}\n{}",
+                        failure.codes, failure.log
+                    ))
+                })?,
+        );
+    }
+    if vector_memory {
+        objects.push(
+            compiler
+                .assemble_runtime(dir, "vector_memory", c_runtime::VECTOR_MEMORY_X64)
+                .map_err(|failure| {
+                    ScoreError::Harness(format!(
+                        "the Win64 vector runtime did not assemble: {}\n{}",
+                        failure.codes, failure.log
+                    ))
+                })?,
+        );
+    }
+    if vector_float {
+        objects.push(
+            compiler
+                .assemble_runtime(dir, "vector_float", c_runtime::VECTOR_FLOAT_X64)
+                .map_err(|failure| {
+                    ScoreError::Harness(format!(
+                        "the Win64 AVX runtime did not assemble: {}\n{}",
+                        failure.codes, failure.log
+                    ))
+                })?,
+        );
+    }
     let dll = match compiler.link(dir, stem, &objects) {
         Ok(dll) => dll,
         Err(failure) => return Ok(Err(failure)),

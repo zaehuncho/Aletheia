@@ -2,15 +2,17 @@
 
 use super::{
     StackEvidence,
-    calls::{Argument, Calls},
+    calls::{ARGUMENT_REGISTERS, Argument, Call, Calls, HOME_BYTES},
+    register_home_span, stack_offset,
 };
 use crate::cancellation::{Cancellation, Cancelled};
-use crate::ir::calls::proven_constant;
+use crate::ir::calls::{ByteFill, ValueOrigin, proven_constant, value_origin};
 use crate::ir::flow::{Definition, Layout, Ssa};
-use crate::ir::frame::{AccessKind, StackRegion, StackSlot};
+use crate::ir::frame::{AccessKind, StackRegion, StackSlot, VOLATILE_REGS};
 use crate::ir::liveness::{self, Liveness};
 use crate::ir::{
-    Address, AddressWidth, Extend, Gpr, Location, Operation, Register, RegisterPart, Value, Width,
+    Address, AddressWidth, Extend, Gpr, Location, Operation, Register, RegisterPart, Target, Value,
+    Width,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -19,6 +21,7 @@ use std::ops::Range;
 pub(super) struct PrivateArguments {
     sites: BTreeMap<u64, BTreeMap<usize, Object>>,
     definitions: BTreeSet<u64>,
+    scalar_copies: BTreeMap<u64, ScalarCopy>,
 }
 
 pub(super) struct Object {
@@ -26,6 +29,15 @@ pub(super) struct Object {
     pub(super) definitions: Vec<u64>,
     pub(super) terminator: Option<Width>,
     pub(super) writes_before_read: bool,
+    pub(super) fill: Option<ByteFill>,
+    pub(super) tagged: bool,
+}
+
+pub(super) struct ScalarCopy {
+    pub(super) position: usize,
+    pub(super) offset: i64,
+    pub(super) width: Width,
+    pub(super) definitions: Vec<u64>,
 }
 
 impl PrivateArguments {
@@ -44,6 +56,14 @@ impl PrivateArguments {
         let frame_limit = stack.frame_limit();
         for (va, call) in calls.sites() {
             cancel.check()?;
+            if call.copies_memory()
+                && let Some(at) = layout.index(va)
+                && let Some(copy) =
+                    scalar_copy(layout, ssa, stack, call, (at, live, frame_pointer), cancel)?
+            {
+                out.definitions.extend(copy.definitions.iter().copied());
+                out.scalar_copies.insert(va, copy);
+            }
             let Some(memory) = call.pointer_memory else {
                 continue;
             };
@@ -57,20 +77,52 @@ impl PrivateArguments {
             for (position, argument) in call.arguments.iter().enumerate() {
                 let Argument::Pointer {
                     register,
+                    minimum_size,
                     relocatable_size,
                     nul_terminated_unit,
                     writes_before_read,
+                    ..
                 } = *argument
                 else {
                     continue;
                 };
+                let fill = call.byte_fill.filter(|_| {
+                    position == 0
+                        && call.returns_with_abi_frame(layout, states, at)
+                        && !live.live_out(at).contains_gpr(Gpr::Rax)
+                });
+                let tagged = call.tagged_output.as_ref().is_some_and(|output| {
+                    usize::from(output.position) == position + 1
+                        && call.returns_with_abi_frame(layout, states, at)
+                        && matches!(
+                            layout.function.instructions[at].operation,
+                            Operation::Call {
+                                target: Target::Direct { .. },
+                                ..
+                            }
+                        )
+                });
+                let relocatable_size = fill
+                    .map(|fill| u32::from(fill.count))
+                    .or(relocatable_size)
+                    .or(tagged.then_some(minimum_size));
+                if fill.is_some() && nul_terminated_unit.is_some() {
+                    continue;
+                }
                 if (relocatable_size.is_none() && nul_terminated_unit.is_none())
-                    || (memory.writes && !writes_before_read)
+                    || (memory.writes && !writes_before_read && !tagged)
                 {
                     continue;
                 }
-                let Some(setup) =
-                    prove_setup(layout, ssa, live, (at, register), frame_pointer, cancel)?
+                let Some(setup) = prove_setup(
+                    layout,
+                    ssa,
+                    live,
+                    (at, register),
+                    frame_pointer,
+                    tagged,
+                    cancel,
+                )?
                 else {
                     continue;
                 };
@@ -105,9 +157,19 @@ impl PrivateArguments {
                 } else {
                     relocatable_size.and_then(|bytes| start.checked_add(i64::from(bytes)))
                 };
-                let Some(end) = end.filter(|&end| start < end && end <= 0) else {
+                let Some(end) = end.filter(|&end| start < end) else {
                     continue;
                 };
+                // A returning call has its own home space. A tail transfer
+                // inherits ours and could access the original bytes directly.
+                if end > 0
+                    && (call.tail
+                        || memory.writes
+                        || nul_terminated_unit.is_some()
+                        || !register_home_span(start, end))
+                {
+                    continue;
+                }
                 let definitions: Vec<_> = setup
                     .instructions
                     .into_iter()
@@ -120,7 +182,9 @@ impl PrivateArguments {
                         span: start..end,
                         definitions,
                         terminator: nul_terminated_unit,
-                        writes_before_read,
+                        writes_before_read: writes_before_read || tagged,
+                        fill,
+                        tagged,
                     },
                 );
             }
@@ -132,8 +196,22 @@ impl PrivateArguments {
         self.sites.get(&call)?.get(&position)
     }
 
+    pub(super) fn fill(&self, call: u64) -> Option<&Object> {
+        self.at(call, 0).filter(|object| object.fill.is_some())
+    }
+
     pub(super) fn defines(&self, va: u64) -> bool {
         self.definitions.contains(&va)
+    }
+
+    pub(super) fn tagged_definition(&self, va: u64) -> bool {
+        self.tagged_object(va).is_some()
+    }
+
+    pub(super) fn tagged_object(&self, va: u64) -> Option<&Object> {
+        self.objects().find_map(|(_, object)| {
+            (object.tagged && object.definitions.contains(&va)).then_some(object)
+        })
     }
 
     pub(super) fn objects(&self) -> impl Iterator<Item = (u64, &Object)> + '_ {
@@ -141,6 +219,180 @@ impl PrivateArguments {
             .iter()
             .flat_map(|(&call, objects)| objects.values().map(move |object| (call, object)))
     }
+
+    pub(super) fn scalar_copy(&self, call: u64) -> Option<&ScalarCopy> {
+        self.scalar_copies.get(&call)
+    }
+
+    pub(super) fn copy_sources(&self) -> impl Iterator<Item = &ScalarCopy> {
+        self.scalar_copies
+            .values()
+            .filter(|copy| copy.position == 1)
+    }
+}
+
+fn scalar_copy(
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    stack: &StackEvidence<'_>,
+    call: &Call,
+    (at, live, frame_pointer): (usize, &Liveness, Option<Gpr>),
+    cancel: Cancellation<'_>,
+) -> Result<Option<ScalarCopy>, Cancelled> {
+    let [
+        Argument::Register(dst),
+        Argument::Register(src),
+        Argument::Register(count),
+    ] = call.arguments.as_slice()
+    else {
+        return Ok(None);
+    };
+    if call.tail
+        || [dst, src, count]
+            .into_iter()
+            .any(|arg| arg.part != RegisterPart::Full64)
+    {
+        return Ok(None);
+    }
+    let Some((length, _)) = proven_constant(layout, ssa, at, *count) else {
+        return Ok(None);
+    };
+    let width = match length {
+        1 => Width::W8,
+        2 => Width::W16,
+        4 => Width::W32,
+        8 => Width::W64,
+        _ => return Ok(None),
+    };
+    let Some(rsp) = stack.states[at]
+        .rsp
+        .filter(|rsp| (-stack.frame_limit()..=0).contains(rsp))
+    else {
+        return Ok(None);
+    };
+    for (position, private, external) in [(1, *src, *dst), (0, *dst, *src)] {
+        // A copy returns its destination. Relocating a destination is
+        // valid only if no part of the resulting pointer is observed.
+        if position == 0 && live.live_out(at).contains_gpr(Gpr::Rax) {
+            continue;
+        }
+        let Some(setup) = prove_setup(
+            layout,
+            ssa,
+            live,
+            (at, private),
+            frame_pointer,
+            false,
+            cancel,
+        )?
+        else {
+            continue;
+        };
+        let definition = stack.states[setup.instructions[0]];
+        let Some(offset) = stack_offset(setup.address, frame_pointer, definition) else {
+            continue;
+        };
+        if definition.rsp != Some(rsp)
+            || offset < rsp + call.reserved_bytes()
+            || private_scalar(stack.slots, offset, width).is_none()
+            || !external_pointer(layout, ssa, stack, frame_pointer, at, external)
+        {
+            continue;
+        }
+        return Ok(Some(ScalarCopy {
+            position,
+            offset,
+            width,
+            definitions: setup
+                .instructions
+                .into_iter()
+                .map(|at| layout.va(at))
+                .collect(),
+        }));
+    }
+    Ok(None)
+}
+
+fn private_scalar(slots: &[StackSlot], offset: i64, width: Width) -> Option<&StackSlot> {
+    let end = offset.checked_add(i64::from(width.bits() / 8))?;
+    slots.iter().find(|slot| {
+        slot.entry_offset == offset
+            && slot.width == Some(width)
+            && match slot.region {
+                StackRegion::Local => end <= 0,
+                StackRegion::RegisterHome { .. } => offset >= 8 && end <= HOME_BYTES + 8,
+                _ => false,
+            }
+    })
+}
+
+fn external_pointer(
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    stack: &StackEvidence<'_>,
+    frame_pointer: Option<Gpr>,
+    at: usize,
+    register: Register,
+) -> bool {
+    let entry_pointer = |at, register: Register| {
+        let origin = value_origin(layout, ssa, at, register);
+        let input = match origin {
+            ValueOrigin::Forwarded => register,
+            ValueOrigin::ForwardedRegister { input, .. } => input,
+            _ => return false,
+        };
+        input.part == RegisterPart::Full64 && ARGUMENT_REGISTERS.contains(&input.parent)
+    };
+    if entry_pointer(at, register) {
+        return true;
+    }
+    let Some(Definition::Write(load)) = ssa.register(at, register.parent) else {
+        return false;
+    };
+    let Operation::Move {
+        destination: Location::Register { register: written },
+        source:
+            Value::Read {
+                location:
+                    Location::Memory {
+                        address,
+                        width: Width::W64,
+                    },
+            },
+        extend: Extend::None,
+    } = layout.function.instructions[load].operation
+    else {
+        return false;
+    };
+    let Some(offset) = stack_offset(address, frame_pointer, stack.states[load]) else {
+        return false;
+    };
+    let Some(slot) = private_scalar(stack.slots, offset, Width::W64) else {
+        return false;
+    };
+    if written != register
+        || !slot
+            .accesses
+            .iter()
+            .any(|access| access.source.va == layout.va(load) && access.kind == AccessKind::Read)
+    {
+        return false;
+    }
+    // Stack initialization checks the reaching stores and call clobbers on
+    // every path. Require every possible store to carry an entry pointer.
+    slot.accesses.iter().all(|access| {
+        if access.kind == AccessKind::Read {
+            return true;
+        }
+        access.kind == AccessKind::Write
+            && layout.index(access.source.va).is_some_and(|store| {
+                matches!(layout.function.instructions[store].operation, Operation::Move {
+                    destination: Location::Memory { width: Width::W64, .. },
+                    source: Value::Read { location: Location::Register { register } },
+                    extend: Extend::None,
+                } if register.part == RegisterPart::Full64 && entry_pointer(store, register))
+            })
+    })
 }
 
 struct Setup {
@@ -154,6 +406,7 @@ fn prove_setup(
     live: &Liveness,
     (call, mut register): (usize, Register),
     frame_pointer: Option<Gpr>,
+    tagged: bool,
     cancel: Cancellation<'_>,
 ) -> Result<Option<Setup>, Cancelled> {
     const MAX_COPIES: usize = 16;
@@ -163,10 +416,9 @@ fn prove_setup(
         cancel.check()?;
         // Folding setup must not hide changes to a saved register or the frame.
         if register.part != RegisterPart::Full64
-            || !matches!(
-                register.parent,
-                Gpr::Rax | Gpr::Rcx | Gpr::Rdx | Gpr::R8 | Gpr::R9 | Gpr::R10 | Gpr::R11
-            )
+            || register.parent == Gpr::Rsp
+            || Some(register.parent) == frame_pointer
+            || !tagged && !VOLATILE_REGS.contains(&register.parent)
         {
             return Ok(None);
         }
@@ -198,10 +450,11 @@ fn prove_setup(
                 extend: Extend::None,
             } if destination == register
                 && copies.len() < MAX_COPIES
-                && !live.live_out(definition).contains_gpr(source.parent) =>
+                && (tagged && !VOLATILE_REGS.contains(&source.parent)
+                    || !live.live_out(definition).contains_gpr(source.parent)) =>
             {
-                // The copy consumes the source. Another use, including a
-                // second call argument, would still need its native address.
+                // A tagged result can reuse a saved address for proved
+                // memory operands. Other setups consume the source here.
                 copies.push((definition, register));
                 register = source;
                 consumer = definition;
@@ -309,6 +562,131 @@ pub(super) fn constant_store(layout: &Layout<'_>, ssa: &Ssa, at: usize) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis::AnalysisSnapshot;
+    use crate::decompile::{Renderer, render::Dialect};
+    use crate::test_pe_builder::{CODE, Format, Import, PeBuilder};
+
+    const COPY_SOURCE: [u8; 53] = [
+        0x89, 0x54, 0x24, 0x10, // mov [rsp+16], edx
+        0x48, 0x89, 0x4c, 0x24, 8, // mov [rsp+8], rcx
+        0x48, 0x83, 0xec, 40, // sub rsp, 40
+        0x8b, 0x4c, 0x24, 56, // mov ecx, [rsp+56]
+        0xe8, 0x2a, 0, 0, 0, // call byte-swap thunk at +64
+        0x89, 0x44, 0x24, 56, // mov [rsp+56], eax
+        0x41, 0xb8, 4, 0, 0, 0, // mov r8d, 4
+        0x48, 0x8d, 0x54, 0x24, 56, // lea rdx, [rsp+56]
+        0x48, 0x8b, 0x4c, 0x24, 48, // mov rcx, [rsp+48]
+        0xe8, 0x19, 0, 0, 0, // call memcpy thunk at +72
+        0x48, 0x83, 0xc4, 40,   // add rsp, 40
+        0xc3, // ret
+        0xcc, // padding
+    ];
+
+    const COPY_DESTINATION: [u8; 34] = [
+        0x48, 0x89, 0xca, // mov rdx, rcx
+        0x48, 0x83, 0xec, 56, // sub rsp, 56
+        0x48, 0x8d, 0x4c, 0x24, 32, // lea rcx, [rsp+32]
+        0x41, 0xb8, 4, 0, 0, 0, // mov r8d, 4
+        0xe8, 0x31, 0, 0, 0, // call memcpy thunk at +72
+        0x8b, 0x44, 0x24, 32, // mov eax, [rsp+32]
+        0x90, 0x90, 0x48, 0x83, 0xc4, 56,   // add rsp, 56
+        0xc3, // ret
+    ];
+
+    fn render_copy_fixture(code: &[u8], scalar: bool) -> crate::decompile::DecompiledFunction {
+        let mut builder = PeBuilder::new(Format::Pe32Plus);
+        let mut text = [0xcc; 78];
+        text[..code.len()].copy_from_slice(code);
+        let section = builder.section(".text", &text, CODE);
+        let entry = builder.section_rva(section);
+        let (library, symbol) = if scalar {
+            ("api-ms-win-crt-utility-l1-1-0.dll", "_byteswap_ulong")
+        } else {
+            ("api-ms-win-crt-heap-l1-1-0.dll", "malloc")
+        };
+        builder
+            .entry(section, 0)
+            .import(library, &[Import::named(symbol)])
+            .import("vcruntime140.dll", &[Import::named("memcpy")]);
+        let mut file = builder.build();
+        for (index, displacement) in [64, 72].into_iter().enumerate() {
+            let address = entry + displacement;
+            let slot = file.layout.imports[index].slots[0].slot_rva;
+            let relative = i32::try_from(i64::from(slot) - i64::from(address + 6)).unwrap();
+            let mut thunk = vec![0xff, 0x25];
+            thunk.extend_from_slice(&relative.to_le_bytes());
+            file.patch(address, &thunk);
+        }
+        AnalysisSnapshot::from_bytes(file.bytes)
+            .decompile_with_renderer(
+                entry.into(),
+                64,
+                crate::ir::simplify::Options::default(),
+                Renderer::C,
+                Cancellation::NEVER,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn copy_import_reads_an_initialized_home_scalar() {
+        let rendered = render_copy_fixture(&COPY_SOURCE, true);
+        assert_eq!(rendered.dialect, Some(Dialect::C), "{}", rendered.source);
+        assert!(
+            rendered.source.contains("(uint64_t)&local_home_10"),
+            "{}",
+            rendered.source
+        );
+    }
+
+    #[test]
+    fn keeps_evidence_when_a_scalar_copy_cannot_move_its_source() {
+        let mut wider_copy = COPY_SOURCE;
+        wider_copy[28] = 8;
+        let mut shifted_source = COPY_SOURCE;
+        shifted_source[36] = 57;
+        let mut opaque_destination = COPY_SOURCE;
+        opaque_destination[37..42].copy_from_slice(&[0x48, 0x89, 0xc1, 0x90, 0x90]);
+        for (code, scalar) in [
+            (wider_copy, true),
+            (shifted_source, true),
+            (opaque_destination, true),
+            (COPY_SOURCE, false),
+        ] {
+            let rendered = render_copy_fixture(&code, scalar);
+            assert_eq!(
+                rendered.dialect,
+                Some(Dialect::Evidence),
+                "{}",
+                rendered.source
+            );
+        }
+    }
+
+    #[test]
+    fn copy_import_initializes_a_private_destination_only_at_the_proven_width() {
+        let rendered = render_copy_fixture(&COPY_DESTINATION, true);
+        assert_eq!(rendered.dialect, Some(Dialect::C), "{}", rendered.source);
+        assert!(
+            rendered.source.contains("memcpy((uint64_t)&local_18"),
+            "{}",
+            rendered.source
+        );
+        let mut short_copy = COPY_DESTINATION;
+        short_copy[14] = 2;
+        let mut observed_return = COPY_DESTINATION;
+        observed_return[24] = 0x54; // Load EDX instead of EAX.
+        observed_return[27..29].copy_from_slice(&[0x31, 0xd0]); // xor eax, edx
+        for code in [short_copy, observed_return] {
+            let rendered = render_copy_fixture(&code, true);
+            assert_eq!(
+                rendered.dialect,
+                Some(Dialect::Evidence),
+                "{}",
+                rendered.source
+            );
+        }
+    }
 
     #[test]
     fn private_addresses_follow_only_exclusive_full_width_copies() {
@@ -380,6 +758,7 @@ mod tests {
                 &live,
                 (consumer, argument),
                 None,
+                false,
                 Cancellation::NEVER,
             )
             .unwrap();

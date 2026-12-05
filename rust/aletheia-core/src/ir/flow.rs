@@ -1,7 +1,7 @@
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::{
     Alu, Extend, Function, Gpr, Location, MaskLocation, Operation, Register, RegisterPart,
-    RepeatByteOperator, Value, Width, accumulator_halves,
+    RepeatByteOperator, ShiftCount, Value, Width, accumulator_halves,
 };
 use std::collections::VecDeque;
 
@@ -200,6 +200,10 @@ impl Ssa {
         self.before[at].map(|versions| versions[FLAGS])
     }
 
+    pub(crate) fn flags_after(&self, at: usize) -> Option<Definition> {
+        self.after[at].map(|versions| versions[FLAGS])
+    }
+
     pub fn register_after(&self, at: usize, register: Gpr) -> Option<Definition> {
         self.after[at].map(|versions| versions[register as usize])
     }
@@ -230,6 +234,14 @@ pub(crate) fn written_registers(operation: &Operation) -> [Option<Register>; 3] 
             destination: Location::Register { register },
             ..
         }
+        | Operation::DoubleShift {
+            destination: Location::Register { register },
+            ..
+        }
+        | Operation::CarryRotate {
+            destination: Location::Register { register },
+            ..
+        }
         | Operation::Negate {
             destination: Location::Register { register },
         }
@@ -252,10 +264,13 @@ pub(crate) fn written_registers(operation: &Operation) -> [Option<Register>; 3] 
         | Operation::HalfToInteger { destination, .. }
         | Operation::Multiply { destination, .. }
         | Operation::BitScanForward { destination, .. }
+        | Operation::BitScanReverse { destination, .. }
         | Operation::BitComplement { destination, .. }
         | Operation::BitReset { destination, .. }
         | Operation::BitSet { destination, .. }
         | Operation::BitNot { destination, .. }
+        | Operation::FlaglessShift { destination, .. }
+        | Operation::FlaglessRotateRight { destination, .. }
         | Operation::Pop { destination } => Some(destination),
         Operation::SignExtendDividend { width: Width::W8 } => Some(Register {
             parent: Gpr::Rax,
@@ -327,6 +342,37 @@ pub(crate) fn constant_written(operation: &Operation, read: Register) -> Option<
     register_projection(bits, written, read)
 }
 
+/// Follow width-preserving register copies to their reaching definition.
+pub(crate) fn full_register_origin(
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    mut register: Gpr,
+    mut definition: Definition,
+) -> Option<(Gpr, Definition)> {
+    for _ in 0..16 {
+        definition = super::calls::definition_at_join(layout, ssa, register, definition);
+        if let Definition::Write(write) = definition
+            && let Operation::Move {
+                destination: Location::Register { register: target },
+                source:
+                    Value::Read {
+                        location: Location::Register { register: source },
+                    },
+                extend: Extend::None,
+            } = layout.function.instructions[write].operation
+            && target.parent == register
+            && target.part == RegisterPart::Full64
+            && source.part == RegisterPart::Full64
+        {
+            register = source.parent;
+            definition = ssa.register(write, register)?;
+            continue;
+        }
+        return Some((register, definition));
+    }
+    None
+}
+
 /// Project an exact value written to `written` onto the lanes needed by `read`.
 pub(crate) fn register_projection(bits: u64, written: Register, read: Register) -> Option<u64> {
     covers_register(written, read).then(|| {
@@ -358,6 +404,18 @@ fn define(operation: &Operation, state: &mut State, at: usize, opaque_calls: boo
             }
             state[FLAGS] = definition;
         }
+        Operation::Shift {
+            count: ShiftCount::Immediate(0),
+            ..
+        }
+        | Operation::DoubleShift {
+            count: ShiftCount::Immediate(0),
+            ..
+        }
+        | Operation::CarryRotate {
+            count: ShiftCount::Immediate(0),
+            ..
+        } => {}
         Operation::Compare { .. }
         | Operation::ScalarCompare { .. }
         | Operation::Update { .. }
@@ -368,17 +426,17 @@ fn define(operation: &Operation, state: &mut State, at: usize, opaque_calls: boo
         | Operation::UnsignedDivide { .. }
         | Operation::BitTest { .. }
         | Operation::BitScanForward { .. }
+        | Operation::BitScanReverse { .. }
         | Operation::BitComplement { .. }
         | Operation::BitReset { .. }
         | Operation::BitSet { .. }
         | Operation::Negate { .. }
-        // Every shift and rotate counts as a definite flags write, although a
-        // CL count of zero keeps the flags and a rotate keeps PF, AF, ZF and
-        // SF. Naming the shift as the reaching definer is conservative: no
-        // consumer reads a predicate from it, and the C renderer refuses any
-        // shift whose flags are live (`render/c.rs`), using liveness, which
-        // models the partial and possible writes exactly.
-        | Operation::Shift { .. } => state[FLAGS] = definition,
+        // A CL shift may keep its flags, and a rotate preserves some flags.
+        // The aggregate SSA column still changes on a possible write.
+        | Operation::Shift { .. }
+        | Operation::DoubleShift { .. }
+        | Operation::CarryRotate { .. }
+        | Operation::CarryControl { .. } => state[FLAGS] = definition,
         _ => {}
     }
 }

@@ -3,6 +3,7 @@
 use super::MappedSource;
 use super::ast::*;
 use super::cfg;
+use super::render::c::Edge;
 use super::structure;
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir;
@@ -263,33 +264,92 @@ impl<'a> Lowerer<'a> {
 
     /// Place a renderer-only action after the effect and before any transfer.
     /// The action stays in the block when structuring elides its goto.
-    pub(super) fn edge_action(&mut self, predecessor: Option<u64>) -> ExprId {
-        let origin = predecessor.map(|va| Origin {
+    pub(super) fn edge_action(&mut self, edge: Edge) -> Option<ExprId> {
+        let origin = edge.from.map(|va| Origin {
             va,
             role: Role::Evidence,
         });
-        let expr = self.intrinsic(
-            "win64_edge_copy",
-            "",
-            origin,
-            Some(NativeIntrinsic::Annotation),
-        );
+        let at = match edge.from {
+            Some(va) => Some(self.layout.index(va)?),
+            None => None,
+        };
+        if let Some(va) = edge.from
+            && let Some(table) = self.layout.function.jump_table(va)
+        {
+            return self.table_edge_action(at?, table, edge.to, origin);
+        }
+
+        let expr = self.edge_marker(origin);
         let statement = self.stmt(StmtKind::Eval(expr), origin);
-        let items = match predecessor {
-            Some(va) => {
-                let at = self
-                    .layout
-                    .index(va)
-                    .expect("the copy edge has a verified predecessor");
-                &mut self.rows[at].1
-            }
+        let items = match at {
+            Some(at) => &mut self.rows[at].1,
             None => &mut self.prologue,
         };
         let before_transfer = items.last().is_some_and(|last| {
             matches!(self.ast.stmts[last.0 as usize].kind, StmtKind::Goto { .. })
         });
         items.insert(items.len() - usize::from(before_transfer), statement);
-        expr
+        Some(expr)
+    }
+
+    fn edge_marker(&mut self, origin: Option<Origin>) -> ExprId {
+        self.intrinsic(
+            "win64_edge_copy",
+            "",
+            origin,
+            Some(NativeIntrinsic::Annotation),
+        )
+    }
+
+    fn table_edge_action(
+        &mut self,
+        at: usize,
+        table: &crate::switches::JumpTable,
+        to: u64,
+        origin: Option<Origin>,
+    ) -> Option<ExprId> {
+        let switch = *self.rows.get(at)?.1.last()?;
+        let StmtKind::Switch { cases, .. } = &self.ast.stmts[switch.0 as usize].kind else {
+            return None;
+        };
+        if cases.len() != table.cases.len() {
+            return None;
+        }
+        let mut selected = Vec::new();
+        for (index, (case, entry)) in cases.iter().zip(&table.cases).enumerate() {
+            if case.first != u64::from(entry.index) || case.last.is_some() {
+                return None;
+            }
+            if entry.target_va != to {
+                continue;
+            }
+            let StmtKind::Goto { label, .. } = self.ast.stmts[case.body.0 as usize].kind else {
+                return None;
+            };
+            if self.ast.labels[label.0 as usize].va != Some(to) {
+                return None;
+            }
+            selected.push((index, case.body));
+        }
+        if selected.is_empty() {
+            return None;
+        }
+
+        // Shared targets can have several selectors. Each selected arm runs
+        // the same transfer before jumping, including when another edge
+        // reaches the target without going through this dispatch.
+        let expr = self.edge_marker(origin);
+        for (_, transfer) in &mut selected {
+            let copy = self.stmt(StmtKind::Eval(expr), origin);
+            *transfer = self.stmt(StmtKind::Block(vec![copy, *transfer]), None);
+        }
+        let StmtKind::Switch { cases, .. } = &mut self.ast.stmts[switch.0 as usize].kind else {
+            unreachable!("the verified switch stays in the statement arena");
+        };
+        for (index, body) in selected {
+            cases[index].body = body;
+        }
+        Some(expr)
     }
 
     pub(super) fn finish(
@@ -377,4 +437,108 @@ fn evidence_lines(source: &MappedSource) -> impl Iterator<Item = (&str, Option<O
             });
         (text, origin)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::switches;
+
+    #[test]
+    fn table_edge_actions_follow_the_selected_case_even_for_shared_targets() {
+        const ENTRY: u64 = 0x140001000;
+        const SHARED: u64 = ENTRY + 2;
+        const OTHER: u64 = ENTRY + 3;
+        let cancel = Cancellation::NEVER;
+        let decoded = crate::disasm::disassemble_linear(&[0xff, 0xe0, 0xc3, 0xc3], ENTRY, 64);
+        let table = switches::JumpTable {
+            dispatch_va: ENTRY,
+            compare_va: None,
+            guard_va: None,
+            default_va: Some(SHARED),
+            stack_state: None,
+            setup_capture_va: None,
+            selector: ir::Register {
+                parent: ir::Gpr::Rax,
+                part: ir::RegisterPart::Full64,
+            },
+            table_va: ENTRY + 0x100,
+            encoding: switches::Encoding::PreferredVa64,
+            cases: [(0, SHARED), (1, OTHER), (2, SHARED)]
+                .map(|(index, target_va)| switches::Case {
+                    index,
+                    entry_va: ENTRY + 0x100 + 8 * u64::from(index),
+                    entry_rva: 0x1100 + 8 * index,
+                    file_offset: 8 * index as usize,
+                    bytes: target_va.to_le_bytes().to_vec(),
+                    target_va,
+                    remap: None,
+                })
+                .into(),
+            outside_loader_slots: true,
+        };
+        let mut function = ir::lift_function(None, ENTRY, &decoded, Vec::new(), cancel).unwrap();
+        function.jump_tables.push(table);
+        let layout = Layout::new(&function, cancel).unwrap();
+        let mut lower = Lowerer::new(&layout, "select", "void", None, None, false, Vec::new());
+        let selector = lower.intrinsic("selector", "", None, None);
+        let mut original = Vec::new();
+        let cases = [(0, SHARED), (1, OTHER), (2, SHARED)]
+            .map(|(first, va)| {
+                let body = lower.edge(va, None);
+                original.push(body);
+                Case {
+                    first,
+                    last: None,
+                    body,
+                }
+            })
+            .into();
+        let default = lower.edge(SHARED, None);
+        let switch = lower.stmt(
+            StmtKind::Switch {
+                selector,
+                cases,
+                default: Some(default),
+                guard: None,
+            },
+            None,
+        );
+        lower.append(switch);
+        lower.finish_row(ENTRY);
+        let action = Edge {
+            from: Some(ENTRY),
+            to: SHARED,
+        };
+        let marker = lower.edge_action(action).unwrap();
+        assert!(
+            lower
+                .edge_action(Edge {
+                    to: ENTRY,
+                    ..action
+                })
+                .is_none()
+        );
+        assert_eq!(lower.rows[0].1, [switch]);
+        let StmtKind::Switch {
+            cases,
+            default: actual_default,
+            ..
+        } = &lower.ast.stmts[switch.0 as usize].kind
+        else {
+            panic!("the dispatch stays a switch");
+        };
+        assert_eq!(*actual_default, Some(default));
+        assert_eq!(cases[1].body, original[1]);
+        for index in [0, 2] {
+            let StmtKind::Block(items) = &lower.ast.stmts[cases[index].body.0 as usize].kind else {
+                panic!("case {index} needs an edge action");
+            };
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[1], original[index]);
+            assert!(
+                matches!(lower.ast.stmts[items[0].0 as usize].kind, StmtKind::Eval(id) if id == marker)
+            );
+        }
+    }
 }

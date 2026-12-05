@@ -257,6 +257,7 @@ fn body_result(
     if pointers.next().is_some()
         || site.target_va != va
         || !site.closed_integer_leaf
+        || site.image_memory.is_some_and(|memory| memory.writes)
         || !site.stack_arguments.is_empty()
         || !site.scalar_arguments.is_empty()
         || destination.parent != Gpr::Rcx

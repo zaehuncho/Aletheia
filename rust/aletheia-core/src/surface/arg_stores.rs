@@ -581,6 +581,8 @@ fn memory_write(operation: &Operation) -> Option<(Address, Write)> {
         }
         Operation::Update { destination, .. }
         | Operation::Shift { destination, .. }
+        | Operation::DoubleShift { destination, .. }
+        | Operation::CarryRotate { destination, .. }
         | Operation::SetCondition { destination, .. }
         | Operation::XmmToBits { destination, .. } => {
             let (address, width) = memory(destination)?;

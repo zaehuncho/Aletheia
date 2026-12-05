@@ -1,6 +1,6 @@
 //! Bound reads through moving copies of incoming pointer registers.
 
-use super::ARGUMENT_REGISTERS;
+use super::{ARGUMENT_REGISTERS, preservation::Action};
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::evaluate::{Flags, Machine, constant_alu, supports_integer_effect};
 use crate::ir::flow::Layout;
@@ -11,8 +11,8 @@ use crate::ir::{
 };
 use std::collections::{HashSet, VecDeque};
 
-const MAX_STATES: usize = 2048;
-const MAX_MASK: u64 = 15;
+const MAX_STATES: usize = 4096;
+const MAX_MASK: u64 = 31;
 const MAX_OBJECT_BYTES: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub(super) struct Read {
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
-enum Word {
+pub(in crate::ir) enum Word {
     #[default]
     Unknown,
     Scalar(u64),
@@ -35,13 +35,13 @@ enum Word {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-struct State {
+pub(in crate::ir) struct State {
     words: [Word; 16],
-    flags: Flags,
+    pub(in crate::ir) flags: Flags,
 }
 
 impl State {
-    fn entry() -> Self {
+    pub(in crate::ir) fn entry() -> Self {
         let mut state = Self::default();
         for (position, register) in ARGUMENT_REGISTERS.into_iter().enumerate() {
             // The numeric bits of an entry argument are unknown. Full-width
@@ -69,7 +69,7 @@ impl State {
         }
     }
 
-    fn value(&self, operand: Value) -> Word {
+    pub(in crate::ir) fn value(&self, operand: Value) -> Word {
         match operand {
             Value::Immediate { bits, width } => Word::Scalar(bits & width.mask()),
             Value::Read {
@@ -79,11 +79,12 @@ impl State {
         }
     }
 
-    fn argument_address(&self, address: Address) -> Option<(usize, i64)> {
+    pub(in crate::ir) fn argument_address(&self, address: Address) -> Option<(usize, i64)> {
         let Address {
             width: AddressWidth::W64,
             base: Some(base),
-            index: None,
+            index,
+            scale,
             displacement,
             ..
         } = address
@@ -93,7 +94,36 @@ impl State {
         let Word::Argument { position, offset } = self.words[base as usize] else {
             return None;
         };
-        Some((position, offset.checked_add(displacement as i64)?))
+        let offset = offset.checked_add(displacement as i64)?;
+        let offset = if let Some(index) = index {
+            let Word::Scalar(bits) = self.words[index as usize] else {
+                return None;
+            };
+            if !matches!(scale, 1 | 2 | 4 | 8) {
+                return None;
+            }
+            offset.checked_add((bits as i64).checked_mul(i64::from(scale))?)?
+        } else {
+            offset
+        };
+        Some((position, offset))
+    }
+
+    pub(in crate::ir) fn write(&mut self, register: Register, value: Word) {
+        self.words[register.parent as usize] = match (register.part, value) {
+            (RegisterPart::Full64, value) => value,
+            (RegisterPart::Low32, Word::Scalar(bits)) => Word::Scalar(bits & Width::W32.mask()),
+            _ => Word::Unknown,
+        };
+    }
+
+    pub(in crate::ir) fn forget(&mut self, registers: RegSet) {
+        for register in registers.gprs() {
+            self.words[register as usize] = Word::Unknown;
+        }
+        if registers.has_flags() {
+            self.flags = Flags::default();
+        }
     }
 
     fn argument_result(&self, operation: &Operation) -> Option<(Gpr, Word)> {
@@ -140,7 +170,7 @@ impl State {
             .then_some((register.parent, Word::Argument { position, offset }))
     }
 
-    fn apply_scalar(&mut self, instruction: &Instruction, effect: Effects) {
+    pub(in crate::ir) fn apply_scalar(&mut self, instruction: &Instruction, effect: Effects) {
         let operation = &instruction.operation;
         if let Some((register, word)) = self.argument_result(operation) {
             self.words[register as usize] = word;
@@ -169,12 +199,7 @@ impl State {
             }
             self.flags = machine.flags;
         } else {
-            for register in effect.defs.gprs() {
-                self.words[register as usize] = Word::Unknown;
-            }
-            if effect.defs.has_flags() {
-                self.flags = Flags::default();
-            }
+            self.forget(effect.defs);
         }
     }
 
@@ -211,11 +236,13 @@ impl State {
     }
 }
 
-/// Prove a read-only footprint for every feasible path of a register-only
-/// callee. An untracked address, open edge, or exhausted budget refuses it.
+/// Prove a read-only argument footprint on every feasible path. The caller
+/// verifies each save action separately. Any other frame access, untracked
+/// address, open edge, or exhausted budget refuses the footprint.
 pub(super) fn prove(
     layout: &Layout<'_>,
     maximum_object_bytes: Option<u32>,
+    saves: &[Option<Action>],
     cancel: Cancellation<'_>,
 ) -> Result<Option<Vec<Option<Read>>>, Cancelled> {
     let Some(entry) = layout.index(layout.function.entry_va) else {
@@ -278,6 +305,13 @@ pub(super) fn prove(
             return Ok(None);
         };
         let effect = effects(operation);
+        if saves.get(at).is_some_and(Option::is_some) {
+            // Save/restore accesses stay in private frame storage. Forget
+            // restored registers rather than assigning an argument origin.
+            state.forget(effect.defs);
+            pending.push_back((*next, state));
+            continue;
+        }
         if !supports_integer_effect(operation)
             || effect.untracked
             || effect.writes_memory
@@ -322,7 +356,10 @@ pub(super) fn prove(
     Ok(returned.then_some(reads))
 }
 
-fn small_unknown_mask(state: &State, operation: &Operation) -> Option<(Register, u64)> {
+pub(in crate::ir) fn small_unknown_mask(
+    state: &State,
+    operation: &Operation,
+) -> Option<(Register, u64)> {
     let Operation::Update {
         destination: Location::Register { register },
         operator: Alu::And,
@@ -367,7 +404,7 @@ mod tests {
         let function =
             lift_function(Some(0x1400_00000), ENTRY, &decoded, Vec::new(), NEVER).unwrap();
         let layout = Layout::new(&function, NEVER).unwrap();
-        prove(&layout, limit, NEVER)
+        prove(&layout, limit, &[], NEVER)
             .unwrap()
             .map(|reads| reads.into_iter().flatten().collect())
     }
@@ -383,6 +420,10 @@ mod tests {
         assert_eq!(read.width, Width::W8);
         assert_eq!(read.end, 15);
         assert_eq!(bounds(BYTE_SUM, Some(14)), None);
+        let mut bytes = BYTE_SUM.to_vec();
+        bytes[4] = 0x1f; // and eax,31
+        assert_eq!(bounds(&bytes, Some(31)).unwrap()[0].end, 31);
+        assert_eq!(bounds(&bytes, Some(30)), None);
     }
 
     #[test]
@@ -395,7 +436,7 @@ mod tests {
         bytes[14] = 0x02; // movzx r8d,byte ptr [r10]
         assert_eq!(bounds(&bytes, None), None);
         let mut bytes = BYTE_SUM.to_vec();
-        bytes[4] = 0x1f; // and eax,31 exceeds the finite split limit
+        bytes[4] = 0x3f; // and eax,63 exceeds the finite split limit
         assert_eq!(bounds(&bytes, None), None);
     }
 

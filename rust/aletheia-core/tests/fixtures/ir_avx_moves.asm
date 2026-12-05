@@ -1,6 +1,7 @@
 PUBLIC vmovaps128, vmovapd128, vmovdqa128, vmovups128, vmovupd128, vmovdqu128
 PUBLIC vmovaps256, vmovapd256, vmovdqa256, vmovups256, vmovupd256, vmovdqu256
 PUBLIC avx_zero_upper, avx_zero_all
+PUBLIC probe_avx_nonvolatiles
 
 .code
 
@@ -77,5 +78,42 @@ avx_zero_all PROC
     add rsp, 168
     ret
 avx_zero_all ENDP
+
+; RCX is the function, RDX and R8 its arguments, R9 ten distinct XMM values.
+; Return FFFFh when every byte of every seeded nonvolatile register survives.
+probe_avx_nonvolatiles PROC FRAME
+    sub rsp, 216
+    .allocstack 216
+    slot = 32
+    FOR vector, <xmm6,xmm7,xmm8,xmm9,xmm10,xmm11,xmm12,xmm13,xmm14,xmm15>
+        movdqa [rsp+slot], vector
+        .savexmm128 vector, slot
+        slot = slot + 16
+    ENDM
+    .endprolog
+    mov [rsp+192], r9
+    mov rax, rcx
+    mov rcx, rdx
+    mov rdx, r8
+    slot = 0
+    FOR vector, <xmm6,xmm7,xmm8,xmm9,xmm10,xmm11,xmm12,xmm13,xmm14,xmm15>
+        movdqu vector, [r9+slot]
+        slot = slot + 16
+    ENDM
+    call rax
+    mov r9, [rsp+192]
+    mov eax, 0ffffh
+    slot = 0
+    FOR vector, <xmm6,xmm7,xmm8,xmm9,xmm10,xmm11,xmm12,xmm13,xmm14,xmm15>
+        movdqu xmm0, [r9+slot]
+        pcmpeqb xmm0, vector
+        pmovmskb r10d, xmm0
+        and eax, r10d
+        movdqa vector, [rsp+32+slot]
+        slot = slot + 16
+    ENDM
+    add rsp, 216
+    ret
+probe_avx_nonvolatiles ENDP
 
 END

@@ -56,15 +56,6 @@ pub(crate) fn edge_values() -> Vec<u64> {
     values
 }
 
-const TYPES: &str = "typedef unsigned char uint8_t;\ntypedef signed char int8_t;\n\
-typedef unsigned short uint16_t;\ntypedef short int16_t;\ntypedef unsigned int uint32_t;\n\
-typedef int int32_t;\ntypedef unsigned __int64 uint64_t;\ntypedef __int64 int64_t;\n";
-
-const LOADS: &str = "uint8_t load_u8(uint64_t address) { return *(volatile uint8_t *)address; }\n\
-uint16_t load_u16(uint64_t address) { return *(volatile uint16_t *)address; }\n\
-uint32_t load_u32(uint64_t address) { return *(volatile uint32_t *)address; }\n\
-uint64_t load_u64(uint64_t address) { return *(volatile uint64_t *)address; }\n";
-
 const RUNNER: &str = r#"
 import ctypes, json, sys
 dll = ctypes.WinDLL(sys.argv[1])
@@ -91,7 +82,7 @@ pub(crate) fn assert_recompiled_c_matches_native(fixture: &str, cases: &[Case<'_
     let scratch = new_scratch();
     let dll = build_masm_fixture(fixture, &exports, &scratch);
     let snapshot = AnalysisSnapshot::from_bytes(fs::read(&dll).unwrap());
-    let mut c = format!("{TYPES}{LOADS}");
+    let mut c = c_runtime::direct_memory_unit("");
     for case in cases {
         let rva = export_rva(&snapshot, case.export);
         let ir = snapshot.lift_ir(rva, 64).unwrap();
@@ -250,6 +241,76 @@ fn values(count: usize) -> Vec<Vec<Arg>> {
         .take(count)
         .map(|value| vec![Arg::Value(value)])
         .collect()
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler, MASM, linker, and Windows Python"]
+fn win64_c_preview_recompiles_joined_comparisons() {
+    let values = edge_values();
+    let inputs = [0, 1]
+        .into_iter()
+        .flat_map(|path| {
+            values
+                .iter()
+                .map(move |&value| vec![Arg::Value(path), Arg::Value(value)])
+        })
+        .collect();
+    assert_eq!(
+        assert_recompiled_c_matches_native(
+            "ir_joined_comparisons",
+            &[Case {
+                export: "joined_comparisons",
+                inputs
+            }]
+        ),
+        4 * values.len()
+    );
+
+    let dll = build_masm_fixture(
+        "ir_joined_comparisons",
+        &["joined_arithmetic"],
+        &new_scratch(),
+    );
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(dll).unwrap());
+    let rva = export_rva(&snapshot, "joined_arithmetic");
+    let view = render_native(&snapshot, rva, 64, Renderer::C);
+    assert_eq!(view.dialect, Some(Dialect::Evidence), "{}", view.source);
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 compiler, MASM, linker, and Windows Python"]
+fn win64_c_preview_recompiles_bit_complement() {
+    let values = edge_values();
+    let indices = [0, 1, 15, 16, 23, 63, 255, u64::MAX];
+    let cases = [
+        Case {
+            export: "btc16",
+            inputs: values
+                .iter()
+                .flat_map(|&value| {
+                    indices.map(move |index| vec![Arg::Value(value), Arg::Value(index)])
+                })
+                .collect(),
+        },
+        Case {
+            export: "btc32",
+            inputs: values
+                .iter()
+                .map(|&value| vec![Arg::Value(value)])
+                .collect(),
+        },
+        Case {
+            export: "btc64_same",
+            inputs: values
+                .iter()
+                .map(|&value| vec![Arg::Value(value)])
+                .collect(),
+        },
+    ];
+    assert_eq!(
+        assert_recompiled_c_matches_native("ir_bit_complement", &cases),
+        values.len() * (indices.len() + 2) * 2
+    );
 }
 
 #[test]
@@ -433,7 +494,6 @@ fn win64_c_preview_recompiles_byte_swaps() {
 #[ignore = "requires the MSVC x64 compiler, MASM, linker, and Windows Python"]
 fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
     use aletheia_core::ir::ShiftCount;
-    let counts = [0_u64, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 255];
     let mut shifted = Vec::new();
     for value in [
         0_u64,
@@ -457,7 +517,7 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
         0x0000_0001_8000_0000,
         0xfedc_ba98_7654_3210,
     ] {
-        for count in counts {
+        for count in 0..=255_u64 {
             for garbage in [0_u64, 0xffff_ff00] {
                 shifted.push(vec![Arg::Value(value), Arg::Value(garbage | count)]);
             }
@@ -489,20 +549,30 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
         one("rol_w16_9"),
         one("rol_ah_3"),
         one("rol_w16_masked"),
+        one("fake_div4"),
+        two("shl_w16"),
+        two("sar_w8"),
+        two("rol_jz"),
+        two("rol_joined_zf"),
+        one("rol_al_9"),
+        two("ror_ah_cl"),
+        two("rol_ax_cl"),
+        one("rol_cl_cl"),
+        one("cbw_value"),
+        one("cwd_value"),
+        one("cdq_value"),
+        one("cqo_value"),
     ];
     let negatives = [
-        "fake_div4",
         "shl_jz",
         "cmp_shl_jz",
         "shl_dec_jb",
-        "rol_jz",
+        "rol_jbe",
+        "rol_al_9_jo",
         "shl_adc",
-        "shl_w16",
-        "sar_w8",
-        "shl_memory",
         "shl_rsp",
     ];
-    let unlifted = ["rol_al_9", "shlx_v32", "sal_v32", "shld_v32"];
+    let unlifted = ["sal_v32"];
     let mut exports: Vec<_> = cases.iter().map(|case| case.export).collect();
     exports.extend(negatives);
     exports.extend(unlifted);
@@ -518,7 +588,15 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
                 _ => None,
             })
     };
-    for name in ["shl_v32", "sar_v64", "rotl_v32", "rotr_v64", "self_shift"] {
+    for name in [
+        "shl_v32",
+        "sar_v64",
+        "rotl_v32",
+        "rotr_v64",
+        "self_shift",
+        "ror_ah_cl",
+        "rol_ax_cl",
+    ] {
         assert_eq!(
             count_of(name).map(|(_, count)| count),
             Some(ShiftCount::Cl),
@@ -530,6 +608,8 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
         ("rol_w16_9", 9),
         ("rol_ah_3", 3),
         ("rol_w16_masked", 9),
+        ("rol_al_9", 9),
+        ("rol_al_9_jo", 9),
     ] {
         assert_eq!(
             count_of(name).map(|(_, count)| count),
@@ -537,23 +617,13 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
             "{name}"
         );
     }
-    // A CL count never completes a division idiom, so the CDQ it would
-    // have absorbed stays unsupported.
+    // A CL count stays a shift even when the preceding CDQ and bias
+    // resemble a power-of-two division.
     let rva = export_rva(&snapshot, "fake_div4");
-    let cdq = snapshot
-        .lift_ir(rva, 32)
-        .unwrap()
-        .instructions
-        .into_iter()
-        .find(|instruction| matches!(instruction.operation, Operation::SignExtendDividend { .. }))
-        .unwrap()
-        .source
-        .va;
-    assert_c_refuses(
-        &snapshot,
-        "fake_div4",
-        CRefusal::UnsupportedInstruction { address: cdq },
-    );
+    let view = render_native(&snapshot, rva, 64, Renderer::C);
+    assert_eq!(view.dialect, Some(Dialect::C), "{}", view.source);
+    assert!(!view.source.contains(" / "), "{}", view.source);
+    assert!(view.source.contains(" >> "), "{}", view.source);
     for name in negatives {
         let view = render_native(&snapshot, export_rva(&snapshot, name), 64, Renderer::C);
         assert_ne!(view.dialect, Some(Dialect::C), "{name}\n{}", view.source);
@@ -562,10 +632,8 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
         "shl_jz",
         "cmp_shl_jz",
         "shl_dec_jb",
-        "rol_jz",
-        "shl_w16",
-        "sar_w8",
-        "shl_memory",
+        "rol_jbe",
+        "rol_al_9_jo",
     ] {
         let (address, _) = count_of(name).unwrap_or_else(|| panic!("{name} has no shift"));
         assert_c_refuses(
@@ -585,5 +653,84 @@ fn win64_c_preview_recompiles_cl_shifts_and_rotates() {
         );
     }
     let comparisons = assert_recompiled_c_matches_native("ast_variable_shifts", &cases);
-    assert!(comparisons >= 2 * 256 * cases.len(), "{comparisons}");
+    assert_eq!(
+        comparisons,
+        2 * cases.iter().map(|case| case.inputs.len()).sum::<usize>()
+    );
+    println!(
+        "{} register shift, rotate and sign-extension exports matched {comparisons} native comparisons",
+        cases.len()
+    );
+}
+
+#[test]
+#[ignore = "requires MSVC, MASM, Windows Python and a BMI2 CPU"]
+fn win64_c_preview_recompiles_bmi2_shifts_with_live_flags() {
+    if !std::is_x86_feature_detected!("bmi2") {
+        println!("NOT RUN: native Win64 BMI2 replay requires BMI2");
+        return;
+    }
+    let mut shifted = Vec::new();
+    for value in edge_values().into_iter().take(26) {
+        for count in 0..=255 {
+            shifted.push(vec![
+                Arg::Value(value),
+                Arg::Value(0xdead_beef_0042_ff00 | count),
+            ]);
+        }
+    }
+    let mut cases: Vec<_> = [
+        "shlx_v32",
+        "shlx_v64",
+        "shrx_v32",
+        "shrx_v64",
+        "sarx_v32",
+        "sarx_v64",
+        "sarx_stack32",
+    ]
+    .into_iter()
+    .map(|export| Case {
+        export,
+        inputs: shifted.clone(),
+    })
+    .collect();
+    for export in ["shlx_mem64", "shrx_mem32"] {
+        cases.push(Case {
+            export,
+            inputs: [0, 1, 7, 13, 32, 55, 120]
+                .into_iter()
+                .flat_map(|offset| {
+                    (0..=255).map(move |count| vec![Arg::Buffer(offset), Arg::Value(count)])
+                })
+                .collect(),
+        });
+    }
+    cases.push(Case {
+        export: "shlx_same_reg",
+        inputs: edge_values()
+            .into_iter()
+            .map(|value| vec![Arg::Value(value)])
+            .collect(),
+    });
+    cases.push(Case {
+        export: "sarx_preserves_flags",
+        inputs: [0, 6, 7, 8, u64::MAX]
+            .into_iter()
+            .flat_map(|flag_input| {
+                shifted.iter().cloned().map(move |mut inputs| {
+                    inputs.push(Arg::Value(flag_input));
+                    inputs
+                })
+            })
+            .collect(),
+    });
+    let comparisons = assert_recompiled_c_matches_native("ast_variable_shifts", &cases);
+    assert_eq!(
+        comparisons,
+        2 * cases.iter().map(|case| case.inputs.len()).sum::<usize>()
+    );
+    println!(
+        "{} BMI2 exports matched {comparisons} native comparisons",
+        cases.len()
+    );
 }

@@ -6,6 +6,7 @@ PUBLIC read_fifth_in_spill, write_fifth_in_spill, read_after_stack_shift
 PUBLIC clobber_after_stack_shift, read_after_push_pointer_call, read_after_stack_purge
 PUBLIC read_after_partial_spill, read_after_partial_rewrite, read_after_full_rewrite
 PUBLIC read_after_indirect
+PUBLIC read_home_save, read_home_after_writer, read_home_after_opaque
 
 .code
 
@@ -31,6 +32,11 @@ scalar_reader PROC
     mov eax, 1
     ret
 scalar_reader ENDP
+
+opaque_reader PROC
+    mov eax, [rcx+rdx*4]
+    ret
+opaque_reader ENDP
 
 scalar_summary PROC
     sub rsp, 28h
@@ -110,6 +116,27 @@ ENDM
 load_saved_input read_after_writer, write_payload
 load_saved_input read_after_unproved_call, unproved_payload
 load_saved_input read_after_summary, scalar_summary
+
+read_saved_home MACRO name, worker
+name PROC
+    mov [rsp+8], rbx
+    mov [rsp+10h], rcx
+    sub rsp, 28h
+    xor ebx, ebx
+    call worker
+    mov rax, [rsp+38h]
+    mov rax, [rax]
+    mov eax, [rax+24h]
+    add eax, ebx
+    mov rbx, [rsp+30h]
+    add rsp, 28h
+    ret
+name ENDP
+ENDM
+
+read_saved_home read_home_save, read_payload
+read_saved_home read_home_after_writer, write_payload
+read_saved_home read_home_after_opaque, opaque_reader
 
 read_clobbered_home PROC
     sub rsp, 38h

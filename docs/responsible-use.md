@@ -19,9 +19,10 @@ the suite's execution choices are ordered by isolation.
    guest, take a clean snapshot, configure guest networking, and restore the
    snapshot when finished.
 3. **This machine.** The current desktop Dynamic pane **executes on this
-   machine, not recommended**. It prompts before running a sample. The
-   Python engine's `run_unpack` and `run_trace` calls execute on the system
-   where the interpreter runs and are explicit execution requests.
+   machine, not recommended**. It prompts before running a sample, and the
+   native CLI's dynamic commands require the same explicit opt-in. (The
+   former Python `run_unpack`/`run_trace` calls were removed with the
+   Python dynamic layer.)
 
 See the [threat model](threat-model.md) for the boundaries of each choice.
 

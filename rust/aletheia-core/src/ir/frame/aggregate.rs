@@ -78,6 +78,59 @@ pub(crate) struct ArgumentAccess {
     pub(crate) indirect: bool,
 }
 
+/// An argument-based access whose effective operand is known independently of
+/// its object-relative offset.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ArgumentMemoryAccess {
+    pub(crate) source: Source,
+    pub(crate) address: Address,
+    offset: Option<u32>,
+    /// Entry argument for a direct cursor without a fixed object offset.
+    pub(crate) cursor_argument: Option<u8>,
+    pub(crate) width: Width,
+    pub(crate) kind: AccessKind,
+}
+
+impl From<FieldAccess> for ArgumentMemoryAccess {
+    fn from(field: FieldAccess) -> Self {
+        Self {
+            source: field.source,
+            address: field.address,
+            offset: Some(field.offset),
+            cursor_argument: None,
+            width: field.width,
+            kind: field.kind,
+        }
+    }
+}
+
+impl ArgumentMemoryAccess {
+    pub(crate) fn cursor(
+        source: Source,
+        address: Address,
+        width: Width,
+        kind: AccessKind,
+        cursor_argument: Option<u8>,
+    ) -> Self {
+        Self {
+            source,
+            address,
+            offset: None,
+            cursor_argument,
+            width,
+            kind,
+        }
+    }
+
+    pub(crate) fn agrees_with_field(self, field: FieldAccess) -> bool {
+        self.source == field.source
+            && self.address == field.address
+            && self.width == field.width
+            && self.kind == field.kind
+            && self.offset.is_none_or(|offset| offset == field.offset)
+    }
+}
+
 /// An observed byte stride from an incoming pointer. No element count is inferred.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexedArgument {
@@ -120,13 +173,30 @@ pub struct IndexBound {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Origin {
     object: Object,
-    offset: i64,
+    /// A joined direct argument cursor may vary across incoming paths.
+    offset: Option<i64>,
     index: Option<IndexEvidence>,
 }
 
 impl Origin {
     fn bounded_offset(self, width: Width, limit: u32) -> Option<u32> {
-        bounded_offset(self.offset, width, limit)
+        bounded_offset(self.offset?, width, limit)
+    }
+
+    fn join(self, incoming: Self, allow_varying: bool) -> Option<Self> {
+        if self == incoming {
+            return Some(self);
+        }
+        (allow_varying
+            && self.object == incoming.object
+            && matches!(self.object.root, Root::Argument(_))
+            && self.object.path.iter().all(Option::is_none)
+            && self.index.is_none()
+            && incoming.index.is_none())
+        .then_some(Self {
+            offset: None,
+            ..self
+        })
     }
 }
 
@@ -136,11 +206,13 @@ fn bounded_offset(offset: i64, width: Width, limit: u32) -> Option<u32> {
 }
 
 pub(crate) type IndexResolver<'a> = &'a dyn Fn(IndexEvidence) -> Option<u64>;
+pub(crate) type PrivateWriteBounds<'a> = &'a dyn Fn(Source) -> Option<(i64, i64)>;
 
 #[derive(Clone, Copy)]
 pub(super) struct IndexProofs<'a> {
     pub(super) constants: Option<IndexResolver<'a>>,
     pub(super) ranges: Option<&'a Ranges>,
+    pub(super) private_writes: Option<PrivateWriteBounds<'a>>,
 }
 
 fn indexed_offset(
@@ -199,6 +271,7 @@ pub(super) struct Origins {
     registers: [Option<Origin>; 16],
     spills: [Option<Spill>; MAX_TRACKED_SPILLS],
     disjoint_argument_writes: Option<u32>,
+    allow_varying: bool,
 }
 
 impl Origins {
@@ -208,7 +281,7 @@ impl Origins {
                 root: Root::Argument(position),
                 path: [None; MAX_POINTER_LOADS],
             },
-            offset: 0,
+            offset: Some(0),
             index: None,
         }
     }
@@ -224,6 +297,7 @@ impl Origins {
             registers: [None; 16],
             spills: [None; MAX_TRACKED_SPILLS],
             disjoint_argument_writes: None,
+            allow_varying: false,
         };
         let origin = Some(Self::argument(position));
         match location {
@@ -246,6 +320,7 @@ impl Origins {
             registers,
             spills: [None; MAX_TRACKED_SPILLS],
             disjoint_argument_writes: None,
+            allow_varying: false,
         }
     }
 
@@ -253,16 +328,29 @@ impl Origins {
         self.disjoint_argument_writes = Some(maximum_object_bytes.unwrap_or(MAX_LAYOUT_BYTES));
     }
 
+    pub(super) fn allow_varying_offsets(&mut self) {
+        self.allow_varying = true;
+    }
+
     pub(super) fn join(&mut self, other: Self) {
+        let allow_varying = self.allow_varying;
         for (current, incoming) in self.registers.iter_mut().zip(other.registers) {
-            if *current != incoming {
-                *current = None;
-            }
+            *current = current
+                .zip(incoming)
+                .and_then(|(a, b)| a.join(b, allow_varying));
         }
         for spill in &mut self.spills {
-            if spill.is_some() && !other.spills.contains(spill) {
-                *spill = None;
-            }
+            *spill = spill.and_then(|current| {
+                let incoming = other
+                    .spills
+                    .iter()
+                    .flatten()
+                    .find(|entry| entry.offset == current.offset)?;
+                Some(Spill {
+                    origin: current.origin.join(incoming.origin, allow_varying)?,
+                    ..current
+                })
+            });
         }
     }
 
@@ -271,9 +359,14 @@ impl Origins {
             return None;
         }
         let mut origin = self.registers[address.base? as usize]?;
-        origin.offset = origin.offset.checked_add(address.displacement as i64)?;
+        if let Some(offset) = origin.offset {
+            origin.offset = Some(offset.checked_add(address.displacement as i64)?);
+        }
         if let Some(register) = address.index {
-            if origin.index.is_some() || !matches!(address.scale, 1 | 2 | 4 | 8) {
+            if origin.offset.is_none()
+                || origin.index.is_some()
+                || !matches!(address.scale, 1 | 2 | 4 | 8)
+            {
                 return None;
             }
             origin.index = Some(IndexEvidence {
@@ -290,14 +383,25 @@ impl Origins {
         address: Address,
         source: Source,
     ) -> Option<(u8, u32)> {
+        let (position, offset, index) = self.direct_argument_origin(address, source)?;
+        index
+            .is_none()
+            .then_some((position, u32::try_from(offset).ok()?))
+    }
+
+    pub(super) fn direct_argument_origin(
+        self,
+        address: Address,
+        source: Source,
+    ) -> Option<(u8, i64, Option<IndexEvidence>)> {
         let origin = self.address(address, source)?;
         let Root::Argument(position) = origin.object.root else {
             return None;
         };
-        if origin.index.is_some() || origin.object.path.iter().any(Option::is_some) {
+        if origin.object.path.iter().any(Option::is_some) {
             return None;
         }
-        Some((position, u32::try_from(origin.offset).ok()?))
+        Some((position, origin.offset?, origin.index))
     }
 
     pub(super) fn argument_pointer_loads(
@@ -308,7 +412,7 @@ impl Origins {
         let Root::Argument(position) = origin.object.root else {
             return None;
         };
-        if origin.offset != 0 || origin.index.is_some() {
+        if origin.offset != Some(0) || origin.index.is_some() {
             return None;
         }
         Some((position, origin.object.path.into_iter().flatten()))
@@ -347,7 +451,7 @@ impl Origins {
                 let offset = origin.bounded_offset(Width::W64, MAX_LAYOUT_BYTES)?;
                 Some(Origin {
                     object: origin.object.load(offset, source.va)?,
-                    offset: 0,
+                    offset: Some(0),
                     index: None,
                 })
             }
@@ -365,7 +469,7 @@ impl Origins {
         let Root::Argument(position) = origin.object.root else {
             return None;
         };
-        (origin.offset == 0
+        (origin.offset == Some(0)
             && origin.index.is_none()
             && origin.object.path.iter().all(Option::is_none))
         .then_some(position)
@@ -379,7 +483,7 @@ impl Origins {
         if origin.index.is_some() {
             return None;
         }
-        entry_offset.checked_add(origin.offset)
+        entry_offset.checked_add(origin.offset?)
     }
 
     fn write(&mut self, register: Register, origin: Option<Origin>) {
@@ -438,6 +542,25 @@ impl Origins {
         index_proofs: Option<IndexProofs<'_>>,
         preserve_argument_spills: bool,
     ) -> Self {
+        let write_bounds = index_proofs
+            .and_then(|proofs| proofs.private_writes)
+            .and_then(|bounds| bounds(source_location));
+        let private_write = write_bounds.and_then(|(start, end)| {
+            let bytes = end.checked_sub(start)?;
+            (rsp.is_some_and(|rsp| rsp <= start) && end <= 0 && bytes > 0).then_some((start, bytes))
+        });
+        if let Some((start, bytes)) = private_write
+            && !matches!(operation, Operation::Call { .. })
+            && liveness::effects(operation).writes_memory
+        {
+            // This is a write union, so it can kill a spill but cannot
+            // establish a reaching pointer store.
+            self.clobber_spills(Some(start), bytes);
+            for register in flow::written_registers(operation).into_iter().flatten() {
+                self.write(register, None);
+            }
+            return self;
+        }
         if let Some(limit) = self.disjoint_argument_writes
             && let Operation::Move {
                 destination: Location::Memory { address, width },
@@ -460,18 +583,22 @@ impl Origins {
                         return false;
                     };
                     origin.object.path.iter().all(Option::is_none)
-                        && match origin.index {
-                            Some(index) => index_proofs.is_some_and(|proofs| {
-                                indexed_offset(origin.offset, index, width, limit, proofs.constants)
+                        && match (origin.offset, origin.index) {
+                            (Some(offset), Some(index)) => index_proofs.is_some_and(|proofs| {
+                                indexed_offset(offset, index, width, limit, proofs.constants)
                                     .is_some()
-                                    || (width == Width::W32
-                                        && proofs.ranges.is_some_and(|ranges| {
-                                            // The C caller checks all operands before relying
-                                            // on A1 to preserve spills across these stores.
-                                            ranges.contains(index, width, origin.offset, position)
-                                        }))
+                                    || proofs.ranges.is_some_and(|ranges| {
+                                        // The C caller checks all operands before relying
+                                        // on A1 to preserve spills across these stores.
+                                        ranges.contains(index, width, offset, position)
+                                    })
                             }),
-                            None => origin.bounded_offset(width, limit).is_some(),
+                            (Some(_), None) => origin.bounded_offset(width, limit).is_some(),
+                            // In the guarded leaf, A1 keeps argument-derived
+                            // accesses outside the activation, regardless of
+                            // the cursor's loop-varying displacement.
+                            (None, None) => self.allow_varying,
+                            (None, Some(_)) => false,
                         }
                 })
         {
@@ -561,6 +688,16 @@ impl Origins {
                     ),
                 }
             }
+            Operation::FlaglessRotateRight {
+                destination,
+                source: operand,
+                count: 0,
+            } => {
+                self.write(
+                    destination,
+                    self.value(Value::Read { location: operand }, source_location, stack),
+                );
+            }
             Operation::Address {
                 destination,
                 address,
@@ -581,7 +718,7 @@ impl Origins {
                             },
                             path: [None; MAX_POINTER_LOADS],
                         },
-                        offset: 0,
+                        offset: Some(0),
                         index: None,
                     })
                 });
@@ -600,6 +737,7 @@ impl Origins {
                         && operator == Alu::Add
                         && index.part == RegisterPart::Full64
                         && register.part == RegisterPart::Full64
+                        && origin.offset.is_some()
                         && index.parent != register.parent
                         && origin.index.is_none()
                         && matches!(origin.object.root, Root::Argument(_))
@@ -619,16 +757,27 @@ impl Origins {
                     else {
                         return None;
                     };
-                    origin.offset = match operator {
-                        Alu::Add => origin.offset.checked_add(bits as i64),
-                        Alu::Subtract => origin.offset.checked_sub(bits as i64),
-                        _ => None,
-                    }?;
+                    let adjust = match operator {
+                        Alu::Add => i64::checked_add,
+                        Alu::Subtract => i64::checked_sub,
+                        _ => return None,
+                    };
+                    if let Some(offset) = origin.offset {
+                        origin.offset = Some(adjust(offset, bits as i64)?);
+                    }
                     Some(origin)
                 });
                 self.write(register, origin);
             }
             Operation::Shift {
+                destination: Location::Register { register },
+                ..
+            }
+            | Operation::DoubleShift {
+                destination: Location::Register { register },
+                ..
+            }
+            | Operation::CarryRotate {
                 destination: Location::Register { register },
                 ..
             }
@@ -649,6 +798,18 @@ impl Origins {
                 ..
             }
             | Operation::BitScanForward {
+                destination: register,
+                ..
+            }
+            | Operation::BitScanReverse {
+                destination: register,
+                ..
+            }
+            | Operation::FlaglessShift {
+                destination: register,
+                ..
+            }
+            | Operation::FlaglessRotateRight {
                 destination: register,
                 ..
             }
@@ -677,6 +838,14 @@ impl Origins {
                 ..
             }
             | Operation::Shift {
+                destination: Location::Memory { address, width },
+                ..
+            }
+            | Operation::DoubleShift {
+                destination: Location::Memory { address, width },
+                ..
+            }
+            | Operation::CarryRotate {
                 destination: Location::Memory { address, width },
                 ..
             }
@@ -712,6 +881,7 @@ impl Origins {
                     self.registers[register as usize] = None;
                 }
                 if preserve_argument_spills
+                    && (write_bounds.is_none() || private_write.is_some())
                     && let Some(boundary) = rsp
                         .and_then(|offset| offset.checked_add(WIN64_HOME_BYTES))
                         .filter(|offset| *offset <= 0)
@@ -727,6 +897,9 @@ impl Origins {
                             *slot = None;
                         }
                     }
+                    if let Some((start, bytes)) = private_write {
+                        self.clobber_spills(Some(start), bytes);
+                    }
                 } else {
                     self.spills.fill(None);
                 }
@@ -740,6 +913,14 @@ impl Origins {
                     self.write(register, None);
                 }
                 self.spills.fill(None);
+            }
+            _ if self.allow_varying => {
+                for register in flow::written_registers(operation).into_iter().flatten() {
+                    self.write(register, None);
+                }
+                if crate::ir::liveness::effects(operation).writes_memory {
+                    self.spills.fill(None);
+                }
             }
             _ => {}
         }
@@ -765,11 +946,20 @@ impl Origins {
 
 type FieldGroups = BTreeMap<(u32, u32), Vec<FieldAccess>>;
 
+struct EndIndexedAccess {
+    access: ArgumentMemoryAccess,
+    index: IndexEvidence,
+    offset: i64,
+    position: u8,
+}
+
 #[derive(Default)]
 pub(super) struct Observations {
     pub(super) allow_large_pointee_offsets: bool,
     fixed: BTreeMap<Object, FieldGroups>,
     indexed: BTreeMap<(Object, u32, u8), Vec<IndexedAccess>>,
+    end_indexed: Vec<EndIndexedAccess>,
+    cursors: Vec<ArgumentMemoryAccess>,
 }
 
 #[derive(Default)]
@@ -781,16 +971,38 @@ pub(super) struct Layouts {
 }
 
 impl Observations {
+    fn take_cursors(&mut self, ranges: &Ranges) -> Vec<ArgumentMemoryAccess> {
+        let mut accesses = std::mem::take(&mut self.cursors);
+        accesses.extend(
+            std::mem::take(&mut self.end_indexed)
+                .into_iter()
+                .filter_map(
+                    |EndIndexedAccess {
+                         access,
+                         index,
+                         offset,
+                         position,
+                     }| {
+                        ranges
+                            .contains(index, access.width, offset, position)
+                            .then_some(access)
+                    },
+                ),
+        );
+        accesses
+    }
+
     pub(super) fn argument_accesses(
-        self,
+        mut self,
         maximum_object_bytes: Option<u32>,
         resolve_index: Option<IndexResolver<'_>>,
         prove_bound: impl Fn(IndexEvidence) -> Option<IndexBound>,
         ranges: &Ranges,
         include_indirect_reads: bool,
         cancel: Cancellation<'_>,
-    ) -> Result<Vec<ArgumentAccess>, Cancelled> {
+    ) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
         let mut accesses = Vec::new();
+        let mut cursors = self.take_cursors(ranges);
         for (object, fields) in self.fixed {
             cancel.check()?;
             let Root::Argument(position) = object.root else {
@@ -839,8 +1051,7 @@ impl Observations {
                         && access.width == Width::W8
                         && index.stride == 1
                         && prove_bound(index).is_some_and(|bound| bound.argument != position))
-                        || ((access.kind == AccessKind::Read
-                            || (access.width == Width::W32 && access.kind != AccessKind::Address))
+                        || (access.kind != AccessKind::Address
                             && ranges.contains(
                                 index,
                                 access.width,
@@ -848,16 +1059,20 @@ impl Observations {
                                 position,
                             ))
                     {
-                        accesses.push(ArgumentAccess {
-                            position,
-                            field: access,
-                            indirect: false,
-                        });
+                        // This check bounds the evaluated operand. It does
+                        // not determine a finite field offset for a caller.
+                        cursors.push(ArgumentMemoryAccess::cursor(
+                            access.source,
+                            access.address,
+                            access.width,
+                            access.kind,
+                            Some(position),
+                        ));
                     }
                 }
             }
         }
-        Ok(accesses)
+        Ok((accesses, cursors))
     }
 
     pub(super) fn record(
@@ -872,6 +1087,50 @@ impl Observations {
         let Some(origin) = origins.address(address, source) else {
             return;
         };
+        if origins.allow_varying
+            && kind != AccessKind::Address
+            && width == Width::W8
+            && let Root::Argument(position) = origin.object.root
+            && origin.object.path.iter().all(Option::is_none)
+            && let (Some(offset), Some(index)) = (origin.offset, origin.index)
+            && offset < 0
+            && index.stride == 1
+        {
+            // The negative displacement is a bias, not a field offset.
+            let access = ArgumentMemoryAccess::cursor(source, address, width, kind, Some(position));
+            if self
+                .end_indexed
+                .last()
+                .is_none_or(|last| last.access != access)
+            {
+                self.end_indexed.push(EndIndexedAccess {
+                    access,
+                    index,
+                    offset,
+                    position,
+                });
+            }
+            return;
+        }
+        if origin.offset.is_none() {
+            if kind != AccessKind::Address {
+                let cursor_argument = match origin.object.root {
+                    Root::Argument(position)
+                        if origin.index.is_none()
+                            && origin.object.path.iter().all(Option::is_none) =>
+                    {
+                        Some(position)
+                    }
+                    _ => None,
+                };
+                let access =
+                    ArgumentMemoryAccess::cursor(source, address, width, kind, cursor_argument);
+                if self.cursors.last() != Some(&access) {
+                    self.cursors.push(access);
+                }
+            }
+            return;
+        }
         let limit = match origin.object.root {
             Root::Argument(_) if origin.object.path.iter().all(Option::is_none) => {
                 origins.disjoint_argument_writes.unwrap_or(MAX_LAYOUT_BYTES)

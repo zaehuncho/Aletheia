@@ -316,8 +316,7 @@ evidence** to see the matched body, original archive identity and offset, and
 the bytes of an observed incoming call when available. Analyst names and
 matched public PDB symbols have priority over library suggestions.
 `analyze_static sample.dll --library-functions` returns the same evidence as
-the desktop scan. The Python project and comparison workflows use the same
-fingerprints for function entries their disassembler reaches.
+the desktop scan.
 
 The catalog has 825 records from `libcmt.lib`, `libcpmt.lib`, `libucrt.lib`,
 and `libvcruntime.lib`, generated from MSVC toolset `14.44.35207` and Windows
@@ -332,10 +331,10 @@ retains up to 4,096 matches.
 This catalog covers exact bodies from the listed x64 builds. Implementations
 that change with compiler versions, optimization or link-time rewriting may
 require another catalog. The catalog contains hashes and provenance fields.
-Regenerate both bundled copies with the installed archive paths.
+Regenerate the bundled catalog with the installed archive paths.
 
 ```text
-python tools/build_library_fingerprints.py aletheia/data/msvc-library-fingerprints.json --mirror rust/aletheia-core/data/msvc-library-fingerprints.json --toolset 14.44.35207 --sdk 10.0.26100.0 <libcmt.lib> <libcpmt.lib> <libucrt.lib> <libvcruntime.lib>
+python tools/build_library_fingerprints.py rust/aletheia-core/data/msvc-library-fingerprints.json --toolset 14.44.35207 --sdk 10.0.26100.0 <libcmt.lib> <libcpmt.lib> <libucrt.lib> <libvcruntime.lib>
 ```
 
 ## Go build metadata
@@ -484,14 +483,12 @@ Run `cargo test -p aletheia-app --test static_worker --features yara-rules
 
 ### Optional capa capability rules
 
-Use the optional `capabilities` dependency to evaluate capa YAML rules with
-the official 10.0.0 matcher and its Vivisect backend. This workflow accepts
-native x86 and x64 Windows PEs. Pass each local rule file separately, including
-rules referenced as dependencies.
+Aletheia consumes capa's JSON report format; produce the report with the
+upstream `flare-capa` tool (pinned matcher 10.0.0, Vivisect backend) or any
+compatible producer. This workflow accepts native x86 and x64 Windows PEs.
 
 ```powershell
-$report = uv run --extra capabilities python -m aletheia.capabilities sample.dll --rule capability.yml
-if ($LASTEXITCODE -eq 0) { $report | Set-Content -Encoding utf8 sample.capa.json }
+capa sample.dll -j -r rules/ > sample.capa.json
 ```
 
 Open the same sample in the desktop, choose **Triage → capa**, and import
@@ -503,11 +500,10 @@ the reported entry. Feature rows can open the byte at a verified offset.
 
 The report covers functions the backend discovered from the immutable sample.
 It shows the number of functions analyzed, function-scope rules selected,
-total matches, and omitted evidence. The adapter accepts up to 128 rule files,
-256 KiB per file and 2 MiB total, and reports up to 256 function matches and
-64 evidence locations per match within its JSON budget. Sample and mapped
-image limits are 128 MiB and 512 MiB respectively. The command stops its
-analysis subprocess after 90 seconds.
+total matches, and omitted evidence. Imported reports are bounded at 128 MiB
+sample / 512 MiB image and the workbench caps displayed matches and evidence
+rows per match. The producer's own rule, timeout, and coverage limits apply
+to the JSON it wrote.
 [capa rule format](https://github.com/mandiant/capa-rules/blob/master/doc/format.md)
 
 ### Export STIX evidence
@@ -662,12 +658,10 @@ instruction at the reported address. Use **Show native** to return to the
 built-in decompiler. Imported pseudocode is transient and its producer,
 version, filename, and reported warnings stay visible in the pane.
 
-Legacy Python projects can export names and comments in the opposite
-direction with `aletheia.py ghidra-export`. The command checks the saved
-sample identity and captures its PE image base. The generated importer
-checks Ghidra's recorded executable SHA-256 before applying any edits and
-bounds each translated RVA to mapped program memory.
-[Legacy Ghidra export](../tools/ghidra_export/README.md#export-an-aletheia-project-to-ghidra)
+Older checkouts could export names and comments in the opposite direction
+with `aletheia.py ghidra-export`; that Python exporter has been removed.
+Existing `aletheia_export.json` / `aletheia_import.py` file pairs still run
+inside Ghidra — see the [legacy export notes](../tools/ghidra_export/README.md#removed).
 
 The **File** menu can export the current function names and comments,
 including unsaved edits, to either of two local files.
@@ -3191,24 +3185,19 @@ list grows as functions are inspected and can miss call sites in unanalyzed
 code. A traversal entry describes the analysis context, which can include
 branches outside the original function.
 
-## Python project integrity
+## Project integrity
 
-Schema 1 remains compatible and adds an optional `errors` map. Saves serialize
-first, flush/fsync a same-directory temporary file, then atomically replace the
-destination. Failed serialization/publication leaves the previous project intact.
-Metadata loading validates schema/record types and bounds JSON at 64 MiB.
-Duplicate function/annotation identities and inconsistent function ranges are
-rejected; omitted legacy sizes are derived from the range. Saved unpack dump
-length references survive load/resave even though raw dump bytes are not embedded.
-
-The stored SHA-256 identifies the analyzed bytes and is not replaced merely
-because a file at the same path changed. Refresh rejects mismatched identities.
-Identity reads require regular files and are bounded at 128 MiB. A known identity
-whose file cannot be checked within that policy has a deferred status, not a
-false match; an unknown recorded identity does not trigger unnecessary disk I/O.
-The Python pipeline still has path-based analyzer stages: beginning/end hash
-checks detect a persistent change, not a transient change-and-restore between
-stages. Native snapshots avoid that ambiguity for desktop static views.
+The Python project writer (`aletheia.project`) has been removed; analyst
+projects are now the native schema under `rust/aletheia-core/src/project/`
+with the CRDT annotation journal in `journal.rs`. Schema-1 documents written
+by older checkouts remain readable where the native loader accepts them.
+Saves serialize first, flush/fsync a same-directory temporary file, then
+atomically replace the destination, so a failed save leaves the previous
+project intact. The stored SHA-256 identifies the analyzed bytes and is not
+replaced merely because a file at the same path changed; refresh rejects
+mismatched identities. Native snapshots pin sample bytes up to the 128 MiB
+input limit, which removes the path-based begin/end hash ambiguity the old
+Python pipeline had for transient change-and-restore between stages.
 
 ## Verification
 
@@ -3216,7 +3205,7 @@ stages. Native snapshots avoid that ambiguity for desktop static views.
 # Repository root; requires installed locked tooling/dependencies
 python tools/verify_workbench.py --offline-python
 
-# Full existing Windows integration/network-enabled Python suite, separately
+# Full Python oracle suite (goldens, parity fixtures, tool gates)
 python -m pytest -q
 ```
 

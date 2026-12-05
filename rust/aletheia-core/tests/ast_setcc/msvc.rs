@@ -412,10 +412,7 @@ fn assert_rendered_with<const N: usize>(
             })
             .zip(expected[first * pairs.len()..].iter().copied())
             .collect();
-        let mut source = String::from(
-            "typedef __int64 int64_t;\ntypedef short int16_t;\ntypedef unsigned short uint16_t;\ntypedef signed char int8_t;\n",
-        );
-        source.push_str(prefix);
+        let mut source = String::from(prefix);
         let mut driver = if N == 5 {
             String::from(
                 "__declspec(dllexport) uint32_t func_1000(uint32_t selector, uint32_t a_lo, uint32_t a_hi, uint32_t b_lo, uint32_t b_hi) {\n    uint64_t a = (uint64_t)a_hi << 32 | a_lo;\n    uint64_t b = (uint64_t)b_hi << 32 | b_lo;\n",

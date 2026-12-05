@@ -11,6 +11,7 @@ use std::path::Path;
 use aletheia_core::analysis::MAX_INSTRUCTION_COUNT;
 use aletheia_core::cli::report::{self, Request};
 use aletheia_core::decompile::ast;
+use aletheia_core::interop::backend::TailBoundary;
 use aletheia_core::pe::{self, PeInfo};
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +82,8 @@ pub struct Rendering {
     pub native: Option<NativeMetrics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail_boundary: Option<TailBoundary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -241,14 +244,8 @@ pub fn score(
             let native = report::analyze_bytes(variant_name.clone(), raw.clone(), &request);
             let ghidra_path = report_dir.join(format!("{:08x}.json", function.rva));
             let aletheia = measure_native(native, &image, &function).unwrap_or_else(invalid);
-            let ghidra = measure_ghidra(
-                &ghidra_path,
-                &variant.dll_sha256,
-                &image,
-                raw.len(),
-                &function,
-            )
-            .unwrap_or_else(invalid);
+            let ghidra = measure_ghidra(&ghidra_path, &variant.dll_sha256, &image, &raw, &function)
+                .unwrap_or_else(invalid);
             let row = Row {
                 variant: variant.variant.clone(),
                 rva: function.rva,
@@ -395,6 +392,7 @@ fn measure_native(
                 instructions_outside_truth: instructions_outside_truth.into_iter().collect(),
             }),
             report_sha256: None,
+            tail_boundary: None,
         },
     ))
 }
@@ -414,6 +412,8 @@ struct GhidraReport {
     source: String,
     source_locations: Vec<GhidraLocation>,
     warnings: Vec<String>,
+    #[serde(default)]
+    tail_boundary: Option<TailBoundary>,
 }
 
 #[derive(Deserialize)]
@@ -427,7 +427,7 @@ fn measure_ghidra(
     path: &Path,
     digest: &str,
     image: &PeInfo,
-    image_len: usize,
+    raw: &[u8],
     function: &FunctionTruth,
 ) -> Result<Outcome, String> {
     let bytes = match read_bounded(path, MAX_REPORT_BYTES) {
@@ -460,9 +460,26 @@ fn measure_ghidra(
     )?;
     if anchors
         .iter()
-        .any(|&rva| !executable_byte(image, image_len, rva))
+        .any(|&rva| !executable_byte(image, raw.len(), rva))
     {
         return Err("Ghidra source anchor is not a unique file-backed executable address".into());
+    }
+    if let Some(boundary) = &report.tail_boundary {
+        let entry = u32::try_from(function.rva).map_err(|_| "Invalid Ghidra tail entry")?;
+        if !matches!(function.chunks.as_slice(), [chunk]
+            if chunk.start == function.rva && chunk.size == boundary.jump_bytes.len() as u64)
+            || !boundary.matches_report(
+                &report.backend,
+                report.pe_machine,
+                entry,
+                anchors.iter().map(|&rva| rva as u32),
+            )
+            || !boundary.matches_image(entry, image, raw)
+        {
+            return Err(
+                "Ghidra tail boundary differs from the frozen instruction and range".into(),
+            );
+        }
     }
     let anchors_outside_truth = outside_truth(function, &anchors);
     let complete =
@@ -476,6 +493,7 @@ fn measure_ghidra(
             diagnostics: report.warnings,
             native: None,
             report_sha256: Some(sha256_hex(&bytes)),
+            tail_boundary: report.tail_boundary,
         },
     ))
 }
@@ -625,6 +643,7 @@ mod tests {
             diagnostics: Vec::new(),
             native: None,
             report_sha256: None,
+            tail_boundary: None,
         };
         let mut row = Row {
             variant: VariantId::new("example", "msvc-o2-ord").unwrap(),

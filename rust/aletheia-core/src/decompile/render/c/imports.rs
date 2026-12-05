@@ -1,16 +1,77 @@
 //! Build C hook signatures from the pinned Win64 import catalog.
 
 use crate::ir::{RegisterPart, Width};
-use crate::win32_api::{ImportCall, Prototype, associated_enum};
+use crate::win32_api::{
+    ImportCall, MetadataSource, Prototype, associated_enum, is_vcruntime_copy, is_vcruntime_fill,
+    rotate_width,
+};
 use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MemoryEffect {
+    Opaque,
+    /// The API can change externally visible state but confines caller
+    /// stack writes to its ABI call frame once its binding is verified.
+    FrameConfined {
+        wrapper: bool,
+    },
+    /// The call preserves private caller storage outside its ABI home area.
+    Scalar,
+    ReadOnly {
+        pointers: usize,
+    },
+    Copy,
+    Fill,
+}
 
 pub(in crate::decompile) struct Signature {
     pub(super) hook: String,
+    pub(super) forwarder: Option<u64>,
+    pub(super) memory: MemoryEffect,
     pub(in crate::decompile) result: Option<RegisterPart>,
     pub(in crate::decompile) parameters: Vec<RegisterPart>,
 }
 
 impl Signature {
+    pub(in crate::decompile) fn tail_wrapper(
+        target: u64,
+        wrapper: &crate::decompile::native::ImportTailWrapper,
+    ) -> Self {
+        Self {
+            hook: format!("aletheia_call_{:x}", wrapper.rva),
+            forwarder: Some(target),
+            memory: if wrapper.confines_private_frame {
+                MemoryEffect::FrameConfined { wrapper: true }
+            } else {
+                MemoryEffect::Opaque
+            },
+            result: Some(wrapper.result),
+            parameters: wrapper.parameters.clone(),
+        }
+    }
+
+    pub(in crate::decompile) fn forwarded(
+        target: u64,
+        forwarder: &crate::decompile::native::ImportForwarder,
+    ) -> Option<Self> {
+        let import = &forwarder.import;
+        let mut signature =
+            Self::for_prototype(&import.library, &import.symbol, import.prototype.as_ref()?)?;
+        if signature
+            .result
+            .is_some_and(|part| part != RegisterPart::Full64)
+            || signature
+                .parameters
+                .iter()
+                .any(|&part| part != RegisterPart::Full64)
+        {
+            return None;
+        }
+        signature.hook = format!("aletheia_call_{:x}", forwarder.rva);
+        signature.forwarder = Some(target);
+        Some(signature)
+    }
+
     pub(in crate::decompile) fn recover(import: &ImportCall) -> Option<Self> {
         Self::for_prototype(&import.library, &import.symbol, &import.prototype)
     }
@@ -29,14 +90,11 @@ impl Signature {
         }
         let library = library.to_ascii_lowercase();
         let stem = library.strip_suffix(".dll").unwrap_or(&library);
+        // A void prototype is authoritative for the result width. Calls into
+        // imports proven never to return are already terminal in the CFG via
+        // `ir::Function::call_effects`, so they render as the last statement
+        // of their block either way.
         let result = if prototype.return_type == "void" {
-            // A void declaration alone cannot establish that control returns.
-            if !matches!(
-                (stem, symbol),
-                ("kernel32", "Sleep") | ("ucrtbase" | "api-ms-win-crt-heap-l1-1-0", "free")
-            ) {
-                return None;
-            }
             None
         } else {
             Some(match value_width(&prototype.return_type)? {
@@ -64,12 +122,59 @@ impl Signature {
                 Width::W64 => RegisterPart::Full64,
             });
         }
+        let memory = if is_vcruntime_copy(stem, symbol, prototype) {
+            MemoryEffect::Copy
+        } else if is_vcruntime_fill(stem, symbol, prototype) {
+            MemoryEffect::Fill
+        } else if crate::win32_api::confines_private_win64_frame(stem, symbol, prototype) {
+            MemoryEffect::FrameConfined { wrapper: false }
+        } else if let Some(pointers) = read_only_parameters(stem, symbol, prototype) {
+            MemoryEffect::ReadOnly { pointers }
+        } else if rotate_width(stem, symbol, prototype).is_some()
+            || scalar_character_import(stem, symbol, prototype)
+        {
+            MemoryEffect::Scalar
+        } else if matches!(prototype.metadata, MetadataSource::Header { .. }) {
+            match (stem, symbol) {
+                (
+                    "ucrtbase" | "api-ms-win-crt-utility-l1-1-0",
+                    "_byteswap_ulong" | "_byteswap_uint64",
+                ) => MemoryEffect::Scalar,
+                _ => MemoryEffect::Opaque,
+            }
+        } else {
+            MemoryEffect::Opaque
+        };
         Some(Self {
             hook: hook_name(stem, symbol)?,
+            forwarder: None,
+            memory,
             result,
             parameters,
         })
     }
+}
+
+fn read_only_parameters(library: &str, symbol: &str, prototype: &Prototype) -> Option<usize> {
+    let pointers = match (library, symbol) {
+        ("ucrtbase" | "api-ms-win-crt-string-l1-1-0", "strlen") | ("vcruntime140", "strchr") => 1,
+        ("ucrtbase" | "api-ms-win-crt-string-l1-1-0", "strcmp") | ("vcruntime140", "memcmp") => 2,
+        _ => return None,
+    };
+    (matches!(prototype.metadata, MetadataSource::Header { .. })
+        && crate::win32_api::prototype(0x8664, library, symbol).as_ref() == Some(prototype))
+    .then_some(pointers)
+}
+
+fn scalar_character_import(library: &str, symbol: &str, prototype: &Prototype) -> bool {
+    matches!(library, "ucrtbase" | "api-ms-win-crt-string-l1-1-0")
+        && matches!(symbol, "isspace" | "isdigit" | "tolower" | "toupper")
+        && matches!(&prototype.metadata, MetadataSource::Header { package, header, .. }
+            if package == "Microsoft Windows SDK UCRT" && header == "ucrt/ctype.h")
+        && prototype.calling_convention == "cdecl"
+        && prototype.return_type == "int32_t"
+        && matches!(prototype.parameters.as_slice(), [argument]
+            if argument.ty == "int32_t" && argument.enum_key.is_none())
 }
 
 fn value_width(ty: &str) -> Option<Width> {

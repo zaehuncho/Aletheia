@@ -16,9 +16,13 @@ use std::fs::File;
 use std::io;
 use std::sync::OnceLock;
 
+mod call_effects;
 mod callback_tails;
 pub(crate) use callback_tails::CallbackTail;
+mod cleanup_funclets;
+pub(crate) use cleanup_funclets::CleanupFunclet;
 pub mod drcov;
+mod import_forwarders;
 mod import_tails;
 mod local_tails;
 
@@ -40,6 +44,7 @@ enum DisassemblyScope<'a> {
 pub struct AnalysisSnapshot {
     raw: Vec<u8>,
     sha256: OnceLock<String>,
+    cleanup_funclets: OnceLock<cleanup_funclets::CleanupFunclets>,
     format: image::Format,
     portable_images: Option<Result<image::PortableImages, image::Error>>,
     pub pe: pe::PeInfo,
@@ -162,6 +167,7 @@ impl AnalysisSnapshot {
         Ok(Self {
             raw,
             sha256: OnceLock::new(),
+            cleanup_funclets: OnceLock::new(),
             format,
             portable_images,
             pe,
@@ -532,7 +538,7 @@ impl AnalysisSnapshot {
         ))
     }
 
-    fn named_imports(
+    pub(super) fn named_imports(
         &self,
         instructions: &[disasm::Instruction],
         cancel: Cancellation<'_>,
@@ -575,7 +581,11 @@ impl AnalysisSnapshot {
                 slots.contains_key(&slot).then_some((va, (source, slot)))
             })
             .collect();
-        Ok(decompile::native::ImportSlots { slots, thunks })
+        Ok(decompile::native::ImportSlots {
+            slots,
+            thunks,
+            ..Default::default()
+        })
     }
 
     /// Direct callees are discovered but excluded from the caller's emitted
@@ -923,12 +933,122 @@ impl AnalysisSnapshot {
         matched_pdb: Option<(&[u8], &crate::debug_types::Report)>,
         cancel: Cancellation<'_>,
     ) -> Result<(decompile::DecompiledFunction, Option<PreparedWin64Ir>), AnalysisError> {
+        let (function, mut prepared) = self.decompile_view_attempt(
+            view,
+            (options, None, None),
+            renderer,
+            track_operands,
+            matched_pdb,
+            cancel,
+        )?;
+        if renderer == Some(decompile::Renderer::C)
+            && !options.predicates
+            && !options.dispatchers
+            && let Some(original) = prepared.as_mut()
+            && original
+                .c_refusal
+                .as_ref()
+                .is_some_and(|refusal| !matches!(refusal, decompile::CRefusal::IncompleteTraversal))
+            && original
+                .ir
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction.operation, ir::Operation::Branch { .. }))
+        {
+            // C projection can reject an operand on an impossible path.
+            // Recompute its frame on proved reachable instructions while
+            // retaining the original lift and frame for the report.
+            let reduction = ir::simplify::opaque_predicates(&original.ir, cancel)?;
+            if reduction.simplified.is_some() {
+                let (candidate, _) = self.decompile_view_attempt(
+                    view,
+                    (options, Some(reduction), None),
+                    renderer,
+                    track_operands,
+                    matched_pdb,
+                    cancel,
+                )?;
+                if candidate.dialect == Some(decompile::render::Dialect::C) {
+                    original.c_refusal = None;
+                    return Ok((candidate, prepared));
+                }
+            }
+        }
+        if renderer == Some(decompile::Renderer::C)
+            && !options.predicates
+            && !options.dispatchers
+            && matched_pdb.is_none_or(|(_, types)| {
+                types.narrow_integer_result.is_none()
+                    && types
+                        .declared_signature
+                        .as_ref()
+                        .is_none_or(|signature| signature.result.is_none())
+            })
+            && let Some(original) = prepared.as_mut()
+            && match original.c_refusal {
+                Some(decompile::CRefusal::UnresolvedReturn) => true,
+                Some(decompile::CRefusal::UnsupportedProjection {
+                    stage: decompile::ProjectionStage::Stack,
+                    address: Some(address),
+                }) => original
+                    .ir
+                    .instructions
+                    .binary_search_by_key(&address, |instruction| instruction.source.va)
+                    .is_ok_and(|at| {
+                        let operation = &original.ir.instructions[at].operation;
+                        let effects = ir::liveness::effects(operation);
+                        (effects.reads_memory && !effects.writes_memory)
+                            || matches!(
+                                operation,
+                                ir::Operation::Move {
+                                    destination: ir::Location::Memory { .. },
+                                    ..
+                                } | ir::Operation::Update {
+                                    destination: ir::Location::Memory { .. },
+                                    ..
+                                }
+                            )
+                    }),
+                _ => false,
+            }
+            && let Some(cleanup) = self.cleanup_funclet(view, cancel)?
+        {
+            let (candidate, _) = self.decompile_view_attempt(
+                view,
+                (options, None, Some(cleanup)),
+                renderer,
+                track_operands,
+                matched_pdb,
+                cancel,
+            )?;
+            if candidate.dialect == Some(decompile::render::Dialect::C) {
+                original.c_refusal = None;
+                return Ok((candidate, prepared));
+            }
+        }
+        Ok((function, prepared))
+    }
+
+    fn decompile_view_attempt(
+        &self,
+        view: &DisasmView,
+        (options, proved_predicates, cleanup_funclet): (
+            ir::simplify::Options,
+            Option<ir::simplify::PredicateReduction>,
+            Option<CleanupFunclet>,
+        ),
+        renderer: Option<decompile::Renderer>,
+        track_operands: bool,
+        matched_pdb: Option<(&[u8], &crate::debug_types::Report)>,
+        cancel: Cancellation<'_>,
+    ) -> Result<(decompile::DecompiledFunction, Option<PreparedWin64Ir>), AnalysisError> {
         let explicit_ast = matches!(
             renderer,
             Some(decompile::Renderer::Ast | decompile::Renderer::C)
         );
         cancel.check()?;
         let name = format!("func_{:x}", view.base_rva);
+        let predicate_retry = proved_predicates.is_some();
         if self.pe.machine == 0x8664 && !view.instructions.is_empty() {
             let ir = self.lift_view(view, cancel)?;
             let complete_decode =
@@ -953,10 +1073,14 @@ impl AnalysisSnapshot {
                 .as_ref()
                 .and_then(|reduction| reduction.simplified.as_ref())
                 .unwrap_or(&ir);
-            let predicates = options
-                .predicates
-                .then(|| ir::simplify::opaque_predicates(after_dispatchers, cancel))
-                .transpose()?;
+            let predicates = if let Some(proof) = proved_predicates {
+                Some(proof)
+            } else {
+                options
+                    .predicates
+                    .then(|| ir::simplify::opaque_predicates(after_dispatchers, cancel))
+                    .transpose()?
+            };
             let selected = predicates
                 .as_ref()
                 .and_then(|reduction| reduction.simplified.as_ref())
@@ -972,7 +1096,7 @@ impl AnalysisSnapshot {
             } else {
                 None
             };
-            let imports = self.named_imports(&view.instructions, cancel)?;
+            let mut imports = self.named_imports(&view.instructions, cancel)?;
             let import_targets = if complete {
                 decompile::native::import_tail_targets(selected, &imports, cancel)?
             } else {
@@ -1016,18 +1140,30 @@ impl AnalysisSnapshot {
                 local_tails::tail_frame_view(selected, transfers, &mut tail_frame);
             }
             let frame_input = tail_frame.as_ref().unwrap_or(selected);
-            let ((mut frame, stack_states), string_recovery) = if options.strings {
-                let (graph, limited) = self.local_call_graph(&ir, cancel)?;
-                let string_recovery = self.recover_modeled_strings(&ir, &graph, cancel)?;
-                let frame = if original_frame {
-                    self.summarize_call_graph(frame_input, graph, limited, cancel)?
+            let prove_forwarders =
+                complete && original_frame && renderer == Some(decompile::Renderer::C);
+            let ((mut frame, stack_states), string_recovery) =
+                if options.strings || prove_forwarders {
+                    let graph_input = if options.strings { &ir } else { frame_input };
+                    let (graph, limited) = self.local_call_graph(graph_input, cancel)?;
+                    if prove_forwarders {
+                        imports.forwarders = self.import_forwarders(frame_input, &graph, cancel)?;
+                        imports.tail_wrappers =
+                            self.import_tail_wrappers(frame_input, &graph, cancel)?;
+                    }
+                    let string_recovery = options
+                        .strings
+                        .then(|| self.recover_modeled_strings(&ir, &graph, cancel))
+                        .transpose()?;
+                    let frame = if original_frame {
+                        self.summarize_call_graph(frame_input, graph, limited, cancel)?
+                    } else {
+                        self.frame_with_calls(frame_input, cancel)?
+                    };
+                    (frame, string_recovery)
                 } else {
-                    self.frame_with_calls(frame_input, cancel)?
+                    (self.frame_with_calls(frame_input, cancel)?, None)
                 };
-                (frame, Some(string_recovery))
-            } else {
-                (self.frame_with_calls(frame_input, cancel)?, None)
-            };
             let local_tail =
                 local_tails
                     .callees
@@ -1043,14 +1179,14 @@ impl AnalysisSnapshot {
             } else {
                 renderer
             };
-            let narrow_integer_result = matched_pdb
-                .filter(|(_, types)| {
-                    complete
-                        && original_frame
-                        && renderer == Some(decompile::Renderer::C)
-                        && types.procedure.rva == view.base_rva
-                })
-                .and_then(|(_, types)| types.narrow_integer_result);
+            let c_prototype = matched_pdb.filter(|(_, types)| {
+                complete
+                    && (original_frame || predicate_retry)
+                    && renderer == Some(decompile::Renderer::C)
+                    && types.procedure.rva == view.base_rva
+            });
+            let narrow_integer_result =
+                c_prototype.and_then(|(_, types)| types.narrow_integer_result);
             let member_types = matched_pdb
                 .filter(|(_, types)| {
                     complete_decode
@@ -1079,6 +1215,10 @@ impl AnalysisSnapshot {
                         strings: string_recovery.as_ref(),
                         track_operands,
                         narrow_integer_result,
+                        declared_signature: c_prototype
+                            .map(|(_, types)| types)
+                            .or(member_types)
+                            .and_then(|types| types.declared_signature.as_ref()),
                         member_types,
                         prove_image_dispatch: complete_decode && original_frame,
                         local_tail_transfers,
@@ -1086,6 +1226,7 @@ impl AnalysisSnapshot {
                         import_tail_transfers,
                         stack_tail_dispatch: stack_tail_dispatch.as_ref(),
                         callback_tail: callback_tail.as_ref(),
+                        cleanup_funclet,
                         switch_call_image: (complete && original_frame).then_some(
                             switches::CallImage {
                                 bytes: &self.raw,
@@ -1186,6 +1327,7 @@ impl AnalysisSnapshot {
         function.cxx_eh = view.cxx_eh.clone();
         if view.diagnostics.complete && view.diagnostics.invalid_instructions == 0 {
             self.lift_import_tails(&mut function, cancel)?;
+            self.annotate_call_effects(&mut function, &view.instructions, cancel)?;
         }
         Ok(function)
     }
@@ -1300,16 +1442,33 @@ impl AnalysisSnapshot {
         function: &ir::Function,
         cancel: Cancellation<'_>,
     ) -> Result<(ir::calls::graph::Graph, bool), AnalysisError> {
-        use ir::calls::{MAX_CALLEES, MAX_SITES, graph::Graph};
+        self.local_call_graph_from_roots(std::iter::once(function), cancel)
+    }
+
+    fn local_call_graph_from_roots<'a>(
+        &self,
+        roots: impl IntoIterator<Item = &'a ir::Function>,
+        cancel: Cancellation<'_>,
+    ) -> Result<(ir::calls::graph::Graph, bool), AnalysisError> {
+        use ir::calls::{
+            MAX_CALLEES, MAX_SITES,
+            graph::{Graph, ThunkEffect},
+        };
         use std::collections::{BTreeSet, VecDeque};
 
         let mut graph = Graph::default();
         let mut remaining_sites = MAX_SITES;
         let mut limited = false;
-        let sites = self.local_call_sites(function, &mut remaining_sites, &mut limited, cancel)?;
-        let mut pending: VecDeque<_> = sites.iter().map(|&(_, target)| target).collect();
-        graph.sites.insert(function.entry_va, sites);
-        let mut visited = BTreeSet::from([function.entry_va]);
+        let mut pending = VecDeque::new();
+        let mut visited = BTreeSet::new();
+        for function in roots {
+            cancel.check()?;
+            let sites =
+                self.local_call_sites(function, &mut remaining_sites, &mut limited, cancel)?;
+            pending.extend(sites.iter().map(|&(_, target)| target));
+            graph.sites.insert(function.entry_va, sites);
+            visited.insert(function.entry_va);
+        }
         while let Some(va) = pending.pop_front() {
             cancel.check()?;
             if visited.contains(&va) {
@@ -1320,6 +1479,25 @@ impl AnalysisSnapshot {
                 break;
             }
             visited.insert(va);
+            if let Some(import) = self.thunk_import(va)
+                && let Some(prototype) = import.prototype.as_ref()
+            {
+                if let Some(width) =
+                    crate::win32_api::rotate_width(&import.library, &import.symbol, prototype)
+                {
+                    graph.imported_thunks.insert(va, ThunkEffect::Rotate(width));
+                    continue;
+                }
+                if crate::win32_api::is_vcruntime_copy(&import.library, &import.symbol, prototype)
+                    && let Some((_, slot)) = self.import_thunk(va)
+                    && pe::metadata::read_only_import_slot(&self.raw, &self.pe, slot, cancel)?
+                {
+                    graph
+                        .imported_thunks
+                        .insert(va, ThunkEffect::ReadOnlyIatCopy);
+                    continue;
+                }
+            }
             let Some(callee) = self.local_callee(va, cancel)? else {
                 continue;
             };
@@ -1339,7 +1517,7 @@ impl AnalysisSnapshot {
     fn summarize_call_graph(
         &self,
         function: &ir::Function,
-        graph: ir::calls::graph::Graph,
+        mut graph: ir::calls::graph::Graph,
         limited: bool,
         cancel: Cancellation<'_>,
     ) -> Result<(ir::frame::Analysis, Vec<ir::frame::StackState>), AnalysisError> {
@@ -1349,8 +1527,50 @@ impl AnalysisSnapshot {
                 .warnings
                 .push("Local call evidence reached its site or callee limit.".into());
         }
-        let frame = graph.summarize(function, frame, &stack_states, limited, cancel)?;
+        self.prepare_scalar_reads(&mut graph, cancel)?;
+        let root_image = if graph
+            .sites
+            .values()
+            .flatten()
+            .any(|&(_, target)| target == function.entry_va)
+        {
+            crate::decompile::render::Image(&self.raw, &self.pe).call_facts(function, cancel)?
+        } else {
+            Default::default()
+        };
+        let options = ir::calls::graph::SummaryOptions {
+            limited,
+            reduce_callee: |callee: &ir::calls::graph::LocalFunction| {
+                self.reduce_local_callee(callee, cancel)
+            },
+        };
+        let frame = graph.summarize(function, frame, &stack_states, root_image, options, cancel)?;
         Ok((frame, stack_states))
+    }
+
+    fn reduce_local_callee(
+        &self,
+        callee: &ir::calls::graph::LocalFunction,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<ir::calls::graph::LocalFunction>, AnalysisError> {
+        let function = &callee.function;
+        if !function.call_effects.is_empty()
+            || !function.shortcut_reads.is_empty()
+            || !function
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction.operation, ir::Operation::Branch { .. }))
+        {
+            return Ok(None);
+        }
+        let reduced = ir::simplify::opaque_predicates(function, cancel)?;
+        if reduced.report.changes.is_empty() || reduced.report.pruned.is_empty() {
+            return Ok(None);
+        }
+        match reduced.simplified {
+            Some(function) => self.local_callee_ir(callee.rva, function, cancel),
+            None => Ok(None),
+        }
     }
 
     fn recover_modeled_strings(
@@ -1522,11 +1742,36 @@ impl AnalysisSnapshot {
         if frame.partial {
             return Ok(None);
         }
+        let mut image =
+            crate::decompile::render::Image(&self.raw, &self.pe).call_facts(&callee, cancel)?;
+        if image.code_is_read_only {
+            for instruction in &callee.instructions {
+                cancel.check()?;
+                if let ir::Operation::Call {
+                    target: ir::Target::Direct { va },
+                    ..
+                } = instruction.operation
+                    && let Some(import) = self.thunk_import(va)
+                    && import.prototype.as_ref().is_some_and(|prototype| {
+                        crate::win32_api::is_vcruntime_fill(
+                            &import.library,
+                            &import.symbol,
+                            prototype,
+                        )
+                    })
+                    && let Some((_, slot)) = self.import_thunk(va)
+                    && pe::metadata::read_only_import_slot(&self.raw, &self.pe, slot, cancel)?
+                {
+                    image.fill_thunks.insert(va);
+                }
+            }
+        }
         Ok(Some(ir::calls::graph::LocalFunction {
             rva,
             function: callee,
             frame,
             stack_states,
+            image,
         }))
     }
 
@@ -3004,6 +3249,68 @@ mod tests {
     }
 
     #[test]
+    fn c_retries_a_proved_dead_edge_and_reports_the_original_ir() {
+        use decompile::render::Dialect;
+
+        let code = [
+            0x31, 0xc0, // xor eax,eax
+            0x85, 0xc0, // test eax,eax
+            0x74, 0x03, // je to the LEA
+            0x0f, 0xa2, // cpuid
+            0xc3, // ret
+            0x8d, 0x41, 0x01, // lea eax,[rcx+1]
+            0xc3, // ret
+        ];
+        let render = |bytes: &[u8]| {
+            let image = snapshot(&[section(0x1000, bytes)], 0x1000);
+            let (output, prepared) = image
+                .decompile_and_prepare_ir(
+                    0,
+                    100,
+                    Default::default(),
+                    Some(decompile::Renderer::C),
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            let prepared = prepared.unwrap();
+            assert_eq!(
+                prepared.c_refusal.is_none(),
+                output.dialect == Some(Dialect::C)
+            );
+            let completed = image
+                .complete_ir_analysis(prepared, Cancellation::NEVER)
+                .unwrap();
+            let original = image.analyze_ir(0, 100).unwrap();
+            assert_eq!(completed.ir, original.ir);
+            assert_eq!(
+                serde_json::to_value(completed.frame).unwrap(),
+                serde_json::to_value(original.frame).unwrap()
+            );
+            output
+        };
+        let c = render(&code);
+        assert_eq!(c.dialect, Some(Dialect::C), "{}", c.source);
+        let proof = c.predicate_reduction.unwrap();
+        assert_eq!(proof.changes.len(), 1);
+        assert!(proof.changes[0].taken);
+        assert_eq!(proof.changes[0].branch.rva, Some(0x1004));
+        assert_eq!(
+            proof.pruned.iter().map(|site| site.rva).collect::<Vec<_>>(),
+            [Some(0x1006), Some(0x1008)]
+        );
+
+        let mut live = code;
+        live[4] = 0x75; // jne, so CPUID remains reachable.
+        let mut dynamic = code;
+        dynamic[3] = 0xc9; // test ecx,ecx
+        for variant in [live, dynamic] {
+            let output = render(&variant);
+            assert_eq!(output.dialect, Some(Dialect::Evidence));
+            assert!(output.predicate_reduction.is_none());
+        }
+    }
+
+    #[test]
     fn direct_call_evidence_keeps_the_forwarded_input_and_conflicting_definitions() {
         use ir::calls::ValueOrigin;
 
@@ -3564,6 +3871,591 @@ mod tests {
     }
 
     #[test]
+    fn local_call_summary_propagates_proved_image_data_effects() {
+        use crate::test_pe_builder::{CODE, DATA, Import, PeBuilder, RDATA};
+        use ir::calls::ImageMemory;
+
+        for (name, characteristics, writes, offset, proved) in [
+            ("read_only", RDATA, false, 0, true),
+            ("relocated_data", RDATA, false, 0, true),
+            ("relocated_code", RDATA, false, 0, false),
+            ("mutable", DATA, true, 0, true),
+            ("write_read_only", RDATA, true, 0, false),
+            ("crosses_end", DATA, true, 14, false),
+            ("executable", CODE, false, 0, false),
+            ("iat", DATA, true, 0, false),
+        ] {
+            let mut leaf = vec![0x8b, 0x05, 0, 0, 0, 0, 0x01, 0xc8]; // mov eax,[rip+data]; add eax,ecx
+            if writes {
+                leaf.extend([0x89, 0x05, 0, 0, 0, 0]); // mov [rip+data],eax
+            }
+            leaf.push(0xc3);
+            let code = call_summary_fixture(&[], &[], &leaf);
+            let mut builder = PeBuilder::pe32_plus();
+            let text = builder.section(".text", &code, CODE);
+            let data = builder.section(".data", &[0; 16], characteristics);
+            let data_rva = builder.section_rva(data) + offset;
+            builder.entry(text, 0);
+            let relocated_rva = match name {
+                "relocated_data" => Some(data_rva),
+                "relocated_code" => Some(builder.section_rva(text) + 0x82),
+                _ => None,
+            };
+            if let Some(rva) = relocated_rva {
+                let mut table = [0; 12];
+                table[..4].copy_from_slice(&(rva & !0xfff).to_le_bytes());
+                table[4..8].copy_from_slice(&12u32.to_le_bytes());
+                table[8..10].copy_from_slice(&((10 << 12) | (rva & 0xfff) as u16).to_le_bytes());
+                let section = builder.section(".reloc", &table, RDATA);
+                builder.directory(5, section, 0, 12);
+            }
+            if name == "iat" {
+                builder.import("kernel32.dll", &[Import::named("GetLastError")]);
+            }
+            let mut built = builder.build();
+            let target = if name == "iat" {
+                built.layout.imports[0].slots[0].slot_rva
+            } else {
+                data_rva
+            };
+            let leaf = built.layout.entry_rva + 0x80;
+            let patch = |built: &mut crate::test_pe_builder::BuiltPe, operand: u32| {
+                let relative = i32::try_from(i64::from(target) - i64::from(operand + 4)).unwrap();
+                built.patch(operand, &relative.to_le_bytes());
+            };
+            patch(&mut built, leaf + 2);
+            if writes {
+                patch(&mut built, leaf + 10);
+            }
+            let frame = AnalysisSnapshot::from_bytes(built.bytes)
+                .analyze_ir(0, 100)
+                .unwrap()
+                .frame;
+            let inner = &frame.call_functions[0].call_sites[0];
+            let outer = &frame.call_sites[0];
+            assert_eq!(inner.closed_integer_leaf, proved, "{name}");
+            assert_eq!(outer.closed_integer_summary, proved, "{name}");
+            for site in [inner, outer] {
+                assert_eq!(
+                    site.image_memory,
+                    proved.then_some(ImageMemory {
+                        reads: true,
+                        writes
+                    }),
+                    "{name}"
+                );
+                assert!(site.pointer_memory.is_none(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn composed_table_selectors_propagate_read_only_call_proofs() {
+        use crate::test_pe_builder::{CODE, DATA, PeBuilder, RDATA};
+        use ir::calls::ImageMemory;
+
+        for (characteristics, select, offset, proved) in [
+            (RDATA, 0xca, 1, true),
+            (DATA, 0xca, 1, false),
+            (RDATA, 0xc9, 1, false),
+            (RDATA, 0xca, 0xfe, false),
+        ] {
+            let mut leaf = vec![
+                0x31, 0xd2, // xor edx,edx
+                0x41, 0xb9, 3, 0, 0, 0, // mov r9d,3
+                0x83, 0xf9, 3, // cmp ecx,3
+                0x4c, 0x0f, 0x42, select, // cmovb r9,rdx (or rcx)
+                0x4d, 0x8d, 0x49, offset, // lea r9,[r9+disp8]
+                0x31, 0xc0, // xor eax,eax
+                0x83, 0xf9, 5, // cmp ecx,5
+                0x0f, 0x93, 0xc0, // setae al
+                0x4c, 0x11, 0xc8, // adc rax,r9
+            ];
+            let displacement = leaf.len() as u32 + 3;
+            leaf.extend([
+                0x4c, 0x8d, 0x05, 0, 0, 0, 0, // lea r8,[rip+table]
+                0x41, 0x8b, 0x04, 0x80, // mov eax,[r8+rax*4]
+                0xc3, // ret
+            ]);
+            let code = call_summary_fixture(&[], &[], &leaf);
+            let mut builder = PeBuilder::pe32_plus();
+            let text = builder.section(".text", &code, CODE);
+            let table = builder.section(".data", &[0; 32], characteristics);
+            let target = builder.section_rva(table);
+            builder.entry(text, 0);
+            let mut built = builder.build();
+            let operand = built.layout.entry_rva + 0x80 + displacement;
+            let relative = i32::try_from(i64::from(target) - i64::from(operand + 4)).unwrap();
+            built.patch(operand, &relative.to_le_bytes());
+            let frame = AnalysisSnapshot::from_bytes(built.bytes)
+                .analyze_ir(0, 100)
+                .unwrap()
+                .frame;
+            let inner = &frame.call_functions[0].call_sites[0];
+            let outer = &frame.call_sites[0];
+            assert_eq!(inner.closed_integer_leaf, proved);
+            assert_eq!(outer.closed_integer_summary, proved);
+            for site in [inner, outer] {
+                assert_eq!(
+                    site.image_memory,
+                    proved.then_some(ImageMemory {
+                        reads: true,
+                        writes: false,
+                    }),
+                );
+                assert!(site.pointer_memory.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn joined_image_indices_bind_unscaled_address_operands_in_either_order() {
+        use crate::test_pe_builder::{CODE, DATA, PeBuilder, RDATA};
+        use ir::calls::ImageMemory;
+
+        for (arm, sib, characteristics, proved) in [
+            ([0xb8, 4, 0, 0, 0], 0x10, RDATA, true),
+            ([0xb8, 4, 0, 0, 0], 0x02, RDATA, true),
+            ([0xb8, 4, 0, 0, 0], 0x50, RDATA, false),
+            ([0x48, 0x89, 0xc8, 0x90, 0x90], 0x10, RDATA, false),
+            ([0xb8, 4, 0, 0, 0], 0x10, DATA, false),
+        ] {
+            let mut leaf = vec![
+                0x48, 0x8d, 0x15, 0, 0, 0, 0, // lea rdx,[rip+table]
+                0x85, 0xc9, // test ecx,ecx
+                0x74, 7, // jz the zero arm
+            ];
+            leaf.extend(arm); // mov eax,4, or the unbounded mov rax,rcx
+            leaf.extend([
+                0xeb, 2, // jmp the load
+                0x31, 0xc0, // xor eax,eax
+                0x8b, 0x04, sib,  // mov eax,[rax+rdx] (or alternate SIB)
+                0xc3, // ret
+            ]);
+            let code = call_summary_fixture(&[], &[], &leaf);
+            let mut builder = PeBuilder::pe32_plus();
+            let text = builder.section(".text", &code, CODE);
+            let table = builder.section(".data", &[0; 8], characteristics);
+            let target = builder.section_rva(table);
+            builder.entry(text, 0);
+            let mut built = builder.build();
+            let operand = built.layout.entry_rva + 0x83;
+            let relative = i32::try_from(i64::from(target) - i64::from(operand + 4)).unwrap();
+            built.patch(operand, &relative.to_le_bytes());
+            let frame = AnalysisSnapshot::from_bytes(built.bytes)
+                .analyze_ir(0, 100)
+                .unwrap()
+                .frame;
+            let inner = &frame.call_functions[0].call_sites[0];
+            let outer = &frame.call_sites[0];
+            assert_eq!(inner.closed_integer_leaf, proved, "{arm:?}, {sib:#04x}");
+            assert_eq!(outer.closed_integer_summary, proved, "{arm:?}, {sib:#04x}");
+            for site in [inner, outer] {
+                assert_eq!(
+                    site.image_memory,
+                    proved.then_some(ImageMemory {
+                        reads: true,
+                        writes: false,
+                    }),
+                );
+                assert!(site.pointer_memory.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_cursor_reads_require_ordered_loader_stable_limits() {
+        use crate::test_pe_builder::{CODE, DATA, PeBuilder, RDATA};
+        use ir::calls::ImageMemory;
+
+        let leaf = [
+            0x44, 0x8b, 0xd1, // mov r10d,ecx
+            0x41, 0x83, 0xe2, 3, // and r10d,3
+            0x4c, 0x8d, 0x05, 0, 0, 0, 0, // lea r8,[rip+limits]
+            0x43, 0x8b, 0x04, 0x90, // mov eax,[r8+r10*4]
+            0xc1, 0xe8, 21, // shr eax,21
+            0x47, 0x8b, 0x4c, 0x90, 4, // mov r9d,[r8+r10*4+4]
+            0x41, 0xc1, 0xe9, 21, // shr r9d,21
+            0x4c, 0x8b, 0xc0, // mov r8,rax
+            0x49, 0xf7, 0xd0, // not r8
+            0x4d, 0x03, 0xc1, // add r8,r9
+            0x74, 0x22, // jz done
+            0x49, 0xff, 0xc9, // dec r9
+            0x45, 0x33, 0xc0, // xor r8d,r8d
+            0x48, 0x8d, 0x15, 0, 0, 0, 0, // lea rdx,[rip+bytes]
+            0x44, 0x0f, 0xb6, 0x1c, 0x10, // loop: movzx r11d,byte [rax+rdx]
+            0x45, 0x03, 0xc3, // add r8d,r11d
+            0x44, 0x3b, 0xc1, // cmp r8d,ecx
+            0x77, 8, // ja done
+            0x48, 0xff, 0xc0, // inc rax
+            0x4c, 0x3b, 0xc8, // cmp r9,rax
+            0x75, 0xeb, // jne loop
+            0xc3, // done: ret
+        ];
+        let mut code = [0xcc; 0xe0];
+        call_wrapper(&mut code, 0, &[], &[0x40]);
+        call_wrapper(&mut code, 0x40, &[], &[0x80]);
+        code[0x80..0x80 + leaf.len()].copy_from_slice(&leaf);
+        let base = 0x1_4000_0000u64;
+        for control in ["ordered", "reverse", "writable", "relocation", "tls"] {
+            let mut limits = [0u32, 1, 4, 6, 10];
+            if control == "reverse" {
+                limits[2] = 0;
+            }
+            let mut bytes: Vec<u8> = limits
+                .into_iter()
+                .flat_map(|n| (n << 21).to_le_bytes())
+                .collect();
+            bytes.extend(1..=10);
+            let mut builder = PeBuilder::pe32_plus();
+            builder.image_base(base);
+            let text = builder.section(".text", &code, CODE);
+            let data = builder.section(
+                ".data",
+                &bytes,
+                if control == "writable" { DATA } else { RDATA },
+            );
+            let table = builder.section_rva(data);
+            if control == "relocation" {
+                let mut block = [0; 12];
+                block[..4].copy_from_slice(&(table & !0xfff).to_le_bytes());
+                block[4..8].copy_from_slice(&12u32.to_le_bytes());
+                block[8..10].copy_from_slice(&(0xa000u16 | (table & 0xfff) as u16).to_le_bytes());
+                let section = builder.section(".reloc", &block, RDATA);
+                builder.directory(5, section, 0, 12);
+            } else if control == "tls" {
+                let mut header = [0; 40];
+                header[16..24].copy_from_slice(&(base + u64::from(table)).to_le_bytes());
+                let section = builder.section(".tls", &header, RDATA);
+                builder.directory(9, section, 0, 40);
+            }
+            builder.entry(text, 0);
+            let mut built = builder.build();
+            let leaf = built.layout.entry_rva + 0x80;
+            for (offset, target) in [(0x0a, table), (0x32, table + 20)] {
+                let operand = leaf + offset;
+                let relative = i32::try_from(i64::from(target) - i64::from(operand + 4)).unwrap();
+                built.patch(operand, &relative.to_le_bytes());
+            }
+            let frame = AnalysisSnapshot::from_bytes(built.bytes)
+                .analyze_ir(0, 160)
+                .unwrap()
+                .frame;
+            let inner = &frame.call_functions[0].call_sites[0];
+            let outer = &frame.call_sites[0];
+            let proved = control == "ordered";
+            assert_eq!(inner.closed_integer_leaf, proved, "{control}");
+            assert_eq!(outer.closed_integer_summary, proved, "{control}");
+            for site in [inner, outer] {
+                assert_eq!(
+                    site.image_memory,
+                    proved.then_some(ImageMemory {
+                        reads: true,
+                        writes: false
+                    }),
+                    "{control}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn local_call_summary_separates_mapped_arguments_from_entry_objects() {
+        use crate::test_pe_builder::{CODE, DATA, Import, PeBuilder, RDATA};
+        use ir::calls::{ImageMemory, PointerMemory};
+
+        let leaf = [
+            0x8b, 0x01, // mov eax,[rcx]
+            0x03, 0x02, // add eax,[rdx]
+            0x89, 0x02, // mov [rdx],eax
+            0xc3, // ret
+        ];
+        for (label, characteristics, offset, move_prefix, proved) in [
+            ("mapped", DATA, 6, 0x48, true),
+            ("section end", DATA, 14, 0x48, false),
+            ("read-only", RDATA, 6, 0x48, false),
+            ("truncated pointer", DATA, 6, 0x40, false),
+            ("IAT", DATA, 0, 0x48, false),
+            ("incomplete import table", DATA, 6, 0x48, false),
+        ] {
+            let prepare = [
+                0x48,
+                0x8d,
+                0x05,
+                0,
+                0,
+                0,
+                0, // lea rax,[rip+data]
+                0x48,
+                0x83,
+                0xc0,
+                offset, // add rax,offset
+                move_prefix,
+                0x89,
+                0xc2, // mov rdx,rax (or edx,eax)
+            ];
+            let code = call_summary_fixture(&prepare, &[], &leaf);
+            let mut builder = PeBuilder::pe32_plus();
+            let text = builder.section(".text", &code, CODE);
+            let data = builder.section(".data", &[0; 16], characteristics);
+            let data_rva = builder.section_rva(data);
+            builder.entry(text, 0);
+            if matches!(label, "IAT" | "incomplete import table") {
+                builder.import("kernel32.dll", &[Import::named("GetLastError")]);
+            }
+            let mut built = builder.build();
+            if label == "incomplete import table" {
+                let header =
+                    u32::from_le_bytes(built.bytes[0x3c..0x40].try_into().unwrap()) as usize;
+                // Advertise the real descriptor but leave its null terminator out of the directory.
+                let size = header + 24 + 112 + 8 + 4;
+                built.bytes[size..size + 4].copy_from_slice(&20u32.to_le_bytes());
+            }
+            let target = if label == "IAT" {
+                built.layout.imports[0].slots[0].slot_rva
+            } else {
+                data_rva
+            };
+            let operand = built.layout.entry_rva + 0x40 + 4 + 3;
+            let displacement = i32::try_from(i64::from(target) - i64::from(operand + 4)).unwrap();
+            built.patch(operand, &displacement.to_le_bytes());
+            let frame = AnalysisSnapshot::from_bytes(built.bytes)
+                .analyze_ir(0, 100)
+                .unwrap()
+                .frame;
+            let inner = &frame.call_functions[0].call_sites[0];
+            let outer = &frame.call_sites[0];
+            assert!(inner.closed_integer_leaf, "{label}");
+            assert_eq!(outer.closed_integer_summary, proved, "{label}");
+            if proved {
+                assert_eq!(outer.arguments.len(), 1);
+                assert_eq!(outer.arguments[0].register.parent, ir::Gpr::Rcx);
+                assert_eq!(outer.arguments[0].minimum_object_size, Some(4));
+                // The leaf's whole-contract read and write flags are a
+                // conservative bound on the effects of each argument.
+                assert_eq!(
+                    outer.pointer_memory,
+                    Some(PointerMemory {
+                        reads: true,
+                        writes: true
+                    })
+                );
+                assert_eq!(
+                    outer.image_memory,
+                    Some(ImageMemory {
+                        reads: true,
+                        writes: true
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn local_call_summary_preserves_read_only_cursor_identity() {
+        use ir::calls::PointerMemory;
+
+        let length = [
+            0x80, 0x39, 0, // cmp byte ptr [rcx],0
+            0x48, 0x89, 0xca, // mov rdx,rcx
+            0x74, 8, // je length
+            0x48, 0xff, 0xc1, // loop: inc rcx
+            0x80, 0x39, 0, // cmp byte ptr [rcx],0
+            0x75, 0xf8, // jne loop
+            0x48, 0x29, 0xd1, // length: sub rcx,rdx
+            0x48, 0x89, 0xc8, 0xc3, // mov rax,rcx; ret
+        ];
+        let spill = [
+            0x48, 0x89, 0x4c, 0x24, 0x28, // mov [rsp+40],rcx
+            0x48, 0x8b, 0x4c, 0x24, 0x28, // mov rcx,[rsp+40]
+        ];
+        let cases: &[(&str, &[u8], bool)] = &[
+            ("entry", &[], true),
+            ("private spill", &spill, true),
+            ("adjusted", &[0x48, 0xff, 0xc1], false), // inc rcx
+            ("truncated", &[0x89, 0xc9], false),      // mov ecx,ecx
+            ("pointee", &[0x48, 0x8b, 0x09], false),  // mov rcx,[rcx]
+            ("local buffer", &[0x48, 0x8d, 0x4c, 0x24, 0x28], false), // lea rcx,[rsp+40]
+            ("writes", &[0xc6, 0x01, 1], false),      // mov byte ptr [rcx],1
+            (
+                "mixed roots",
+                &[0x85, 0xd2, 0x74, 3, 0x48, 0x89, 0xd1],
+                false,
+            ),
+        ];
+        for &(label, setup, proved) in cases {
+            let mut code = [0xcc; 0xe0];
+            call_wrapper(&mut code, 0, &[], &[0x30]);
+            call_wrapper(&mut code, 0x30, setup, &[0x70]);
+            call_wrapper(&mut code, 0x70, &[], &[0xb0]);
+            code[0xb0..0xb0 + length.len()].copy_from_slice(&length);
+            let frame = call_summary_frame(&code);
+            let outer = &frame.call_sites[0];
+            assert_eq!(outer.closed_integer_summary, proved, "{label}");
+            if proved {
+                assert_eq!(
+                    outer.pointer_memory,
+                    Some(PointerMemory {
+                        reads: true,
+                        writes: false
+                    })
+                );
+                assert_eq!(outer.arguments.len(), 1);
+                let pointer = &outer.arguments[0];
+                assert_eq!(pointer.minimum_object_size, Some(0));
+                assert_eq!(pointer.nul_terminated_unit, None);
+                assert!(!pointer.relocatable_pointer);
+                let nested = frame.call_functions.iter().flat_map(|f| &f.call_sites);
+                assert!(nested.clone().any(|site| site.closed_integer_summary));
+                assert!(nested.clone().any(|site| {
+                    site.arguments
+                        .iter()
+                        .any(|arg| arg.nul_terminated_unit == Some(ir::Width::W8))
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn local_call_summary_composes_direct_byte_cursor_writes() {
+        use crate::decompile::render::Dialect;
+        use ir::calls::PointerMemory;
+
+        let copy = [
+            0x48, 0x89, 0xc8, // mov rax,rcx
+            0x4d, 0x85, 0xc0, 0x74, 17, // test r8,r8; je done
+            0x44, 0x8a, 0x0a, // loop: mov r9b,[rdx]
+            0x44, 0x88, 0x09, // mov [rcx],r9b
+            0x48, 0xff, 0xc2, // inc rdx
+            0x48, 0xff, 0xc1, // inc rcx
+            0x49, 0xff, 0xc8, 0x75, 0xef, // dec r8; jne loop
+            0xc3, // done: ret
+        ];
+        let mut read_modify_write = copy;
+        read_modify_write[12] = 0x30; // xor [rcx],r9b
+        let mut derived_pointee = copy;
+        derived_pointee[17..20].copy_from_slice(&[0x48, 0x8b, 0x09]); // mov rcx,[rcx]
+        let shifted = [0x48, 0xff, 0xc1]; // inc rcx
+        let private = [0x48, 0x8d, 0x4c, 0x24, 0x20]; // lea rcx,[rsp+32]
+        for (label, body, setup, proved) in [
+            ("entry objects", &copy, &[][..], true),
+            ("shifted destination", &copy, shifted.as_slice(), false),
+            ("private buffer", &copy, private.as_slice(), false),
+            ("pointee cursor", &derived_pointee, &[][..], false),
+            ("read-modify-write", &read_modify_write, &[][..], false),
+        ] {
+            let code = call_summary_fixture(setup, &[], body);
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            let site = &frame.call_sites[0];
+            assert_eq!(site.closed_integer_summary, proved, "{label}");
+            if proved {
+                assert_eq!(
+                    site.pointer_memory,
+                    Some(PointerMemory {
+                        reads: true,
+                        writes: true
+                    })
+                );
+                assert_eq!(site.arguments.len(), 3);
+                assert_eq!(site.arguments[0].minimum_object_size, Some(0));
+                assert_eq!(site.arguments[1].minimum_object_size, Some(0));
+                assert!(site.arguments[2].minimum_object_size.is_none());
+                assert!(
+                    site.arguments
+                        .iter()
+                        .all(|argument| !argument.relocatable_pointer)
+                );
+            }
+            let c = image
+                .decompile_c_preview(0, 100, Default::default(), Cancellation::NEVER)
+                .unwrap();
+            assert_eq!(
+                c.decompiled.dialect == Some(Dialect::C),
+                proved,
+                "{label}: {}",
+                c.decompiled.source
+            );
+        }
+    }
+
+    /// A frame address handed to a callee without a proved interface can come
+    /// back through the result, an argument object, or the callee's own store.
+    /// Each caller below returns 5 natively, yet C with a promoted local and
+    /// an argument-free call returns 1, so every one must stay Evidence.
+    #[test]
+    fn escaped_frame_addresses_keep_unproven_calls_out_of_c() {
+        use crate::decompile::render::Dialect;
+        const CALLEE: usize = 0x80;
+        // sub rsp,38h; mov dword [rsp+20h],1
+        let prologue = [
+            0x48, 0x83, 0xec, 0x38, 0xc7, 0x44, 0x24, 0x20, 0x01, 0, 0, 0,
+        ];
+        let lea_rcx = [0x48, 0x8d, 0x4c, 0x24, 0x20]; // lea rcx,[rsp+20h]
+        let store_through_rax = [0xc7, 0x00, 0x05, 0, 0, 0]; // mov dword [rax],5
+        let epilogue = [0x8b, 0x44, 0x24, 0x20, 0x48, 0x83, 0xc4, 0x38, 0xc3];
+        let rdtsc = [0x0f, 0x31]; // no modeled effect: the callee stays unproven
+        let returns_rcx = [&rdtsc[..], &[0x48, 0x8b, 0xc1, 0xc3]].concat(); // mov rax,rcx
+        let returns_r8 = [&rdtsc[..], &[0x4c, 0x89, 0xc0, 0xc3]].concat(); // mov rax,r8
+        let writes_rcx = [&rdtsc[..], &[0xc7, 0x01, 0x05, 0, 0, 0, 0xc3]].concat();
+        // mov [rdx],rcx; rdtsc; ret
+        let publishes = [0x48, 0x89, 0x0a, 0x0f, 0x31, 0xc3];
+        // push rbx; sub rsp,30h; mov rbx,rcx; mov dword [rsp+20h],1;
+        // lea rcx,[rsp+20h]; mov rdx,rbx
+        let object_prologue = [
+            0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0xd9, 0xc7, 0x44, 0x24, 0x20, 0x01, 0, 0, 0,
+            0x48, 0x8d, 0x4c, 0x24, 0x20, 0x48, 0x8b, 0xd3,
+        ];
+        // mov rax,[rbx]; mov dword [rax],5; mov eax,[rsp+20h]; add rsp,30h; pop rbx; ret
+        let object_epilogue = [
+            0x48, 0x8b, 0x03, 0xc7, 0x00, 0x05, 0, 0, 0, 0x8b, 0x44, 0x24, 0x20, 0x48, 0x83, 0xc4,
+            0x30, 0x5b, 0xc3,
+        ];
+        let rcx_setup = [&prologue[..], &lea_rcx].concat();
+        // lea r8,[rsp+20h]; xor ecx,ecx
+        let r8_setup = [&prologue[..], &[0x4c, 0x8d, 0x44, 0x24, 0x20, 0x31, 0xc9]].concat();
+        let after_store = [&store_through_rax[..], &epilogue].concat();
+        for (label, before, callee, after) in [
+            (
+                "result written through",
+                &rcx_setup,
+                &returns_rcx,
+                &after_store,
+            ),
+            ("r8 returned", &r8_setup, &returns_r8, &after_store),
+            (
+                "callee writes the slot",
+                &rcx_setup,
+                &writes_rcx,
+                &epilogue.to_vec(),
+            ),
+            (
+                "published into the argument object",
+                &object_prologue.to_vec(),
+                &publishes.to_vec(),
+                &object_epilogue.to_vec(),
+            ),
+        ] {
+            let mut code = vec![0xcc; 0xa0];
+            let call_end = before.len() + 5;
+            let rel = i32::try_from(CALLEE).unwrap() - i32::try_from(call_end).unwrap();
+            let caller = [&before[..], &[0xe8], &rel.to_le_bytes(), &after[..]].concat();
+            code[..caller.len()].copy_from_slice(&caller);
+            code[CALLEE..CALLEE + callee.len()].copy_from_slice(callee);
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let c = image
+                .decompile_c_preview(0, 100, Default::default(), Cancellation::NEVER)
+                .unwrap();
+            assert_ne!(
+                c.decompiled.dialect,
+                Some(Dialect::C),
+                "{label}: {}",
+                c.decompiled.source
+            );
+        }
+    }
+
+    #[test]
     fn local_call_summary_requires_a_fault_free_divide() {
         let guarded = [
             0x85, 0xd2, // test edx,edx
@@ -3750,7 +4642,22 @@ mod tests {
     fn local_call_summary_refuses_unproved_memory_and_child_transfers() {
         let leaf = [0x31, 0xc0, 0xc3]; // xor eax,eax; ret
         let global = call_summary_fixture(&[], &[0x8b, 5, 0x21, 0, 0, 0], &leaf);
-        let pointer = call_summary_fixture(&[], &[], &[0x8b, 0x01, 0xc3]); // mov eax,[rcx]; ret
+        let reader = call_summary_fixture(&[], &[], &[0x8b, 0x01, 0xc3]); // mov eax,[rcx]; ret
+        let frame = call_summary_frame(&reader);
+        assert!(frame.call_sites[0].closed_integer_summary);
+        assert_eq!(
+            frame.call_sites[0].arguments[0].minimum_object_size,
+            Some(4)
+        );
+        let indirect_read = call_summary_fixture(
+            &[],
+            &[],
+            &[
+                0x48, 0x8b, 0x01, // mov rax,[rcx]
+                0x8b, 0x00, // mov eax,[rax]
+                0xc3,
+            ],
+        );
         let mut indirect = call_summary_fixture(&[], &[], &leaf);
         indirect[0x44..0x53].copy_from_slice(&[
             0x48, 0x8d, 0x05, 0x35, 0, 0, 0, // lea rax,[rip+0x35] => 0x80
@@ -3770,21 +4677,352 @@ mod tests {
         ]);
         let mut tail = call_summary_fixture(&[], &[], &leaf);
         tail[0x4d..0x52].copy_from_slice(&[0xe9, 0x2e, 0, 0, 0]); // jmp 0x80
-        let narrow = call_summary_fixture(
-            &[],
-            &[0x31, 0xc0],             // xor eax,eax in the caller
-            &[0x66, 0xb8, 1, 0, 0xc3], // mov ax,1; ret
-        );
+        let narrow_leaf = [0x66, 0xb8, 1, 0, 0xc3]; // mov ax,1; ret
+        let unused_result = call_summary_fixture(&[], &[0x31, 0xc0], &narrow_leaf);
+        assert!(call_summary_frame(&unused_result).call_sites[0].closed_integer_summary);
+        // ADD consumes all of EAX, including lanes the child leaves unchanged.
+        let narrow = call_summary_fixture(&[], &[0x83, 0xc0, 1], &narrow_leaf);
         for (name, code) in [
             ("global read", global),
-            ("pointer child", pointer),
+            ("child with unbounded indirect read", indirect_read),
             ("unresolved indirect child", unresolved),
             ("recursive child", recursive),
             ("tail transfer", tail),
-            ("partial-width child result", narrow),
+            ("wide use of a partial child result", narrow),
         ] {
             let frame = call_summary_frame(&code);
             assert!(!frame.call_sites[0].has_closed_integer_proof(), "{name}");
+        }
+    }
+
+    #[test]
+    fn local_call_summary_composes_bounded_writes_through_entry_objects() {
+        use decompile::render::Dialect;
+
+        let writer = [
+            0x8b, 0x01, // mov eax,[rcx]
+            0x03, 0xc2, // add eax,edx
+            0x89, 0x01, // mov [rcx],eax
+            0xc3,
+        ];
+        let after = [
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // reload the original pointer above outgoing home
+            0x01, 0x01, // add [rcx],eax
+            0x8b, 0x01, // mov eax,[rcx]
+        ];
+        let save = [0x48, 0x89, 0x4c, 0x24, 0x40];
+        let direct = [0x48, 0x8d, 0x49, 0x04]; // lea rcx,[rcx+4]
+        let indirect = [0x48, 0x8b, 0x09]; // mov rcx,[rcx]
+        let partial = [0x85, 0xd2, 0x0f, 0x94, 0xc1]; // test edx,edx; sete cl
+        for (pointer, proved) in [
+            (&direct[..], true),
+            (&indirect[..], false),
+            (&partial[..], false),
+        ] {
+            let code = call_summary_fixture(&[save.as_slice(), pointer].concat(), &after, &writer);
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            let site = &frame.call_sites[0];
+            assert_eq!(site.closed_integer_summary, proved);
+            let c = image
+                .decompile_with_renderer(
+                    0,
+                    100,
+                    Default::default(),
+                    decompile::Renderer::C,
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            if proved {
+                assert_eq!(
+                    site.pointer_memory,
+                    Some(ir::calls::PointerMemory {
+                        reads: true,
+                        writes: true
+                    })
+                );
+                assert_eq!(site.arguments[0].minimum_object_size, Some(8));
+                assert!(!site.arguments[0].relocatable_pointer);
+                assert_eq!(c.dialect, Some(Dialect::C), "{}", c.source);
+                let child = image
+                    .decompile_with_renderer(
+                        0x1040,
+                        100,
+                        Default::default(),
+                        decompile::Renderer::C,
+                        Cancellation::NEVER,
+                    )
+                    .unwrap();
+                assert_eq!(child.dialect, Some(Dialect::C), "{}", child.source);
+            } else {
+                assert_eq!(c.dialect, Some(Dialect::Evidence), "{}", c.source);
+            }
+        }
+    }
+
+    #[test]
+    fn local_call_summary_accepts_proved_indexed_object_spans() {
+        use decompile::render::Dialect;
+
+        let fixed = [
+            0x41, 0xb8, 2, 0, 0, 0, // mov r8d,2
+            0x42, 0x8b, 0x04, 0x81, // mov eax,[rcx+r8*4]
+            0x31, 0xd0, // xor eax,edx
+            0x42, 0x89, 0x04, 0x81, // mov [rcx+r8*4],eax
+            0xc3,
+        ];
+        let plain = [0x8b, 0x01, 0x31, 0xd0, 0x89, 0x01, 0xc3];
+        let mask = [
+            0x8b, 0xc2, // mov eax,edx
+            0x83, 0xe0, 3, // and eax,3
+            0x48, 0x8d, 0x0c, 0x81, // lea rcx,[rcx+rax*4]
+        ];
+        let unbounded = [0x8b, 0xc2, 0x48, 0x8d, 0x0c, 0x81];
+        let below_entry = [0x8b, 0xc2, 0x83, 0xe0, 3, 0x48, 0x8d, 0x4c, 0x81, 0xff];
+        for (before, leaf, extent) in [
+            (&[][..], &fixed[..], Some(12)),
+            (&mask[..], &plain[..], Some(16)),
+            (&unbounded[..], &plain[..], None),
+            (&below_entry[..], &plain[..], None),
+        ] {
+            let code = call_summary_fixture(before, &[], leaf);
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            let site = &frame.call_sites[0];
+            assert_eq!(site.closed_integer_summary, extent.is_some());
+            if let Some(extent) = extent {
+                assert_eq!(site.arguments[0].minimum_object_size, Some(extent));
+                assert!(
+                    site.pointer_memory
+                        .is_some_and(|memory| memory.reads && memory.writes)
+                );
+            }
+            let c = image
+                .decompile_with_renderer(
+                    0,
+                    100,
+                    Default::default(),
+                    decompile::Renderer::C,
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            assert_eq!(
+                c.dialect,
+                Some(if extent.is_some() {
+                    Dialect::C
+                } else {
+                    Dialect::Evidence
+                }),
+                "{}",
+                c.source
+            );
+        }
+    }
+
+    #[test]
+    fn local_call_summary_bounds_spilled_cursors_with_a_scalar_trip_count() {
+        use decompile::render::Dialect;
+
+        let writer = [0x8b, 0x01, 0xff, 0xc0, 0x89, 0x01, 0xc3];
+        let mut before = [
+            0x48, 0x89, 0x4c, 0x24, 0x40, // mov [rsp+40h],rcx
+            0x8b, 0xc2, // mov eax,edx
+            0x83, 0xe0, 3, // and eax,3
+            0xff, 0xc0, // inc eax
+            0x89, 0x44, 0x24, 0x30, // mov [rsp+30h],eax
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // loop: mov rcx,[rsp+40h]
+        ];
+        let mut after = [
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // mov rcx,[rsp+40h]
+            0x48, 0x83, 0xc1, 4, // add rcx,4
+            0x48, 0x89, 0x4c, 0x24, 0x40, // mov [rsp+40h],rcx
+            0x8b, 0x44, 0x24, 0x30, // mov eax,[rsp+30h]
+            0x83, 0xe8, 1, // sub eax,1
+            0x89, 0x44, 0x24, 0x30, // mov [rsp+30h],eax
+            0x75, 0xdb, // jne loop
+        ];
+        let bounded = call_summary_fixture(&before, &after, &writer);
+        before[7..10].fill(0x90);
+        let unbounded = call_summary_fixture(&before, &after, &writer);
+        before[7..10].copy_from_slice(&[0x83, 0xe0, 3]);
+        before[15] = 0x18;
+        after[17] = 0x18;
+        after[24] = 0x18;
+        let clobbered = call_summary_fixture(&before, &after, &writer);
+
+        for (name, code, extent) in [
+            ("masked count", bounded, Some(16)),
+            ("unbounded count", unbounded, None),
+            ("child home", clobbered, None),
+        ] {
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            let site = &frame.call_sites[0];
+            assert_eq!(
+                site.closed_integer_summary,
+                extent.is_some(),
+                "{name}: {site:?}"
+            );
+            if let Some(extent) = extent {
+                assert_eq!(site.arguments[0].minimum_object_size, Some(extent));
+                assert!(
+                    site.pointer_memory
+                        .is_some_and(|memory| memory.reads && memory.writes)
+                );
+            }
+            let c = image
+                .decompile_with_renderer(
+                    0,
+                    100,
+                    Default::default(),
+                    decompile::Renderer::C,
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            let expected = if extent.is_some() {
+                Dialect::C
+            } else {
+                Dialect::Evidence
+            };
+            assert_eq!(c.dialect, Some(expected), "{name}: {}", c.source);
+        }
+    }
+
+    #[test]
+    fn local_call_summary_checks_pointer_order_on_both_sides_of_wrap() {
+        use decompile::render::Dialect;
+
+        let writer = [0x8b, 0x01, 0xff, 0xc0, 0x89, 0x01, 0xc3];
+        let before = [
+            0x48, 0x89, 0x4c, 0x24, 0x40, // mov [rsp+40h],rcx
+            0x8b, 0xc2, // mov eax,edx
+            0x83, 0xe0, 3, // and eax,3
+            0x48, 0x8d, 0x04, 0x81, // lea rax,[rcx+rax*4]
+            0x48, 0x89, 0x44, 0x24, 0x30, // mov [rsp+30h],rax
+            0xeb, 0x18, // jmp check
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // loop: mov rcx,[rsp+40h]
+        ];
+        let after = [
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // mov rcx,[rsp+40h]
+            0x48, 0x83, 0xc1, 4, // add rcx,4
+            0x48, 0x89, 0x4c, 0x24, 0x40, // mov [rsp+40h],rcx
+            0x48, 0x3b, 0x4c, 0x24, 0x30, // check: cmp rcx,[rsp+30h]
+            0x72, 0xe1, // jb loop
+            0x31, 0xc0, // xor eax,eax
+        ];
+        let guarded = call_summary_fixture(&before, &after, &writer);
+        let mut post_test = before;
+        post_test[19..21].fill(0x90);
+        let mut other_base = before;
+        other_base[13] = 0x82; // lea rax,[rdx+rax*4]
+        let mut signed = after;
+        signed[19] = 0x7c; // jl loop
+
+        for (name, code, extent) in [
+            ("guard before the first call", guarded, Some(12)),
+            (
+                "guard after the first call",
+                call_summary_fixture(&post_test, &after, &writer),
+                None,
+            ),
+            (
+                "different pointer origins",
+                call_summary_fixture(&other_base, &after, &writer),
+                None,
+            ),
+            (
+                "signed pointer order",
+                call_summary_fixture(&before, &signed, &writer),
+                None,
+            ),
+        ] {
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            let site = &frame.call_sites[0];
+            assert_eq!(
+                site.closed_integer_summary,
+                extent.is_some(),
+                "{name}: {site:?}"
+            );
+            if let Some(extent) = extent {
+                assert_eq!(site.arguments[0].minimum_object_size, Some(extent));
+                assert!(
+                    site.pointer_memory
+                        .is_some_and(|memory| memory.reads && memory.writes)
+                );
+            }
+            let c = image
+                .decompile_with_renderer(
+                    0,
+                    100,
+                    Default::default(),
+                    decompile::Renderer::C,
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            let expected = if extent.is_some() {
+                Dialect::C
+            } else {
+                Dialect::Evidence
+            };
+            assert_eq!(c.dialect, Some(expected), "{name}: {}", c.source);
+        }
+    }
+
+    #[test]
+    fn c_reads_the_low_byte_of_initialized_register_home_storage() {
+        use decompile::render::Dialect;
+
+        let low_read = [0x89, 0x4c, 0x24, 8, 0x0f, 0xb6, 0x44, 0x24, 8, 0xc3];
+        let high_read = [0x89, 0x4c, 0x24, 8, 0x0f, 0xb6, 0x44, 0x24, 9, 0xc3];
+        let partial_write = [
+            0x89, 0x4c, 0x24, 8, // mov [rsp+8],ecx
+            0x88, 0x54, 0x24, 8, // mov [rsp+8],dl
+            0x8b, 0x44, 0x24, 8, // mov eax,[rsp+8]
+            0xc3,
+        ];
+        let maybe_uninitialized = [
+            0x85, 0xd2, 0x74, 4, // test edx,edx; je read
+            0x89, 0x4c, 0x24, 8, // mov [rsp+8],ecx
+            0x0f, 0xb6, 0x44, 0x24, 8, // read: movzx eax,byte [rsp+8]
+            0xc3,
+        ];
+        let saved_register = [
+            0x48, 0x89, 0x5c, 0x24, 8, // mov [rsp+8],rbx
+            0x0f, 0xb6, 0x44, 0x24, 8, // movzx eax,byte [rsp+8]
+            0x48, 0x8b, 0x5c, 0x24, 8, // mov rbx,[rsp+8]
+            0xc3,
+        ];
+        for (description, code, expected) in [
+            ("low read", low_read.as_slice(), Dialect::C),
+            ("high read", high_read.as_slice(), Dialect::Evidence),
+            ("partial write", partial_write.as_slice(), Dialect::Evidence),
+            (
+                "possibly uninitialized",
+                maybe_uninitialized.as_slice(),
+                Dialect::Evidence,
+            ),
+            (
+                "saved register",
+                saved_register.as_slice(),
+                Dialect::Evidence,
+            ),
+        ] {
+            let image = snapshot(&[section(0x1000, code)], 0x1000);
+            let c = image
+                .decompile_with_renderer(
+                    0,
+                    100,
+                    Default::default(),
+                    decompile::Renderer::C,
+                    Cancellation::NEVER,
+                )
+                .unwrap();
+            assert_eq!(c.dialect, Some(expected), "{description}: {}", c.source);
+            if expected == Dialect::C {
+                assert_eq!(c.source.matches("uint32_t local_home_8;").count(), 1);
+                assert!(c.source.contains("(uint8_t)local_home_8"), "{}", c.source);
+            }
         }
     }
 
@@ -3804,6 +5042,96 @@ mod tests {
             .analyze_ir(0, 100)
             .unwrap()
             .frame
+    }
+
+    #[test]
+    fn local_predicate_retry_retains_pruned_call_evidence() {
+        for (condition, closed) in [([0x31, 0xc0], true), ([0x85, 0xc9], false)] {
+            let mut code = [0xcc; 0x84];
+            call_wrapper(&mut code, 0, &[], &[0x40]);
+            let setup = [condition[0], condition[1], 0x74, 5]; // je past the dead call
+            call_wrapper(&mut code, 0x40, &setup, &[0x80]);
+            code[0x80..].copy_from_slice(&[0x44, 0x89, 0xd0, 0xc3]); // mov eax,r10d; ret
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            assert_eq!(frame.call_sites[0].has_closed_integer_proof(), closed);
+            let [wrapper] = frame.call_functions.as_slice() else {
+                panic!("the original wrapper remains in the report")
+            };
+            assert_eq!(wrapper.entry_rva, 0x1040);
+            let original = image.analyze_ir(0x1040, 100).unwrap();
+            assert_eq!(wrapper.call_sites, original.frame.call_sites);
+            assert_eq!(wrapper.call_sites[0].source.rva, Some(0x1048));
+            assert_eq!(wrapper.call_sites[0].target_rva, 0x1080);
+            assert!(!wrapper.call_sites[0].has_closed_integer_proof());
+        }
+    }
+
+    #[test]
+    fn c_reads_a_call_result_from_an_exact_private_spill() {
+        use crate::decompile::render::Dialect;
+
+        let cases: &[(&str, u8, &[u8], bool, bool)] = &[
+            ("full pointer", 0x20, &[], false, true),
+            (
+                "disjoint store",
+                0x20,
+                &[0xc6, 0x44, 0x24, 0x28, 0],
+                false,
+                true,
+            ),
+            ("closed call outside home", 0x20, &[], true, true),
+            ("closed call inside home", 0x18, &[], true, false),
+            (
+                "partial overwrite",
+                0x20,
+                &[0xc6, 0x44, 0x24, 0x21, 0],
+                false,
+                false,
+            ),
+            ("unaccounted write", 0x20, &[0xf6, 0x18], false, false), // neg byte ptr [rax]
+            (
+                "alternate full store",
+                0x20,
+                &[
+                    0x85, 0xc0, 0x74, 9, // test eax,eax; je reload
+                    0x48, 0xc7, 0x44, 0x24, 0x20, 0, 0, 0, 0, // mov qword ptr [rsp+32],0
+                ],
+                false,
+                false,
+            ),
+        ];
+        for &(label, slot, middle, another_call, admitted) in cases {
+            let mut code = [0xcc; 0x84];
+            let mut body = vec![
+                0x48, 0x83, 0xec, 0x38, // sub rsp,56
+                0xe8, 0x67, 0, 0, 0, // call identity at +0x70
+                0x48, 0x89, 0x44, 0x24, slot, // mov [rsp+slot],rax
+            ];
+            body.extend_from_slice(middle);
+            if another_call {
+                let relative = 0x80 - (body.len() + 5) as i32;
+                body.push(0xe8);
+                body.extend(relative.to_le_bytes());
+            }
+            body.extend([
+                0x48, 0x8b, 0x44, 0x24, slot, // mov rax,[rsp+slot]
+                0x0f, 0xb6, 0x00, // movzx eax,byte ptr [rax]
+                0x48, 0x83, 0xc4, 0x38, 0xc3, // add rsp,56; ret
+            ]);
+            code[..body.len()].copy_from_slice(&body);
+            code[0x70..0x74].copy_from_slice(&[0x48, 0x89, 0xc8, 0xc3]); // mov rax,rcx; ret
+            code[0x80..].copy_from_slice(&[0x31, 0xc0, 0xc3, 0xcc]); // xor eax,eax; ret
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let report = image
+                .decompile_c_preview(0, 100, Default::default(), Cancellation::NEVER)
+                .unwrap();
+            assert_eq!(
+                report.decompiled.dialect == Some(Dialect::C),
+                admitted,
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -3876,6 +5204,17 @@ mod tests {
         assert!(control.decompiled.source.contains(" % "));
         assert!(control.decompiled.source.contains("aletheia_call_1040"));
 
+        for (quotient, before, callee) in [
+            (false, &[0x01, 0xc1][..], &add_one[..]), // add quotient to the remainder
+            (true, &[][..], &add_rdx[..]),            // pass quotient and remainder separately
+        ] {
+            let (report, _) = preview(quotient, before, &[], callee);
+            assert_eq!(report.decompiled.dialect, Some(Dialect::C));
+            assert!(report.decompiled.source.contains("_dividend / div_"));
+            assert!(report.decompiled.source.contains("_dividend % div_"));
+            assert!(report.decompiled.source.contains("aletheia_call_1040"));
+        }
+
         for (name, quotient, before, after, callee, offset) in [
             (
                 "divide flags used",
@@ -3894,14 +5233,6 @@ mod tests {
                 16,
             ),
             (
-                "both results live",
-                false,
-                &[0x01, 0xc1][..],
-                &[][..],
-                &add_one[..],
-                12,
-            ),
-            (
                 "callee reads incoming flags",
                 false,
                 &[][..],
@@ -3915,14 +5246,6 @@ mod tests {
                 &[][..],
                 &[][..],
                 &read_rax[..],
-                12,
-            ),
-            (
-                "callee consumes quotient and remainder",
-                true,
-                &[][..],
-                &[][..],
-                &add_rdx[..],
                 12,
             ),
             (
@@ -3972,12 +5295,128 @@ mod tests {
             0xe8, 0xea, 0xff, 0xff, 0xff, // recursive call also receives remainder in edx
             0xeb, 3, 0x44, 0x89, 0xc0, 0x48, 0x83, 0xc4, 0x28, 0xc3,
         ];
-        let (report, entry) = run(&recursive_both);
-        assert_refused(
-            report,
-            entry + 12,
-            "recursive callee reads both divide results",
-        );
+        let (report, _) = run(&recursive_both);
+        assert_eq!(report.decompiled.dialect, Some(Dialect::C));
+        assert!(report.decompiled.source.contains("_dividend / div_"));
+        assert!(report.decompiled.source.contains("_dividend % div_"));
+        assert!(report.decompiled.source.contains("aletheia_call_1000"));
+    }
+
+    #[test]
+    fn local_byte_results_require_defined_lanes_and_a_matching_caller() {
+        use crate::decompile::render::Dialect;
+
+        let consume_byte = [0x0f, 0xb6, 0xc0]; // movzx eax,al
+        let consume_high = [0x0f, 0xb6, 0xc4]; // movzx eax,ah
+        let consume_wide = [0x48, 0xc1, 0xe8, 32]; // shr rax,32
+        let consume_word = [0x0f, 0xb7, 0xc0]; // movzx eax,ax
+        let word = [0x66, 0xb8, 0xcd, 0xab, 0xc3]; // mov ax,0xabcd; ret
+        let hidden = [0x84, 0xe4, 0x0f, 0x95, 0xc0, 0xc3]; // test ah,ah; setne al; ret
+        let complete = [
+            0x85, 0xc9, 0x74, 3, // test ecx,ecx; je alternate
+            0x88, 0xc8, 0xc3, // mov al,cl; ret
+            0xb0, 1, 0xc3, // mov al,1; ret
+        ];
+        let missing = [0x85, 0xc9, 0x74, 2, 0xb0, 1, 0xc3]; // one path leaves AL untouched
+        for (name, caller, callee, guaranteed, emits_c) in [
+            (
+                "defined",
+                consume_byte.as_slice(),
+                complete.as_slice(),
+                Some(ir::Width::W8),
+                true,
+            ),
+            (
+                "missing",
+                consume_byte.as_slice(),
+                missing.as_slice(),
+                None,
+                false,
+            ),
+            (
+                "hidden",
+                consume_byte.as_slice(),
+                hidden.as_slice(),
+                None,
+                false,
+            ),
+            (
+                "high",
+                consume_high.as_slice(),
+                complete.as_slice(),
+                Some(ir::Width::W8),
+                false,
+            ),
+            (
+                "wide",
+                consume_wide.as_slice(),
+                complete.as_slice(),
+                Some(ir::Width::W8),
+                false,
+            ),
+            (
+                "word",
+                consume_word.as_slice(),
+                word.as_slice(),
+                Some(ir::Width::W16),
+                true,
+            ),
+        ] {
+            let mut code = vec![0xcc; 0x40 + callee.len()];
+            call_wrapper(&mut code, 0, &[], &[0x40]);
+            let after_call = 9;
+            code[after_call..after_call + caller.len()].copy_from_slice(caller);
+            let end = after_call + caller.len();
+            code[end..end + 5].copy_from_slice(&[0x48, 0x83, 0xc4, 0x38, 0xc3]);
+            code[0x40..].copy_from_slice(callee);
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            assert_eq!(frame.call_sites[0].projected_result, guaranteed, "{name}");
+            assert!(frame.call_sites[0].observed_result.is_none(), "{name}");
+            let view = image
+                .decompile_c_preview(0, 100, Default::default(), Cancellation::NEVER)
+                .unwrap();
+            assert_eq!(
+                view.decompiled.dialect == Some(Dialect::C),
+                emits_c,
+                "{name}"
+            );
+            if emits_c {
+                let bits = guaranteed.unwrap().bits();
+                assert!(
+                    view.decompiled
+                        .source
+                        .contains(&format!("extern uint{bits}_t aletheia_call_1040("))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_nested_byte_result_cannot_supply_the_upper_accumulator() {
+        use crate::decompile::render::Dialect;
+
+        for (part, closed) in [(0xc0, true), (0xc4, false)] {
+            let mut code = vec![0xcc; 0x83];
+            call_wrapper(&mut code, 0, &[], &[0x40]);
+            call_wrapper(&mut code, 0x40, &[], &[0x80]);
+            code[0x49..0x51].copy_from_slice(&[
+                0x0f, 0xb6, part, // movzx eax,al or movzx eax,ah
+                0x48, 0x83, 0xc4, 0x38, 0xc3,
+            ]);
+            code[0x80..].copy_from_slice(&[0xb0, 42, 0xc3]); // mov al,42; ret
+            let image = snapshot(&[section(0x1000, &code)], 0x1000);
+            let frame = image.analyze_ir(0, 100).unwrap().frame;
+            assert_eq!(frame.call_sites[0].closed_integer_summary, closed);
+            assert_eq!(
+                frame.call_functions[0].call_sites[0].projected_result,
+                Some(ir::Width::W8)
+            );
+            let view = image
+                .decompile_c_preview(0, 100, Default::default(), Cancellation::NEVER)
+                .unwrap();
+            assert_eq!(view.decompiled.dialect == Some(Dialect::C), closed);
+        }
     }
 
     #[test]

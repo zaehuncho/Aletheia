@@ -47,6 +47,37 @@ pub struct Function {
     pub seh: Option<crate::pe::seh::Table>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cxx_eh: Option<crate::pe::cxx_eh::Table>,
+    /// Proven non-local call outcomes keyed by call-site VA. Additive side
+    /// table: schema-1 and schema-2 documents without it read as empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_effects: Vec<CallEffect>,
+}
+
+/// A proven effect of one call or transfer site, keyed by instruction VA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallEffect {
+    pub va: u64,
+    pub kind: CallEffectKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallEffectKind {
+    /// The callee never returns to `return_va` (for example `exit`).
+    NoReturn,
+    /// The instruction itself ends control flow without returning
+    /// (`__fastfail`, `int 0x29`, `ud2`-class terminators).
+    Terminator,
+    /// A tail transfer to `target`; the caller's frame is gone.
+    TailCall { target: u64 },
+    /// A tail jump through a this-adjusting thunk.
+    Thunk { target: u64, this_adjust: u32 },
+    /// A jump into another chunk of the same function.
+    ChunkJump { chunk: u32 },
+    /// A callee that pops `bytes` of stack arguments before returning.
+    Purge { bytes: u32 },
 }
 
 /// File bytes that a simplified direct hop assumes instead of reading via the
@@ -89,7 +120,29 @@ impl Function {
         crate::indirect::target_at(&self.indirect_targets, source_va)
     }
 
+    pub(crate) fn call_effect(&self, va: u64) -> Option<&CallEffect> {
+        self.call_effects
+            .binary_search_by_key(&va, |effect| effect.va)
+            .ok()
+            .map(|index| &self.call_effects[index])
+    }
+
     pub(crate) fn successors(&self, instruction: &Instruction) -> Successors<'_> {
+        if let Some(effect) = self.call_effect(instruction.source.va)
+            && matches!(
+                effect.kind,
+                CallEffectKind::NoReturn
+                    | CallEffectKind::Terminator
+                    | CallEffectKind::TailCall { .. }
+            )
+        {
+            return Successors {
+                ordinary: [None; 2],
+                cases: &[],
+                linear: false,
+                unresolved: false,
+            };
+        }
         let (ordinary, linear, unresolved) = match instruction.operation {
             Operation::Jump {
                 target: Target::Direct { va },
@@ -867,9 +920,71 @@ pub enum Shift {
 }
 
 impl Shift {
+    pub(crate) const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Left => "shl",
+            Self::RightLogical => "shr",
+            Self::RightArithmetic => "sar",
+            Self::RotateLeft => "rol",
+            Self::RotateRight => "ror",
+        }
+    }
+
     /// Rotates write only CF and OF. Shifts write every arithmetic flag.
     pub const fn rotates(self) -> bool {
         matches!(self, Self::RotateLeft | Self::RotateRight)
+    }
+
+    pub(crate) fn valid_flagless(
+        self,
+        destination: Register,
+        source: Location,
+        count: Register,
+    ) -> bool {
+        !self.rotates()
+            && matches!(destination.part, RegisterPart::Low32 | RegisterPart::Full64)
+            && source.width() == destination.part.width()
+            && count.part == RegisterPart::Low8
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoubleShiftDirection {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CarryRotateDirection {
+    Left,
+    Right,
+}
+
+impl CarryRotateDirection {
+    pub(crate) const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Left => "rcl",
+            Self::Right => "rcr",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CarryControl {
+    Clear,
+    Set,
+    Complement,
+}
+
+impl DoubleShiftDirection {
+    pub(crate) const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Left => "shld",
+            Self::Right => "shrd",
+        }
     }
 }
 
@@ -878,7 +993,9 @@ impl Shift {
 /// a schema-1 reader rejects instead of misreading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShiftCount {
-    /// An encoded count, already masked, in `1..width`.
+    /// The count after the hardware mask. A memory operand still requires
+    /// write access for a masked count of zero. Rotates keep the masked
+    /// count for OF before reducing by operand width.
     Immediate(u8),
     /// CL masked to five bits, or six for a 64-bit operand. The destination
     /// is written even for a masked count of zero, but the flags are then
@@ -896,6 +1013,37 @@ impl ShiftCount {
     /// The hardware count mask for an operand width.
     pub const fn mask(width: Width) -> u8 {
         if matches!(width, Width::W64) { 63 } else { 31 }
+    }
+
+    pub(crate) fn valid_rotate_right_immediate(
+        destination: Register,
+        source: Location,
+        count: u8,
+    ) -> bool {
+        let width = destination.part.width();
+        matches!(width, Width::W32 | Width::W64)
+            && source.width() == width
+            && count <= Self::mask(width)
+    }
+
+    pub(crate) fn carry_rotation_distance(width: Width, masked_count: u8) -> u8 {
+        masked_count % (width.bits() as u8 + 1)
+    }
+
+    pub(crate) fn valid_double_shift(self, destination: Location, source: Register) -> bool {
+        let width = destination.width();
+        width != Width::W8
+            && width == source.part.width()
+            && self
+                .immediate()
+                .is_none_or(|count| count <= Self::mask(width))
+    }
+
+    pub(crate) const fn valid_immediate(count: u8, destination: Location, operator: Shift) -> bool {
+        let width = destination.width();
+        count <= Self::mask(width)
+            && (matches!(destination, Location::Memory { .. })
+                || count != 0 && (operator.rotates() || (count as u32) < width.bits()))
     }
 
     pub const fn immediate(self) -> Option<u8> {
@@ -1392,6 +1540,12 @@ pub enum Operation {
         destination: Register,
         source: Location,
     },
+    /// Index of the highest set bit, with ZF indicating a zero source.
+    /// The portable result is undefined when the source is zero.
+    BitScanReverse {
+        destination: Register,
+        source: Location,
+    },
     /// Complement a register bit selected modulo its width. CF gets the old
     /// bit, ZF is preserved, and PF, AF, SF and OF become undefined.
     BitComplement {
@@ -1442,6 +1596,41 @@ pub enum Operation {
         destination: Location,
         operator: Shift,
         count: ShiftCount,
+    },
+    /// BMI2 SHLX, SHRX or SARX. The count reads the low byte of the encoded
+    /// GPR and is masked to the destination width. No flags are modified.
+    FlaglessShift {
+        destination: Register,
+        source: Location,
+        operator: Shift,
+        count: Register,
+    },
+    /// BMI2 RORX rotates the source right by an already masked immediate.
+    /// A zero count still reads the source and writes the destination.
+    FlaglessRotateRight {
+        destination: Register,
+        source: Location,
+        count: u8,
+    },
+    /// SHLD or SHRD writes the destination using bits from the source.
+    /// A masked count of zero preserves the flags and still requires a
+    /// destination write. Counts above a 16-bit operand's width are undefined.
+    DoubleShift {
+        destination: Location,
+        source: Register,
+        direction: DoubleShiftDirection,
+        count: ShiftCount,
+    },
+    /// RCL or RCR rotates the destination and CF as one value. The memory
+    /// form requires a write even when the effective distance is zero.
+    CarryRotate {
+        destination: Location,
+        direction: CarryRotateDirection,
+        count: ShiftCount,
+    },
+    /// CLC, STC or CMC updates only CF.
+    CarryControl {
+        control: CarryControl,
     },
     Push {
         source: Register,

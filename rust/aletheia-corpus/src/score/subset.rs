@@ -23,7 +23,7 @@
 //!    ([`Construct::Literal`]); a digraph (`<:` `:>` `<%` `%>` `%:` `%:%:`)
 //!    is refused ([`Construct::Digraph`]); `#` and `##` are the
 //!    preprocessor's; any punctuator outside `( ) { } ; , : ? = + - * / % &
-//!    | ^ ~ ! < > <= >= == != << >> && ||` is refused ([`Construct::Token`]).
+//!    | ^ ~ ! < > <= >= == != << >> && || [ ]` is refused ([`Construct::Token`]).
 //! 4. **Identifiers.** `typeof` and its spellings, inline assembly,
 //!    `_Pragma`/`__pragma`, `__declspec`, and `typedef` are refused by
 //!    name; any other C keyword outside `extern if else while do switch
@@ -35,7 +35,8 @@
 //!    [`Construct::RuntimeName`].
 //! 5. **Structure** ([`parse`]): exactly one function definition at file
 //!    scope, `<type> <name>(<parameters>) { ... }`, with the types `void`,
-//!    `void *`, `uintN_t`, and `intN_t` (N in 8, 16, 32, 64); block items
+//!    `void *`, `uintN_t`, and `intN_t` (N in 8, 16, 32, 64). Result types
+//!    also include `float` and `double` for the raw-bit return hooks. Block items
 //!    are `extern` function prototypes, local declarations (with
 //!    initializers), and the statements `if`/`else`, `while`, `do`,
 //!    `switch`/`case`/`default`, labels, `goto`, `break`, `continue` inside
@@ -57,6 +58,9 @@
 //!    [`Construct::FunctionValue`]; a call whose callee is not a plain
 //!    identifier is [`Construct::CallThroughValue`]; anything else the
 //!    grammar does not hold is [`Construct::Syntax`].
+//!    Vector scratch storage is a zero-initialized local `uint32_t[4]`
+//!    or `uint32_t[8]` declared before the first statement. Only constant
+//!    in-bounds indices and exact vector hooks may use it.
 //! 6. **Calls** ([`check`]): every extern declaration must name a hook of a
 //!    known family ([`super::contract::Family`]), else [`Construct::Extern`];
 //!    and every call's callee must be such a declared hook or the
@@ -64,7 +68,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::contract::{Family, Prototype, family, prototype};
+use super::contract::{
+    Family, Prototype, ScalarFloatHook, f16_narrow_store, family, float_buffer_arguments,
+    float_mask_predicates, prototype, scalar_float_hook, vector_hook_lanes,
+};
 
 /// A C construct the scorer never compiles from emitted C
 /// (`c_invalid{construct:<kind>}`).
@@ -204,7 +211,7 @@ const PUNCTUATORS: &[&str] = &[
 /// The punctuators of the subset.
 const ALLOWED_PUNCTUATORS: &[&str] = &[
     "(", ")", "{", "}", ";", ",", ":", "?", "=", "+", "-", "*", "/", "%", "&", "|", "^", "~", "!",
-    "<", ">", "<=", ">=", "==", "!=", "<<", ">>", "&&", "||",
+    "<", ">", "<=", ">=", "==", "!=", "<<", ">>", "&&", "||", "[", "]",
 ];
 
 const DIGRAPHS: &[&str] = &["<:", ":>", "<%", "%>", "%:", "%:%:"];
@@ -212,7 +219,7 @@ const DIGRAPHS: &[&str] = &["<:", ":>", "<%", "%>", "%:", "%:%:"];
 /// The keywords of the subset.
 const ALLOWED_KEYWORDS: &[&str] = &[
     "extern", "if", "else", "while", "do", "switch", "case", "default", "goto", "break",
-    "continue", "return", "void",
+    "continue", "return", "void", "float", "double",
 ];
 
 /// C17 and C23 keywords (and MSVC's keywords without a leading underscore).
@@ -556,7 +563,10 @@ pub fn macro_issue(source: &str, macros: &BTreeSet<String>) -> Option<Issue> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
     Parameter,
+    FloatParameter(String),
     Local,
+    /// A zero-initialized vector scratch array with four or eight lanes.
+    VectorLocal(u64),
     /// A function declared `extern` (a hook).
     Extern(Prototype),
     /// The function's own definition.
@@ -591,6 +601,7 @@ pub fn parse(source: &str) -> Result<Parsed, Issue> {
         progress: &progress.by_condition,
         at: 0,
         in_loop: false,
+        started_body: false,
         scopes: Vec::new(),
         labels: BTreeSet::new(),
         gotos: Vec::new(),
@@ -649,6 +660,7 @@ struct Parser<'t> {
     progress: &'t BTreeMap<usize, usize>,
     at: usize,
     in_loop: bool,
+    started_body: bool,
     scopes: Vec<BTreeMap<String, Name>>,
     labels: BTreeSet<String>,
     gotos: Vec<String>,
@@ -706,6 +718,18 @@ impl Parser<'_> {
         }
     }
 
+    fn integer(&mut self) -> Result<u64, Issue> {
+        let Some(Token::Number(Some(value))) = self.peek() else {
+            return Err(syntax(format!(
+                "expected an integer constant at token {}",
+                self.at
+            )));
+        };
+        let value = *value;
+        self.at += 1;
+        Ok(value)
+    }
+
     /// Whether the next token begins a type.
     fn at_type(&self) -> bool {
         matches!(self.peek(), Some(Token::Identifier(word)) if is_type_word(word))
@@ -727,6 +751,14 @@ impl Parser<'_> {
             return Ok("void *".to_owned());
         }
         Ok(word)
+    }
+
+    fn abi_type(&mut self) -> Result<String, Issue> {
+        if self.is_word("float") || self.is_word("double") {
+            self.identifier()
+        } else {
+            self.type_name()
+        }
     }
 
     /// A type followed by a declarator: refuses a parenthesized declarator.
@@ -804,13 +836,13 @@ impl Parser<'_> {
 
     /// The one definition, then the end of the source.
     fn definition(&mut self) -> Result<Prototype, Issue> {
-        if !self.at_type() {
+        if !self.at_type() && !self.is_word("float") && !self.is_word("double") {
             return Err((
                 Construct::FileScope,
                 "the source does not begin with the definition".to_owned(),
             ));
         }
-        let result = self.type_name()?;
+        let result = self.abi_type()?;
         let name = self.declarator_name()?;
         self.expect_punct("(")?;
         let mut parameters = Vec::new();
@@ -819,7 +851,7 @@ impl Parser<'_> {
             self.at += 1;
         } else {
             loop {
-                let ty = self.type_name()?;
+                let ty = self.abi_type()?;
                 if ty == "void" {
                     return Err(syntax("a void parameter"));
                 }
@@ -844,8 +876,13 @@ impl Parser<'_> {
         };
         self.scopes.push(BTreeMap::from([(name, Name::Own)]));
         self.scopes.push(BTreeMap::new());
-        for parameter in names {
-            self.declare(&parameter, Name::Parameter)?;
+        for (name, ty) in names.into_iter().zip(&definition.parameters) {
+            let parameter = if matches!(ty.as_str(), "float" | "double") {
+                Name::FloatParameter(ty.clone())
+            } else {
+                Name::Parameter
+            };
+            self.declare(&name, parameter)?;
         }
         self.at += 1;
         self.block_items()?;
@@ -883,12 +920,13 @@ impl Parser<'_> {
         if self.at_type() {
             return self.local_declaration();
         }
+        self.started_body = true;
         self.statement()
     }
 
     /// `extern <type> <name>(<types and optional names>);`
     fn extern_declaration(&mut self) -> Result<(), Issue> {
-        let result = self.type_name()?;
+        let result = self.abi_type()?;
         let name = self.declarator_name()?;
         if !self.is_punct("(") {
             return Err((Construct::Extern, format!("the extern object {name}")));
@@ -901,7 +939,7 @@ impl Parser<'_> {
         } else {
             let mut first = true;
             loop {
-                let ty = self.type_name()?;
+                let ty = self.abi_type()?;
                 if ty == "void" {
                     return Err(syntax("a void parameter"));
                 }
@@ -947,6 +985,28 @@ impl Parser<'_> {
                     Construct::Extern,
                     format!("the block-scope function declaration {name} without extern"),
                 ));
+            }
+            if self.eat_punct("[") {
+                let lanes = self.integer()?;
+                if ty != "uint32_t"
+                    || self.scopes.len() != 2
+                    || self.started_body
+                    || !matches!(lanes, 4 | 8)
+                {
+                    return Err((Construct::RawMemory, format!("unapproved array {name}")));
+                }
+                self.expect_punct("]")?;
+                self.expect_punct("=")?;
+                self.expect_punct("{")?;
+                if self.integer()? != 0 {
+                    return Err(syntax(format!("vector array {name} must start at zero")));
+                }
+                self.expect_punct("}")?;
+                self.declare(&name, Name::VectorLocal(lanes))?;
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
             }
             if self.eat_punct("=") {
                 self.assignment()?;
@@ -1111,14 +1171,22 @@ impl Parser<'_> {
         let start = self.at;
         self.conditional()?;
         if self.is_punct("=") {
-            // The target is one declared parameter or local by its name
-            // (round 7): never an expression a vanished name could turn
-            // into a dereference.
-            let target = match &self.tokens[start..self.at] {
-                [Token::Identifier(name)] => self.lookup(name),
-                _ => None,
+            // An lvalue is a name or one checked lane of a vector local.
+            let writable = match &self.tokens[start..self.at] {
+                [Token::Identifier(name)] => {
+                    matches!(self.lookup(name), Some(Name::Parameter | Name::Local))
+                }
+                [
+                    Token::Identifier(name),
+                    Token::Punct("["),
+                    Token::Number(Some(index)),
+                    Token::Punct("]"),
+                ] => {
+                    matches!(self.lookup(name), Some(Name::VectorLocal(lanes)) if index < lanes)
+                }
+                _ => false,
             };
-            if !matches!(target, Some(Name::Parameter | Name::Local)) {
+            if !writable {
                 return Err((
                     Construct::Lvalue,
                     format!("an assignment to a non-name at token {start}"),
@@ -1201,6 +1269,24 @@ impl Parser<'_> {
                 let Some(what) = self.lookup(&name).cloned() else {
                     return Err((Construct::Undeclared, name));
                 };
+                if matches!(what, Name::FloatParameter(_)) {
+                    return Err(syntax(
+                        "a floating-point parameter must go through a raw-bit hook",
+                    ));
+                }
+                if let Name::VectorLocal(lanes) = what {
+                    if !self.eat_punct("[") {
+                        return Err((Construct::RawMemory, format!("bare vector array {name}")));
+                    }
+                    if self.integer()? >= lanes {
+                        return Err((Construct::RawMemory, format!("out-of-range lane of {name}")));
+                    }
+                    self.expect_punct("]")?;
+                    return Ok(());
+                }
+                if self.is_punct("[") {
+                    return Err((Construct::RawMemory, format!("indexing non-vector {name}")));
+                }
                 if !calls && matches!(what, Name::Extern(_) | Name::Own) {
                     return Err((Construct::FunctionValue, format!("{name} used as a value")));
                 }
@@ -1228,7 +1314,87 @@ impl Parser<'_> {
             ));
         };
         self.at += 1;
-        if !self.eat_punct(")") {
+        if let Name::Extern(_) = what
+            && let Some(lanes) = vector_hook_lanes(&name)
+        {
+            self.assignment()?;
+            self.expect_punct(",")?;
+            self.vector_buffer(lanes)?;
+            self.expect_punct(",")?;
+            if self.integer()? > 1 {
+                return Err(syntax("invalid vector alignment operand"));
+            }
+            self.expect_punct(")")?;
+        } else if let Name::Extern(_) = what
+            && let Some(arguments) = float_buffer_arguments(&name)
+        {
+            for index in 0..arguments {
+                if index != 0 {
+                    self.expect_punct(",")?;
+                }
+                self.vector_buffer(8)?;
+            }
+            self.expect_punct(")")?;
+        } else if let Name::Extern(_) = what
+            && let Some(predicates) = float_mask_predicates(&name)
+        {
+            for _ in 0..3 {
+                self.vector_buffer(8)?;
+                self.expect_punct(",")?;
+            }
+            if self.integer()? >= predicates {
+                return Err(syntax("invalid floating-point mask predicate"));
+            }
+            self.expect_punct(")")?;
+        } else if let Name::Extern(_) = what
+            && let Some(store) = f16_narrow_store(&name)
+        {
+            if store {
+                self.assignment()?;
+            } else {
+                self.vector_buffer(8)?;
+            }
+            self.expect_punct(",")?;
+            self.vector_buffer(8)?;
+            self.expect_punct(",")?;
+            if self.integer()? > 4 {
+                return Err(syntax("invalid F16C rounding operand"));
+            }
+            self.expect_punct(")")?;
+        } else if let Name::Extern(_) = what
+            && let Some(hook) = scalar_float_hook(&name)
+        {
+            match hook {
+                ScalarFloatHook::SignedToScalar(_) => {
+                    self.vector_buffer(8)?;
+                    self.expect_punct(",")?;
+                    self.assignment()?;
+                }
+                ScalarFloatHook::UnsignedToScalar(_) => {
+                    self.vector_buffer(8)?;
+                    self.expect_punct(",")?;
+                    self.vector_buffer(8)?;
+                    self.expect_punct(",")?;
+                    self.assignment()?;
+                }
+                ScalarFloatHook::Compare => {
+                    self.vector_buffer(8)?;
+                    self.expect_punct(",")?;
+                    self.vector_buffer(8)?;
+                }
+                ScalarFloatHook::ScalarToInteger(_) => self.vector_buffer(8)?,
+                ScalarFloatHook::RawBits { input, .. } => {
+                    let parameter = self.identifier()?;
+                    if !matches!(self.lookup(&parameter), Some(Name::FloatParameter(ty)) if ty == input)
+                    {
+                        return Err(syntax(
+                            "a raw-bit hook requires a matching floating-point parameter",
+                        ));
+                    }
+                }
+            }
+            self.expect_punct(")")?;
+        } else if !self.eat_punct(")") {
             loop {
                 self.assignment()?;
                 if !self.eat_punct(",") {
@@ -1246,6 +1412,18 @@ impl Parser<'_> {
         }
         Ok(())
     }
+
+    fn vector_buffer(&mut self, lanes: u64) -> Result<(), Issue> {
+        let buffer = self.identifier()?;
+        if matches!(self.lookup(&buffer), Some(Name::VectorLocal(capacity)) if *capacity >= lanes) {
+            Ok(())
+        } else {
+            Err((
+                Construct::RawMemory,
+                format!("invalid vector buffer {buffer}"),
+            ))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1258,6 +1436,260 @@ mod tests {
 
     fn wrap(body: &str) -> String {
         format!("uint64_t func_1000(uint64_t arg1) {{\n{body}\n}}\n")
+    }
+
+    #[test]
+    fn native_packed_float_hooks_take_only_full_local_vectors() {
+        let valid = wrap(
+            "extern void aletheia_avx_add_ps128(void *, void *, void *);\n\
+            uint32_t out[8] = {0}; uint32_t in[8] = {0};\n\
+            aletheia_avx_add_ps128(out, out, in); return out[0];",
+        );
+        assert_eq!(kind(&valid), None);
+        let contract = super::super::contract::read(&valid, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        for bad in [
+            valid.replace("out[8]", "out[4]"),
+            valid.replace("out, out, in", "arg1, out, in"),
+            valid.replace("out, out, in", "out, out, in[0]"),
+        ] {
+            assert!(kind(&bad).is_some(), "{bad}");
+        }
+        let wrong_signature = valid.replace("void *, void *, void *", "uint64_t, void *, void *");
+        let contract = super::super::contract::read(&wrong_signature, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+        let scalar_sqrt = valid.replace("aletheia_avx_add_ps128", "aletheia_avx_sqrt_sd");
+        assert_eq!(kind(&scalar_sqrt), None);
+        assert!(kind(&scalar_sqrt.replace("out, out, in", "out, in")).is_some());
+
+        let legacy_estimate = valid.replace("aletheia_avx_add_ps128", "aletheia_rsqrt_ss");
+        assert_eq!(kind(&legacy_estimate), None);
+        assert!(kind(&legacy_estimate.replace("out, out, in", "out, arg1, in")).is_some());
+        let packed_estimate = valid
+            .replace("aletheia_avx_add_ps128", "aletheia_avx_rcp_ps256")
+            .replace("void *, void *, void *", "void *, void *")
+            .replace("out, out, in", "out, in");
+        assert_eq!(kind(&packed_estimate), None);
+        let contract = super::super::contract::read(&packed_estimate, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        let unsupported = packed_estimate.replace("rcp_ps256", "rcp_pd256");
+        let contract = super::super::contract::read(&unsupported, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn native_scalar_return_hooks_have_fixed_prototypes() {
+        let valid = "float func_1000(uint32_t arg1) {\n\
+            extern float aletheia_f32_from_bits(uint32_t bits);\n\
+            return aletheia_f32_from_bits(arg1);\n}";
+        assert_eq!(kind(valid), None);
+        let contract = super::super::contract::read(valid, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        let wrong = valid.replace("float aletheia_f32", "double aletheia_f32");
+        let contract = super::super::contract::read(&wrong, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+        assert!(kind(&valid.replace("uint32_t arg1", "float arg1")).is_some());
+    }
+
+    #[test]
+    fn scalar_abi_parameters_are_read_only_through_matching_bit_hooks() {
+        let valid = "uint32_t func_1000(float arg1) {\n\
+            extern uint32_t aletheia_f32_to_bits(float value);\n\
+            return aletheia_f32_to_bits(arg1);\n}";
+        assert_eq!(kind(valid), None);
+        let contract = super::super::contract::read(valid, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        assert!(kind(&valid.replace("float arg1", "double arg1")).is_some());
+        assert!(kind(&valid.replace("return aletheia_f32_to_bits(arg1)", "return arg1")).is_some());
+        let wrong_hook = valid.replace("float value", "double value");
+        let contract = super::super::contract::read(&wrong_hook, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn packed_conversion_hooks_require_full_scratch_buffers() {
+        let valid = wrap(
+            "extern void aletheia_vcvtpd2ps256(void *, void *);\n\
+             uint32_t out[8] = {0}; uint32_t in[8] = {0};\n\
+             aletheia_vcvtpd2ps256(out, in); return out[0];",
+        );
+        for name in ["aletheia_vcvtpd2ps256", "aletheia_cvtdq2pd"] {
+            let source = valid.replace("aletheia_vcvtpd2ps256", name);
+            assert_eq!(kind(&source), None);
+            let contract = super::super::contract::read(&source, 0, 0).unwrap();
+            assert_eq!(
+                super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+                None
+            );
+            assert!(kind(&source.replace("out, in", "out, arg1")).is_some());
+        }
+        let unsupported = valid.replace("256", "512");
+        let contract = super::super::contract::read(&unsupported, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn unsigned_scalar_hooks_require_exact_width_rounding_and_buffers() {
+        let valid = wrap(
+            "extern void aletheia_vcvtusi2ss_u64_ru(void *, void *, uint64_t);\n\
+             extern uint32_t aletheia_vcvttss2usi_u32_sae(void *);\n\
+             uint32_t out[8] = {0}; uint32_t merge[8] = {0};\n\
+             aletheia_vcvtusi2ss_u64_ru(out, merge, arg1);\n\
+             return aletheia_vcvttss2usi_u32_sae(out);",
+        );
+        assert_eq!(kind(&valid), None);
+        let refusal = |source: &str| {
+            let contract = super::super::contract::read(source, 0, 0).unwrap();
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new())
+        };
+        assert_eq!(refusal(&valid), None);
+        for bad in [
+            valid.replace("merge[8]", "merge[4]"),
+            valid.replace("out, merge, arg1", "out, arg1, arg1"),
+            valid.replace("u32_sae(out)", "u32_sae(out[0])"),
+        ] {
+            assert!(kind(&bad).is_some(), "{bad}");
+        }
+        for bad in [
+            valid.replace("void *, void *, uint64_t", "void *, void *, uint32_t"),
+            valid.replace("vcvtusi2ss_u64_ru", "vcvtusi2sd_u32_ru"),
+            valid.replace("vcvttss2usi_u32_sae", "vcvttss2usi_u32_rd"),
+        ] {
+            assert!(refusal(&bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn fma3_hooks_require_a_supported_encoding_and_local_operands() {
+        let valid = wrap(
+            "extern void aletheia_vfmaddsub231pd256(void *, void *, void *);\n\
+             uint32_t dest[8] = {0}; uint32_t second[8] = {0}; uint32_t third[8] = {0};\n\
+             aletheia_vfmaddsub231pd256(dest, second, third); return dest[0];",
+        );
+        assert_eq!(kind(&valid), None);
+        let check_contract = |source: &str| {
+            let contract = super::super::contract::read(source, 0, 0).unwrap();
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new())
+        };
+        assert_eq!(check_contract(&valid), None);
+        for invalid in [
+            valid.replace("dest, second, third", "dest, arg1, third"),
+            valid.replace("third[8]", "third[4]"),
+            valid.replace("dest, second, third", "dest, second"),
+        ] {
+            assert!(kind(&invalid).is_some(), "{invalid}");
+        }
+        for invalid in [
+            valid.replace("231pd256", "231sd"),
+            valid.replace("231pd256", "312pd256"),
+            valid.replace("231pd256", "231pd512"),
+            valid.replace("(void *, void *, void *)", "(void *, uint64_t, void *)"),
+        ] {
+            assert!(check_contract(&invalid).is_some(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn float_mask_hooks_require_bounded_predicate_literals() {
+        let valid = wrap(
+            "extern void aletheia_cmp_mask_ps128(void *, void *, void *, uint32_t);\n\
+            uint32_t vec[8] = {0}; aletheia_cmp_mask_ps128(vec, vec, vec, 7u); return vec[0];",
+        );
+        assert_eq!(kind(&valid), None);
+        let contract = super::super::contract::read(&valid, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        for expression in ["8u", "arg1", "7u + 0u"] {
+            assert!(kind(&valid.replace("7u", expression)).is_some());
+        }
+        let vex = valid.replace("aletheia_cmp_mask_ps128", "aletheia_vcmp_mask_ps256");
+        assert_eq!(kind(&vex.replace("7u", "31u")), None);
+        assert!(kind(&vex.replace("7u", "32u")).is_some());
+        assert_eq!(
+            kind(&valid.replace("vec, vec", "arg1, vec")),
+            Some(Construct::RawMemory)
+        );
+        let wrong = valid.replace("void *, uint32_t", "void *, uint64_t");
+        let contract = super::super::contract::read(&wrong, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn f16c_narrowing_hooks_check_rounding_and_operand_roles() {
+        let register = wrap(
+            "extern void aletheia_vcvtps2ph256(void *, void *, uint32_t);\n\
+             uint32_t out[8] = {0}; uint32_t in[8] = {0};\n\
+             aletheia_vcvtps2ph256(out, in, 4u); return out[0];",
+        );
+        let store = wrap(
+            "extern void aletheia_store_f16_128(uint64_t, void *, uint32_t);\n\
+             uint32_t in[8] = {0}; aletheia_store_f16_128(arg1 + 1u, in, 0u); return in[0];",
+        );
+        for valid in [&register, &store] {
+            assert_eq!(kind(valid), None);
+            let contract = super::super::contract::read(valid, 0, 0).unwrap();
+            assert_eq!(
+                super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+                None
+            );
+        }
+        for invalid in [
+            register.replace("out, in", "arg1, in"),
+            register.replace("out[8]", "out[4]"),
+            register.replace("4u", "5u"),
+            store.replace("arg1 + 1u, in", "in, arg1"),
+            store.replace("in, 0u", "in, arg1"),
+        ] {
+            assert!(kind(&invalid).is_some(), "{invalid}");
+        }
+        let bad_prototype = store.replace("(uint64_t, void *,", "(void *, void *,");
+        let contract = super::super::contract::read(&bad_prototype, 0, 0).unwrap();
+        assert!(super::super::contract::harness_refusal(&contract, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn vector_scratch_stays_local_and_constant_indexed() {
+        let valid = wrap(
+            "extern void load_v256(uint64_t address, void *lanes, uint32_t aligned);
+             extern void store_v128(uint64_t address, void *lanes, uint32_t aligned);
+             uint32_t vec[8] = {0};
+             load_v256(arg1, vec, 0u);
+             vec[2] = vec[1] + 1u;
+             store_v128(arg1, vec, 1u);
+             return vec[7];",
+        );
+        assert!(check(&valid).is_ok());
+        let contract = super::super::contract::read(&valid, 0, 0).unwrap();
+        assert_eq!(
+            super::super::contract::harness_refusal(&contract, &BTreeSet::new()),
+            None
+        );
+        for (from, to) in [
+            ("vec[8]", "vec[4]"),
+            ("vec[7]", "vec[8]"),
+            ("vec[1]", "vec[arg1]"),
+            ("return vec[7]", "return (uint64_t)vec"),
+            ("load_v256(arg1, vec, 0u)", "load_v256(arg1, arg1, 0u)"),
+            ("uint32_t vec[8]", "goto after; uint32_t vec[8]"),
+            ("vec[8] = {0}", "vec[8] = {1}"),
+        ] {
+            let invalid = valid.replace(from, to);
+            assert!(check(&invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
@@ -1464,7 +1896,7 @@ mod tests {
             ("    return 1.5;", Construct::Literal),
             ("    return 1e+5;", Construct::Literal),
             ("    return 0x10i64;", Construct::Literal),
-            ("    return arg1[0];", Construct::Token),
+            ("    return arg1[0];", Construct::RawMemory),
             ("    arg1++;\n    return arg1;", Construct::Token),
             ("    arg1 += 1;\n    return arg1;", Construct::Token),
             ("    return arg1 \\ 1;", Construct::Token),

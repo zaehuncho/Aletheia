@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -24,7 +25,10 @@ import ghidra.program.model.data.Pointer;
 import ghidra.program.model.data.TypeDef;
 import ghidra.program.model.data.VoidDataType;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FlowOverride;
+import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Parameter;
+import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.symbol.SourceType;
 
 public class ExportAletheiaAnnotations extends HeadlessScript {
@@ -47,15 +51,18 @@ public class ExportAletheiaAnnotations extends HeadlessScript {
     private record Report(String format, int schema_version, String backend, String backend_version,
         String sample_sha256, int pe_machine, Coverage coverage, ArrayList<Entry> functions) {}
     private record Location(int line, long rva) {}
+    private record TailBoundary(long target_rva, int[] jump_bytes) {}
     private record Decompilation(String format, int schema_version, String backend, String backend_version,
         String sample_sha256, int pe_machine, long entry_rva, String name, String source,
-        ArrayList<Location> source_locations, ArrayList<String> warnings) {}
+        ArrayList<Location> source_locations, ArrayList<String> warnings, TailBoundary tail_boundary) {}
 
     @Override
     public void run() throws Exception {
         String[] args = getScriptArgs();
-        if (args.length < 1 || args.length > 2 || currentProgram == null) {
-            throw new IllegalArgumentException("Supply a new JSON output path, followed by an optional function RVA in hex.");
+        if (args.length < 1 || args.length > 3 || currentProgram == null ||
+                (args.length == 3 && !"--preserve-tail-boundary".equals(args[2]))) {
+            throw new IllegalArgumentException("Supply a new JSON output path, an optional function RVA in hex, " +
+                "and optionally --preserve-tail-boundary for pseudocode.");
         }
         String hash = currentProgram.getExecutableSHA256();
         int width = currentProgram.getDefaultPointerSize();
@@ -67,12 +74,12 @@ public class ExportAletheiaAnnotations extends HeadlessScript {
         }
         Path destination = Path.of(args[0]).toAbsolutePath();
         int machine = width == 8 ? 0x8664 : 0x014c;
-        if (args.length == 2) {
+        if (args.length >= 2) {
             if (!args[1].matches("0[xX][a-fA-F0-9]{1,8}")) {
                 throw new IllegalArgumentException("Use a 32-bit function RVA in hex, for example 0x1008.");
             }
             long rva = Long.parseLong(args[1].substring(2), 16);
-            save(destination, decompile(hash, machine, rva));
+            save(destination, decompile(hash, machine, rva, args.length == 3));
             println("Wrote pseudocode for RVA " + args[1] + " to " + destination);
             return;
         }
@@ -129,16 +136,113 @@ public class ExportAletheiaAnnotations extends HeadlessScript {
         }
     }
 
-    private Decompilation decompile(String hash, int machine, long rva) throws Exception {
+    private Decompilation decompile(String hash, int machine, long rva, boolean preserveBoundary)
+            throws Exception {
         Address base = currentProgram.getImageBase();
         Address address = base.addNoWrap(rva);
         Function function = getFunctionAt(address);
         var executable = currentProgram.getMemory().getExecuteSet();
         var listing = currentProgram.getListing();
-        if (rva == 0 || function == null || !executable.contains(address) || listing.getInstructionAt(address) == null) {
+        Instruction instruction = listing.getInstructionAt(address);
+        if (rva == 0 || function == null || !executable.contains(address) || instruction == null) {
             throw new IllegalArgumentException("The requested RVA is not an analyzed function entry in executable code.");
         }
 
+        Decompilation original = render(hash, machine, rva, function, null);
+        if (!preserveBoundary || machine != 0x8664 || !original.source_locations().isEmpty() ||
+                !original.warnings().isEmpty()) {
+            return original;
+        }
+        TailBoundary boundary = directTailBoundary(base, rva, function, instruction);
+        if (boundary == null) {
+            return original;
+        }
+        var originalFlows = instruction.getFlows();
+        SourceType referenceSource = ordinaryJumpSource(instruction, originalFlows[0]);
+        if (referenceSource == null) {
+            return original;
+        }
+        try {
+            instruction.setFlowOverride(FlowOverride.CALL_RETURN);
+            Decompilation wrapper = render(hash, machine, rva, function, boundary);
+            if (!wrapper.source_locations().isEmpty() && wrapper.warnings().isEmpty() &&
+                    wrapper.source_locations().stream().allMatch(location -> location.rva() == rva)) {
+                println("Preserved direct tail boundary at RVA 0x" + Long.toHexString(rva) +
+                    " to RVA 0x" + Long.toHexString(boundary.target_rva()));
+                return wrapper;
+            }
+            return original;
+        } finally {
+            Instruction restored = listing.getInstructionAt(address);
+            restored.setFlowOverride(FlowOverride.NONE);
+            if (restored.getFlowOverride() != FlowOverride.NONE ||
+                    !Arrays.equals(originalFlows, restored.getFlows()) ||
+                    ordinaryJumpSource(restored, originalFlows[0]) != referenceSource) {
+                throw new IllegalStateException("Could not restore the original instruction flow.");
+            }
+        }
+    }
+
+    private static SourceType ordinaryJumpSource(Instruction jump, Address target) {
+        var references = jump.getReferencesFrom();
+        if (references.length != 1) {
+            return null;
+        }
+        var reference = references[0];
+        // Ghidra recreates this reference when the flow override changes.
+        // Resume only from the standard operand reference it can restore.
+        if (!reference.getToAddress().equals(target) ||
+                reference.getReferenceType() != RefType.UNCONDITIONAL_JUMP ||
+                reference.getOperandIndex() != 0 || !reference.isPrimary() ||
+                reference.getSymbolID() != -1 || !reference.isMemoryReference() ||
+                reference.isOffsetReference() || reference.isShiftedReference()) {
+            return null;
+        }
+        SourceType source = reference.getSource();
+        return source == SourceType.DEFAULT || source == SourceType.ANALYSIS ? source : null;
+    }
+
+    private TailBoundary directTailBoundary(Address base, long rva, Function wrapper, Instruction jump)
+            throws Exception {
+        var body = wrapper.getBody();
+        var flow = jump.getFlowType();
+        if (jump.getFlowOverride() != FlowOverride.NONE || !flow.isJump() || flow.isConditional() ||
+                flow.isComputed() || jump.getFallThrough() != null ||
+                body.getNumAddresses() != jump.getLength() || !body.contains(jump.getMinAddress(), jump.getMaxAddress())) {
+            return null;
+        }
+        byte[] bytes = jump.getBytes();
+        long displacement;
+        if (bytes.length == 2 && Byte.toUnsignedInt(bytes[0]) == 0xeb) {
+            displacement = bytes[1];
+        } else if (bytes.length == 5 && Byte.toUnsignedInt(bytes[0]) == 0xe9) {
+            displacement = java.nio.ByteBuffer.wrap(bytes, 1, 4)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+        } else {
+            return null;
+        }
+        long targetRva = rva + bytes.length + displacement;
+        if (targetRva <= 0 || targetRva > 0xffffffffL) {
+            return null;
+        }
+        Address target = base.addNoWrap(targetRva);
+        Address[] flows = jump.getDefaultFlows();
+        var memory = currentProgram.getMemory();
+        if (body.contains(target) || flows.length != 1 || !target.equals(flows[0]) ||
+                !Arrays.equals(flows, jump.getFlows()) || !memory.getExecuteSet().contains(target) ||
+                getFunctionAt(target) == null || currentProgram.getListing().getInstructionAt(target) == null) {
+            return null;
+        }
+        int[] encoded = new int[bytes.length];
+        for (int i = 0; i < bytes.length; i++) encoded[i] = Byte.toUnsignedInt(bytes[i]);
+        return new TailBoundary(targetRva, encoded);
+    }
+
+    private Decompilation render(String hash, int machine, long rva, Function function, TailBoundary boundary)
+            throws Exception {
+        Address base = currentProgram.getImageBase();
+        var executable = currentProgram.getMemory().getExecuteSet();
+        var listing = currentProgram.getListing();
         var decompiler = new DecompInterface();
         try {
             if (!decompiler.openProgram(currentProgram)) {
@@ -191,7 +295,8 @@ public class ExportAletheiaAnnotations extends HeadlessScript {
                 warnings.add(length > 1024 ? message.substring(0, message.offsetByCodePoints(0, 1024)) : message);
             }
             return new Decompilation("aletheia-backend-decompilation", 1, "ghidra", Application.getApplicationVersion(),
-                hash.toLowerCase(Locale.ROOT), machine, rva, function.getName(), source.toString(), locations, warnings);
+                hash.toLowerCase(Locale.ROOT), machine, rva, function.getName(), source.toString(),
+                locations, warnings, boundary);
         } finally {
             decompiler.dispose();
         }

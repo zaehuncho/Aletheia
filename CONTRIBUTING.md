@@ -64,11 +64,13 @@ hardware constants.
 
 ## Test lanes
 
-Run the offline Python selection and publication policy check from the
-repository root for a fast local pass.
+Run the Python oracle suite and publication policy check from the
+repository root for a fast local pass. (The Python package is now a frozen
+test oracle — see `docs/python-engine.md`; the dynamic-layer tests were
+removed with it, so the whole suite is offline.)
 
 ```sh
-python -m pytest -q --ignore=tests/test_debugger.py --ignore=tests/test_unpack.py --ignore=tests/test_antidebug.py --ignore=tests/test_behavior.py --ignore=tests/test_imports.py --ignore=tests/test_pdb.py --ignore=tests/test_procdump.py
+python -m pytest -q
 python tools/release_check.py
 ```
 
@@ -82,8 +84,8 @@ cargo test -p aletheia-core --lib --locked --offline
 
 Run the full workbench gate on Windows after installing the locked frontend
 dependencies. Launch the verifier from the repository root and include the
-resulting evidence in the pull request. Add `--offline-python` to use the
-same offline Python selection shown above.
+resulting evidence in the pull request. (`--offline-python` is accepted but
+now a no-op — the Python suite is offline-only.)
 
 ```sh
 python tools/verify_workbench.py --output artifacts/workbench-check.json

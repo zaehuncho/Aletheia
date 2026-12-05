@@ -50,4 +50,20 @@ forms vmaxsd, QWORD
 forms vsqrtss, DWORD
 forms vsqrtsd, QWORD
 
+; Call a two-argument fixture and capture XMM0 as raw bits. Going through
+; ctypes' floating-point return conversion could change a NaN payload.
+PUBLIC probe_avx_scalar_return
+probe_avx_scalar_return PROC FRAME
+    sub rsp, 40
+    .allocstack 40
+    .endprolog
+    mov rax, rcx
+    mov rcx, rdx
+    mov rdx, r8
+    call rax
+    movq rax, xmm0
+    add rsp, 40
+    ret
+probe_avx_scalar_return ENDP
+
 END

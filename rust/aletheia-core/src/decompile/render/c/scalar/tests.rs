@@ -307,8 +307,8 @@ fn unsupported_lanes_fall_back_with_a_named_reason() {
             Reason::UpperLaneObserved,
         ),
         (
-            "upper lanes by a vector store",
-            bytes::UPPER_BY_VECTOR_STORE,
+            "unknown upper YMM lanes by a vector store",
+            bytes::UNKNOWN_YMM_BY_VECTOR_STORE,
             ENTRY + 4,
             Reason::UpperLaneObserved,
         ),
@@ -358,10 +358,10 @@ fn unsupported_lanes_fall_back_with_a_named_reason() {
 
 #[test]
 fn other_xmm_operations_keep_the_generic_refusal() {
-    // xorps xmm1, xmm1 observes no scalar write, so the proof stops and the
-    // generic instruction check refuses it with its own address.
+    // Legacy scalar arithmetic has an independent FP effect. Its operands
+    // are outside the argument lanes, so the generic check reports its VA.
     let code = [
-        0x0f, 0x57, 0xc9, // xorps xmm1, xmm1
+        0xf3, 0x0f, 0x58, 0xe5, // addss xmm4, xmm5
         0xf3, 0x0f, 0x10, 0x02, // movss xmm0, dword ptr [rdx]
         0xf3, 0x0f, 0x11, 0x01, // movss dword ptr [rcx], xmm0
         0x31, 0xc0, 0xc3,
@@ -377,16 +377,20 @@ fn other_xmm_operations_keep_the_generic_refusal() {
 }
 
 #[test]
-fn the_signature_check_reports_typed_scalar_parameters_and_results() {
+fn the_packed_projection_proves_typed_scalar_parameters_and_results() {
     assert!(plans(bytes::SCALAR_RETURN).is_ok());
     assert_eq!(
         plans(bytes::UNDEFINED_SOURCE),
         Err((ENTRY, Reason::UndefinedSource))
     );
-    for code in [bytes::SCALAR_RETURN, bytes::UNDEFINED_SOURCE] {
+    for (code, hook) in [
+        (bytes::SCALAR_RETURN, "aletheia_f32_from_bits"),
+        (bytes::UNDEFINED_SOURCE, "aletheia_f32_to_bits"),
+    ] {
         let (_, c, refusal) = render(code, Renderer::C);
-        assert_eq!(c.dialect, Some(Dialect::Evidence), "{}", c.source);
-        assert_eq!(refusal, Some(CRefusal::UnsupportedSignature));
+        assert_eq!(c.dialect, Some(Dialect::C), "{}", c.source);
+        assert_eq!(refusal, None);
+        assert!(c.source.contains(hook), "{}", c.source);
     }
 }
 

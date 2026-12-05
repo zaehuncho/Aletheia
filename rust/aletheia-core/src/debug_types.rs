@@ -56,6 +56,8 @@ pub struct Report {
     /// The register return width declared by a supported narrow integer prototype.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub narrow_integer_result: Option<crate::ir::Width>,
+    #[serde(skip)]
+    pub(crate) declared_signature: Option<crate::ir::types::solve::DeclaredSignature>,
     /// Compound layouts reachable from the selected procedure's explicit arguments and `this`.
     pub arguments: Vec<ParameterLayout>,
     #[serde(skip)]
@@ -720,16 +722,17 @@ pub(crate) fn read(
         cancel,
     )?
     .ok_or(Error::Types)?;
-    let narrow_integer_result = if let Some(width) = types.narrow_integer_result
+    let declaration_matches = if (types.narrow_integer_result.is_some()
+        || types.declared_signature.is_some())
         && let Some(name) = unambiguous_name
     {
         match publics::name_agrees_at(&mut pdb, rva, name, cancel) {
-            Ok(true) => Some(width),
+            Ok(true) => true,
             Err(Error::Cancelled(error)) => return Err(error.into()),
-            Ok(false) | Err(_) => None,
+            Ok(false) | Err(_) => false,
         }
     } else {
-        None
+        false
     };
     let source_lines = if ambiguous_location {
         Some(SourceLines {
@@ -774,7 +777,8 @@ pub(crate) fn read(
         procedure,
         constructor: types.constructor,
         destructor: types.destructor,
-        narrow_integer_result,
+        narrow_integer_result: types.narrow_integer_result.filter(|_| declaration_matches),
+        declared_signature: types.declared_signature.filter(|_| declaration_matches),
         arguments: types.arguments,
         direct_base_layouts: types.direct_base_layouts,
         virtual_method_abis: types.virtual_method_abis,

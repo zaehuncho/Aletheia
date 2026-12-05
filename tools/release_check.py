@@ -253,7 +253,6 @@ def check(root: Path, tracked_files: Iterable[str]) -> list[str]:
         "rust/aletheia-app/src-tauri/build.rs",
         "hv/src/driver.c",
         "hv/build.ps1",
-        "aletheia/data/msvc-library-fingerprints.json",
         "rust/aletheia-core/data/msvc-library-fingerprints.json",
         "docs/python-engine.md",
         "docs/limits.md",
@@ -265,12 +264,6 @@ def check(root: Path, tracked_files: Iterable[str]) -> list[str]:
         require((root / path).is_file(), f"missing required file: {path}", errors)
     if errors:
         return errors
-
-    python_catalog = root / "aletheia/data/msvc-library-fingerprints.json"
-    native_catalog = root / "rust/aletheia-core/data/msvc-library-fingerprints.json"
-    if python_catalog.is_file() and native_catalog.is_file():
-        require(python_catalog.read_bytes() == native_catalog.read_bytes(),
-                "Bundled MSVC fingerprint catalogs differ between engines", errors)
 
     pyproject = tomllib.loads(read("pyproject.toml"))
     workspace = tomllib.loads(read("rust/Cargo.toml"))

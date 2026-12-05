@@ -17,12 +17,10 @@
 //! This slice uses no 0/1 fact about the byte. A later zero extension renders
 //! as an ordinary cast, so no fact has to hold across phi edges or memory.
 //!
-//! Out of scope, and kept in Evidence with a reason: floating-point flags and
-//! every NaN case, parity, overflow, flags that reach the `setcc` through a
-//! join, flags written by arithmetic updates, and compound idioms, where
-//! several `setcc` read one flag definition (`seta`/`setb` three-way compares,
-//! `setnp`+`sete`+`and`). `sbb r,r` and the other carry chains are not lifted
-//! in IR v1, so their functions never reach this module.
+//! A subtraction comparison of a register with itself has constant flags,
+//! including parity and overflow. Multiple conditions can read that result.
+//! Other parity and overflow cases, floating-point flags, joins, arithmetic
+//! updates, and compound uses of nonconstant flags still use Evidence.
 //!
 //! Ghidra 12.2 reference (Apache-2.0). The rules below were re-derived for
 //! this design and no code was copied:
@@ -46,7 +44,9 @@ use crate::decompile::ast::{BranchPredicate, ExprKind, FunctionAst, NativeIntrin
 use crate::decompile::native::comparison_predicate;
 use crate::decompile::{CRefusal, SetConditionRefusal as Reason};
 use crate::ir::flow::{Definition, Layout, Ssa, written_registers};
-use crate::ir::{Condition, Gpr, Location, Operation, RegisterPart, Value, Width};
+use crate::ir::{
+    Alu, Condition, FlagEffects, Gpr, Location, Operation, RegisterPart, Value, Width,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -59,6 +59,8 @@ pub(in crate::decompile) enum Plan {
     Direct,
     /// Capture the boolean at the flag definition.
     Captured,
+    /// The flag definition compares identical register operands.
+    Constant(bool),
 }
 
 /// A conditional instruction's predicate and plan, or why it stays in Evidence.
@@ -175,7 +177,8 @@ fn plan(
         Operation::Compare { .. } => {}
         _ => return Err(Reason::NotComparison),
     }
-    if matches!(condition, Condition::Parity | Condition::NoParity) {
+    let constant = self_comparison(&instruction.operation, condition);
+    if constant.is_none() && matches!(condition, Condition::Parity | Condition::NoParity) {
         return Err(Reason::Parity);
     }
     // The same adjacency rule as a native branch predicate.
@@ -186,6 +189,11 @@ fn plan(
                 || !layout.has_incoming(definition + 1, &[definition])))
     {
         return Err(Reason::NotStraight);
+    }
+    if let Some(value) = constant {
+        let predicate =
+            comparison_predicate(instruction, Condition::Equal).ok_or(Reason::Condition)?;
+        return Ok((predicate, Plan::Constant(value)));
     }
     if readers.get(&definition).copied().unwrap_or_default() != 1 {
         return Err(Reason::SharedFlags);
@@ -218,6 +226,35 @@ fn plan(
     Ok((predicate, plan))
 }
 
+fn self_comparison(operation: &Operation, condition: Condition) -> Option<bool> {
+    let Operation::Compare {
+        left: left @ Value::Read {
+            location: Location::Register { .. },
+        },
+        right,
+        operator: Alu::Subtract,
+        flags: FlagEffects::Arithmetic,
+    } = operation
+    else {
+        return None;
+    };
+    if left != right {
+        return None;
+    }
+    use Condition::*;
+    Some(matches!(
+        condition,
+        NoOverflow
+            | AboveOrEqual
+            | Equal
+            | BelowOrEqual
+            | NoSign
+            | Parity
+            | GreaterOrEqual
+            | LessOrEqual
+    ))
+}
+
 /// Admit a byte of a writable register or a byte store at a projected address.
 pub(super) fn admits(destination: Location) -> bool {
     destination.width() == Width::W8
@@ -234,10 +271,14 @@ fn capture_name(va: u64) -> String {
 impl Builder<'_> {
     /// The condition used at `va`. `None` falls back to Evidence.
     pub(super) fn condition_value(&mut self, va: u64) -> Option<String> {
+        if let Some(captured) = self.captured_flag_condition(va) {
+            return Some(captured);
+        }
         let (predicate, plan) = *self.conditions.plans.get(&va)?.as_ref().ok()?;
         let compare = predicate.source.va;
         let text = match plan {
             Plan::Direct => self.predicate(&predicate)?,
+            Plan::Constant(value) => String::from(if value { "1" } else { "0" }),
             Plan::Captured => {
                 self.conditions.needed.insert(va);
                 capture_name(va)

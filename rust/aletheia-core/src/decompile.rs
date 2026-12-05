@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub mod ast;
+pub mod c_runtime;
 #[expect(
     dead_code,
     reason = "The AST lowering package will consume the block graph"
@@ -60,6 +61,11 @@ pub mod render;
 mod structure;
 mod table_dispatch;
 pub(crate) mod vars;
+
+pub use idioms::crc::{CrcBitLoop, CrcKind, CrcLoop};
+pub use idioms::hash::{HashAlgorithm, HashConstant, HashLoop};
+pub use idioms::memory::{MemoryAccess, MemoryAccessKind, MemoryLoop, MemoryLoopKind};
+pub use idioms::murmur::MurmurLoop;
 
 /// Selects the pseudocode renderer for the lifted native IR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -125,10 +131,52 @@ pub enum CRefusal {
     InvalidAst,
     #[error("The function reached the C renderer's report size limit.")]
     ReportLimit,
-    #[error("The C renderer could not express the function's data or control flow.")]
-    UnsupportedProjection,
+    #[error("The C renderer could not express {stage}.")]
+    UnsupportedProjection {
+        #[serde(default, skip_serializing_if = "ProjectionStage::is_unknown")]
+        stage: ProjectionStage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<u64>,
+    },
     #[error("The renderer reached its source output limit.")]
     OutputLimit,
+}
+
+/// The check that prevented a complete C projection.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionStage {
+    #[default]
+    #[error("the function's data or control flow")]
+    Unknown,
+    #[error("the stack and memory accesses")]
+    Stack,
+    #[error("a structured statement")]
+    Statement,
+    #[error("an expression")]
+    Expression,
+    #[error("the loop's transfers or updates")]
+    Loop,
+    #[error("the control-flow edge assignments")]
+    EdgeAssignments,
+    #[error("the reaching branch operands")]
+    PredicateCaptures,
+    #[error("the condition values")]
+    Conditions,
+    #[error("the scalar vector register state")]
+    Scalars,
+    #[error("the division replacements")]
+    Divisions,
+    #[error("the selection replacements")]
+    Selections,
+    #[error("the local variable declarations")]
+    Declarations,
+}
+
+impl ProjectionStage {
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 
 /// The reaching condition that prevents a byte predicate from being expressed in C.
@@ -292,6 +340,14 @@ pub struct DecompiledFunction {
     pub virtual_calls: Vec<VirtualCall>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resolved_virtual_calls: Vec<ResolvedVirtualCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hash_loops: Vec<HashLoop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crc_loops: Vec<CrcLoop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub murmur_loops: Vec<MurmurLoop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_loops: Vec<MemoryLoop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ast: Option<ast::FunctionAst>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -438,6 +494,10 @@ pub fn decompile(name: &str, insns: &[Instruction], blocks: &[BasicBlock]) -> De
             vtable_writes: Vec::new(),
             virtual_calls: Vec::new(),
             resolved_virtual_calls: Vec::new(),
+            hash_loops: Vec::new(),
+            crc_loops: Vec::new(),
+            murmur_loops: Vec::new(),
+            memory_loops: Vec::new(),
             ast: None,
             tokens: Vec::new(),
             dialect: None,
@@ -542,6 +602,10 @@ pub fn decompile(name: &str, insns: &[Instruction], blocks: &[BasicBlock]) -> De
         vtable_writes: Vec::new(),
         virtual_calls: Vec::new(),
         resolved_virtual_calls: Vec::new(),
+        hash_loops: Vec::new(),
+        crc_loops: Vec::new(),
+        murmur_loops: Vec::new(),
+        memory_loops: Vec::new(),
         ast: None,
         tokens: Vec::new(),
         dialect: None,
@@ -836,6 +900,29 @@ fn negate_cond(mn: &str) -> String {
 mod tests {
     use super::*;
     use crate::disasm::{build_cfg, disassemble_linear};
+
+    #[test]
+    fn projection_refusals_keep_the_existing_wire_tag() {
+        let legacy = r#"{"code":"unsupported_projection"}"#;
+        let decoded: CRefusal = serde_json::from_str(legacy).unwrap();
+        assert_eq!(
+            decoded,
+            CRefusal::UnsupportedProjection {
+                stage: ProjectionStage::Unknown,
+                address: None,
+            }
+        );
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), legacy);
+        let refusal = CRefusal::UnsupportedProjection {
+            stage: ProjectionStage::Expression,
+            address: Some(0x140001002),
+        };
+        let value = serde_json::to_value(refusal).unwrap();
+        assert_eq!(value["code"], "unsupported_projection");
+        assert_eq!(value["stage"], "expression");
+        assert_eq!(value["address"], 0x140001002u64);
+        assert_eq!(serde_json::from_value::<CRefusal>(value).unwrap(), refusal);
+    }
 
     #[test]
     fn ret_only() {

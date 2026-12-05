@@ -101,8 +101,12 @@ pub(crate) fn for_entry(
     let Some(record) = select_record(table, entry_rva)? else {
         return Ok(None);
     };
+    Ok(Some(for_record(data, pe, record)?))
+}
+
+pub(crate) fn for_record(data: &[u8], pe: &PeInfo, record: RuntimeFunction) -> Result<Info, Error> {
     let (info, _) = decode(record_bytes(data, pe, record.unwind_rva)?, record, Mode::V1)?;
-    Ok(Some(info))
+    Ok(info)
 }
 
 #[allow(dead_code, reason = "T07-M4 wires the extended reader into analysis")]

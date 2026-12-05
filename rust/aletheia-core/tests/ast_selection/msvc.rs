@@ -123,7 +123,7 @@ print(json.dumps([func(*values[:int(arity)]) for values in json.loads(inputs)]))
         let source = new_scratch().join("ordered_selection.c");
         fs::write(
             &source,
-            format!("typedef unsigned int uint32_t;\ntypedef int int32_t;\ntypedef unsigned __int64 uint64_t;\ntypedef __int64 int64_t;\n__declspec(dllexport) {}", view.source),
+            c_runtime::unit(&format!("__declspec(dllexport) {}", view.source)),
         )
         .unwrap();
         for optimization in ["/Od", "/O2"] {

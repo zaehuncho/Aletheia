@@ -666,6 +666,10 @@ pub fn effects(operation: &Operation) -> Effects {
         Operation::BitScanForward {
             destination,
             source,
+        }
+        | Operation::BitScanReverse {
+            destination,
+            source,
         } => {
             effects.read_location(source);
             // Some hosts preserve the old destination on zero.
@@ -702,6 +706,7 @@ pub fn effects(operation: &Operation) -> Effects {
                 RegSet::FLAGS
             };
             match count {
+                ShiftCount::Immediate(0) => {}
                 ShiftCount::Immediate(_) => effects.write(flags),
                 ShiftCount::Cl => {
                     // A masked count of zero keeps every flag, so the flags
@@ -710,6 +715,75 @@ pub fn effects(operation: &Operation) -> Effects {
                     effects.defs = effects.defs.union(flags);
                 }
             }
+        }
+        Operation::DoubleShift {
+            destination,
+            source,
+            count,
+            ..
+        } => {
+            effects.read_location(destination);
+            effects.write_location(destination);
+            if count != ShiftCount::Immediate(0) {
+                effects.read_register(source);
+                match count {
+                    ShiftCount::Immediate(_) => effects.write(RegSet::FLAGS),
+                    ShiftCount::Cl => {
+                        effects.read_register(ShiftCount::REGISTER);
+                        effects.defs = effects.defs.union(RegSet::FLAGS);
+                    }
+                }
+            }
+        }
+        Operation::CarryRotate {
+            destination, count, ..
+        } => {
+            effects.read_location(destination);
+            effects.write_location(destination);
+            let carry = RegSet::flag(Flag::Carry);
+            let overflow = RegSet::flag(Flag::Overflow);
+            match count {
+                ShiftCount::Immediate(0) => {}
+                ShiftCount::Immediate(count)
+                    if ShiftCount::carry_rotation_distance(destination.width(), count) == 0 =>
+                {
+                    effects.write(overflow);
+                }
+                ShiftCount::Immediate(_) => {
+                    effects.read(carry);
+                    effects.write(carry.union(overflow));
+                }
+                ShiftCount::Cl => {
+                    effects.read_register(ShiftCount::REGISTER);
+                    effects.read(carry);
+                    effects.defs = effects.defs.union(carry).union(overflow);
+                }
+            }
+        }
+        Operation::CarryControl { control } => {
+            let carry = RegSet::flag(Flag::Carry);
+            if control == crate::ir::CarryControl::Complement {
+                effects.read(carry);
+            }
+            effects.write(carry);
+        }
+        Operation::FlaglessShift {
+            destination,
+            source,
+            count,
+            ..
+        } => {
+            effects.read_location(source);
+            effects.read_register(count);
+            effects.write_register(destination);
+        }
+        Operation::FlaglessRotateRight {
+            destination,
+            source,
+            ..
+        } => {
+            effects.read_location(source);
+            effects.write_register(destination);
         }
         Operation::Negate { destination } => {
             effects.read_location(destination);
@@ -844,6 +918,10 @@ impl Liveness {
     /// function gives [`RegSet::ALL`].
     pub fn live_out(&self, at: usize) -> RegSet {
         self.live_out.get(at).copied().unwrap_or(RegSet::ALL)
+    }
+
+    pub(crate) fn effects_at(&self, at: usize) -> Effects {
+        self.effects.get(at).copied().unwrap_or(Effects::BARRIER)
     }
 
     /// The solver reached its work budget, and every set is [`RegSet::ALL`].
@@ -1349,8 +1427,8 @@ mod tests {
         let tail = lift(&[0xb9, 0x01, 0, 0, 0, 0xe9, 0x00, 0x10, 0, 0]);
         assert_eq!(solve_default(&tail).live_in(1), RegSet::ALL);
         assert!(junk(&tail).dead_writes.is_empty());
-        // mov ecx,1; rcr eax,1 (not lifted); ret
-        let unknown = lift(&[0xb9, 0x01, 0, 0, 0, 0xd1, 0xd8, 0xc3]);
+        // mov ecx,1; lzcnt eax,eax; ret
+        let unknown = lift(&[0xb9, 0x01, 0, 0, 0, 0xf3, 0x0f, 0xbd, 0xc0, 0xc3]);
         assert!(matches!(
             unknown.instructions[1].operation,
             Operation::Unknown { .. }

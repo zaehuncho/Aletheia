@@ -499,6 +499,88 @@ fn win64_scorecard_recompiles_register_bit_test() {
 }
 
 #[test]
+#[ignore = "needs MSVC, Python, and ALETHEIA_CORPUS_DIR; runs frozen integer functions"]
+fn win64_scorecard_recompiles_checked_divisions_and_stack_aggregates() {
+    let Some(env) = env("win64_scorecard_recompiles_checked_divisions_and_stack_aggregates") else {
+        return;
+    };
+    for (matching, mode) in [(false, "default"), (true, "matching-pdb")] {
+        let expected: [(&str, &[(&str, u32)]); 3] = [
+            (
+                "ord_gap_records@msvc-od-ord",
+                &[("array_min_max", 50), ("rect_intersect", 98)],
+            ),
+            (
+                "ord_musl_stdlib@msvc-od-ord",
+                &[
+                    ("musl_div", 112),
+                    ("musl_ldiv", 112),
+                    ("musl_lldiv", 101),
+                    ("musl_imaxdiv", 101),
+                ],
+            ),
+            (
+                "ord_musl_stdlib@msvc-o2-ord",
+                &[
+                    ("musl_div", 112),
+                    ("musl_ldiv", 112),
+                    ("musl_lldiv", 101),
+                    ("musl_imaxdiv", 101),
+                ],
+            ),
+        ];
+        for (variant, exports) in expected {
+            let config = env.config(&format!("joined-frame-{mode}-{variant}"));
+            let (rows, _) = score::score_variant_decompiled(
+                &env.score_env(),
+                &config,
+                variant,
+                matching,
+                &BTreeSet::new(),
+            )
+            .unwrap();
+            for &(export, cases) in exports {
+                let row = rows.iter().find(|row| row.export == export).unwrap();
+                println!("{mode} {variant} {export}: {:?}", row.outcome);
+                assert_eq!(
+                    row.outcome,
+                    RowOutcome::Validated { cases },
+                    "{mode} {variant} {export}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs MSVC, Python, and ALETHEIA_CORPUS_DIR; runs frozen vector memory functions"]
+fn win64_scorecard_recompiles_packed_memory_effects() {
+    let Some(env) = env("win64_scorecard_recompiles_packed_memory_effects") else {
+        return;
+    };
+    for (matching, mode) in [(false, "default"), (true, "matching-pdb")] {
+        let config = env.config(&format!("packed-memory-{mode}"));
+        let (rows, _) = score::score_variant_decompiled(
+            &env.score_env(),
+            &config,
+            "ord_xxhash@msvc-o2-ord",
+            matching,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        for (export, cases) in [
+            ("XXH32_copyState", 18),
+            ("XXH64_reset", 22),
+            ("XXH64_copyState", 18),
+        ] {
+            let row = rows.iter().find(|row| row.export == export).unwrap();
+            println!("{mode} {export}: {:?}", row.outcome);
+            assert_eq!(row.outcome, RowOutcome::Validated { cases }, "{mode}");
+        }
+    }
+}
+
+#[test]
 #[ignore = "needs MSVC, Python, and ALETHEIA_CORPUS_DIR; runs frozen integer arithmetic"]
 fn win64_scorecard_recompiles_local_forward_join() {
     let Some(env) = env("win64_scorecard_recompiles_local_forward_join") else {

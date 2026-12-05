@@ -28,7 +28,6 @@ def policy_tree(tmp_path: Path) -> Path:
         "rust/aletheia-app/src-tauri/capabilities/default.json",
         "rust/aletheia-app/src-tauri/src/lib.rs",
         "rust/aletheia-app/src-tauri/build.rs",
-        "aletheia/data/msvc-library-fingerprints.json",
         "rust/aletheia-core/data/msvc-library-fingerprints.json",
         "docs/python-engine.md",
         "docs/limits.md",

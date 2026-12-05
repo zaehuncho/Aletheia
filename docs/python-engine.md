@@ -1,18 +1,28 @@
-# Python engine
+# Python engine (test oracle)
 
-The `aletheia` package is the reference implementation for Aletheia's PE analysis pipeline. It requires Python 3.12 or newer. Capstone is optional; without it, disassembly-dependent stages return explicit reduced-capability results.
+The `aletheia` package is **no longer the shipping engine**. It is a frozen
+test oracle: the modules below are the reference implementation that the Rust
+engine is checked against, and nothing else. Install with
+`python -m pip install -e ".[dev]"` (Python 3.12+; Capstone is optional and only
+needed for the disassembly-dependent tests).
 
-| Module | Responsibility |
+| Module | Role in the oracle |
 |---|---|
-| `pe`, `imports`, `pdb` | PE parsing, imports, and public-symbol lookup |
-| `detect`, `signatures`, `extract` | Packer signals, signature matching, and payload extraction |
-| `disasm`, `ir`, `dataflow` | Disassembly, SSA-like IR, and data-flow analysis |
-| `simplify`, `structuring`, `decompile` | Simplification, control-flow structuring, and C-like output |
-| `symexec`, `behavior` | Bounded symbolic exploration and behavior summaries |
-| `debugger`, `antidebug`, `unpack` | Windows debugger orchestration and dynamic unpack observation |
-| `dump`, `procdump` | Module and process-memory dump support |
-| `project`, `diff` | Analysis persistence and result comparison |
+| `pe`, `detect` | Byte-for-byte parity target for `rust/aletheia-core/src/pe.rs` and `detect.rs`, exercised by `rust/aletheia-core/tests/fixtures/pe_parity.py` |
+| `disasm`, `ir`, `dataflow`, `simplify`, `structuring`, `decompile` | Reference pipeline that generates the 12 golden files under `tests/goldens/decompile` and backs `tests/test_decompile*.py` |
+| `symexec` | Frozen semantic reference for the Rust symbolic layer (`rust/aletheia-core/src/sym/`); structural satisfiability only, no SMT solver |
 
-Install the library alone with `python -m pip install -e .`. For the complete local test suite, including the optional Capstone backend, use `python -m pip install -e ".[dev]"`.
+Removed with the demotion: the dynamic layer (`debugger`, `antidebug`,
+`unpack`, `behavior`, `imports`, `dump`, `procdump`, `pdb`), the project model
+(`project`, `diff`), signature/library scanners (`signatures`, `extract`,
+`capabilities`), the bundled MSVC fingerprint catalog (`aletheia/data/`), and
+the `ghidra-export` / `benchmark` / `dump-process` CLI subcommands. The Rust
+engine supersedes all of them.
 
-Run `python -m pytest -q` from the repository root. Golden decompiler output lives under `tests/goldens/decompile`; only regenerate it for an intentional, reviewed behavior change.
+`python aletheia.py <file>` still performs read-only static triage (PE headers,
+sections, entropy, packer verdict). For everything else use the Rust `aletheia`
+CLI and the Tauri workbench — see [native analysis](native-analysis.md).
+
+Run `python -m pytest -q` from the repository root. Golden decompiler output
+lives under `tests/goldens/decompile`; regenerate only for an intentional,
+reviewed behavior change via `ALETHEIA_UPDATE_GOLDENS=1`.

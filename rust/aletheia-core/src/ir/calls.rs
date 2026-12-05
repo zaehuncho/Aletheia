@@ -1,10 +1,12 @@
 //! Register and stack evidence at local Win64 calls.
 
+pub(crate) mod byte_results;
 mod duplicate;
 pub(crate) mod graph;
 mod leaf;
 mod recursive;
 mod scalar;
+mod scalar_read;
 pub(crate) mod stack;
 mod summary;
 pub(crate) mod tail;
@@ -17,9 +19,13 @@ use super::frame::{Analysis, IncomingBits, RegisterArgument, RegisterUse, StackS
 use super::*;
 use crate::cancellation::{Cancellation, Cancelled};
 pub use duplicate::DuplicatedScalarArgument;
+pub(super) use leaf::read_footprint::{
+    State as CursorValues, Word as CursorWord, small_unknown_mask,
+};
 pub(crate) use leaf::sentinel_length_accesses;
+use liveness::RegSet;
 pub use scalar::{ScalarArgument, ScalarValueOrigin};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) const MAX_SITES: usize = 128;
 pub(crate) const MAX_CALLEES: usize = 16;
@@ -41,22 +47,131 @@ pub struct CallSite {
     pub stack_arguments: Vec<StackArgument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_result: Option<ObservedResult>,
+    /// Guaranteed low accumulator bits for a closed local call. Its callers
+    /// must prove that they do not observe the other bits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected_result: Option<Width>,
+    /// Entry argument whose first NUL offset is returned in full RAX.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_length_argument: Option<u8>,
+    /// A byte cursor or offset tied to the corresponding entry object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_result: Option<ByteResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_scalar_result: Option<ScalarWidth>,
     /// The target's entry dependencies and stack accesses fit the integer Win64 ABI.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed_integer_leaf: bool,
-    /// The target and every nested call fit the integer Win64 ABI, with
-    /// memory writes limited to their respective frames and ABI stack slots.
+    /// Volatile registers outside the argument set (rax, r10, r11) or flags
+    /// are live on entry to the target. The Win64 ABI gives them no defined
+    /// call input, so a callee that observes them has a hidden dependency
+    /// the call model cannot express.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_incoming_volatile: bool,
+    /// The target and every nested call fit the integer Win64 ABI, including
+    /// their proved stack, argument-object, and image-data effects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed_integer_summary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_memory: Option<PointerMemory>,
+    /// Bytes initialized by a write-only output, indexed by the returned tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged_output: Option<TaggedOutput>,
+    /// Exact constant-byte initialization of the first argument's extent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_fill: Option<ByteFill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_memory: Option<ImageMemory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaggedOutput {
+    pub position: u8,
+    pub tag_offset: u32,
+    /// A bit in a mask represents one initialized byte of the output object.
+    pub initialized: BTreeMap<u8, u64>,
+}
+
+/// A pointer to a byte in an argument object, or its offset from that argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ByteResult {
+    Cursor { argument: u8 },
+    Offset { argument: u8 },
+}
+
+impl ByteResult {
+    fn argument(self) -> u8 {
+        match self {
+            Self::Cursor { argument } | Self::Offset { argument } => argument,
+        }
+    }
 }
 
 impl CallSite {
+    pub(crate) fn byte_result_register(&self) -> Option<(ByteResult, Gpr)> {
+        if let Some(register) = self.byte_length_register() {
+            return Some((
+                ByteResult::Offset {
+                    argument: self.byte_length_argument?,
+                },
+                register,
+            ));
+        }
+        let result = self.byte_result?;
+        if self.tail
+            || !self.has_closed_integer_proof()
+            || self.observed_result.as_ref()?.width != Width::W64
+            || self.pointer_memory
+                != Some(PointerMemory {
+                    reads: true,
+                    writes: false,
+                })
+            || self.image_memory.is_some()
+            || !self.stack_arguments.is_empty()
+            || !self.scalar_arguments.is_empty()
+        {
+            return None;
+        }
+        let input = self
+            .arguments
+            .iter()
+            .find(|input| input.position == result.argument())?;
+        (input.register.part == RegisterPart::Full64 && input.minimum_object_size.is_some())
+            .then_some((result, input.register.parent))
+    }
+
     pub(crate) fn has_closed_integer_proof(&self) -> bool {
         self.closed_integer_leaf || self.closed_integer_summary
+    }
+
+    pub(crate) fn result_width(&self) -> Option<Width> {
+        self.observed_result
+            .as_ref()
+            .map(|result| result.width)
+            .or(self.projected_result)
+    }
+
+    pub(crate) fn byte_length_register(&self) -> Option<Gpr> {
+        let position = self.byte_length_argument?;
+        let [argument] = self.arguments.as_slice() else {
+            return None;
+        };
+        (!self.tail
+            && self.closed_integer_leaf
+            && self.observed_result.as_ref()?.width == Width::W64
+            && self.pointer_memory
+                == Some(PointerMemory {
+                    reads: true,
+                    writes: false,
+                })
+            && self.image_memory.is_none()
+            && self.stack_arguments.is_empty()
+            && self.scalar_arguments.is_empty()
+            && argument.position == position
+            && argument.register.part == RegisterPart::Full64
+            && argument.nul_terminated_unit == Some(Width::W8))
+        .then_some(argument.register.parent)
     }
 }
 
@@ -73,6 +188,33 @@ pub(crate) const INTEGER_CALL_CLOBBERS: liveness::RegSet = liveness::RegSet::gpr
 pub struct PointerMemory {
     pub reads: bool,
     pub writes: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByteFill {
+    pub count: u8,
+    pub value: u8,
+}
+
+/// Loads and stores within the loaded image's proved data ranges.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageMemory {
+    pub reads: bool,
+    pub writes: bool,
+}
+
+/// The image operands of a confirmed CRT copy with a fixed byte count.
+#[derive(Clone, Copy)]
+pub(crate) struct MappedCopy {
+    pub(crate) destination: u64,
+    pub(crate) source: Option<u64>,
+    pub(crate) bytes: u32,
+}
+
+impl ImageMemory {
+    fn observed(self) -> bool {
+        self.reads || self.writes
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +239,7 @@ pub struct Argument {
     pub register: Register,
     pub value: ValueOrigin,
     pub callee_uses: Vec<RegisterUse>,
+    /// Zero identifies a proven pointer whose accesses have no finite bound.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub minimum_object_size: Option<u32>,
     /// All observed uses access fixed fields without observing pointer identity.
@@ -139,9 +282,12 @@ pub enum ValueOrigin {
 struct Callee {
     pub local: graph::LocalFunction,
     pub observed_result: Option<ObservedResult>,
+    pub projected_result: Option<Width>,
     pub stack_inputs: Vec<stack::Incoming>,
+    /// Pointer footprints are available for leaf and compositional proofs.
     pub leaf_proof: Option<leaf::Proof>,
     pub closed_integer_summary: bool,
+    pub reads_incoming_volatile: bool,
 }
 
 impl Callee {
@@ -191,38 +337,45 @@ pub(crate) fn observed_result(
             let Some(definition) = ssa.register(index, Gpr::Rax) else {
                 continue;
             };
-            definitions.push(definition);
+            definitions.push((definition, false));
             returns.push(instruction.source);
         }
     }
 
     let mut joins = BTreeSet::new();
     let mut writes = BTreeSet::new();
-    let mut setup_writes = BTreeSet::new();
+    let mut visited_writes = BTreeSet::new();
     let mut width = None;
     let mut reaches_no_value = false;
     let mut narrow_import = false;
-    while let Some(definition) = definitions.pop() {
+    while let Some((definition, needs_wide_base)) = definitions.pop() {
         cancel.check()?;
         match definition {
-            Definition::Entry => reaches_no_value = true,
+            Definition::Entry => {
+                if needs_wide_base {
+                    return Ok(ReturnObservation::Unresolved);
+                }
+                reaches_no_value = true;
+            }
             Definition::Phi(join) => {
                 if layout.va(join) == layout.function.entry_va {
                     return Ok(ReturnObservation::Unresolved);
                 }
-                if joins.insert(join) {
+                if joins.insert((join, needs_wide_base)) {
                     // A predecessor with no SSA state is unreachable from the entry.
                     definitions.extend(
                         layout.predecessors[join]
                             .iter()
-                            .filter_map(|&predecessor| ssa.register_after(predecessor, Gpr::Rax)),
+                            .filter_map(|&predecessor| ssa.register_after(predecessor, Gpr::Rax))
+                            .map(|definition| (definition, needs_wide_base)),
                     );
                 }
             }
             Definition::Write(index) => {
-                if !writes.insert(index) {
+                if !visited_writes.insert((index, needs_wide_base)) {
                     continue;
                 }
+                writes.insert(index);
                 let instruction = &instructions[index];
                 let observed = match instruction.operation {
                     Operation::Call { .. } => match call_result_width(instruction.source.va) {
@@ -232,36 +385,16 @@ pub(crate) fn observed_result(
                             Some(width)
                         }
                         Some(CallResultWidth::Void) => {
+                            if needs_wide_base {
+                                return Ok(ReturnObservation::Unresolved);
+                            }
                             reaches_no_value = true;
                             continue;
                         }
-                        Some(CallResultWidth::Pending) => continue,
+                        Some(CallResultWidth::Pending) if !needs_wide_base => continue,
+                        Some(CallResultWidth::Pending) => return Ok(ReturnObservation::Unresolved),
                         None => None,
                     },
-                    Operation::SetCondition {
-                        destination:
-                            Location::Register {
-                                register:
-                                    Register {
-                                        parent: Gpr::Rax,
-                                        part: RegisterPart::Low8,
-                                    },
-                            },
-                        ..
-                    } => {
-                        // Compilers can clear EAX and then materialize a zero-extended boolean in AL.
-                        let low32 = Register {
-                            parent: Gpr::Rax,
-                            part: RegisterPart::Low32,
-                        };
-                        proven_constant(layout, ssa, index, low32).and_then(|(bits, source)| {
-                            if bits > u64::from(u8::MAX) {
-                                return None;
-                            }
-                            setup_writes.extend(layout.index(source.va));
-                            Some(Width::W32)
-                        })
-                    }
                     _ => written_register(&instruction.operation, Gpr::Rax)
                         .filter(|register| {
                             matches!(register.part, RegisterPart::Low32 | RegisterPart::Full64)
@@ -269,8 +402,24 @@ pub(crate) fn observed_result(
                         .map(|register| register.part.width()),
                 };
                 let Some(observed) = observed else {
+                    // An AL, AH or AX write keeps the rest of the accumulator.
+                    // Follow its input on every path to determine the full
+                    // return width, without treating entry bits as a result.
+                    if written_register(&instruction.operation, Gpr::Rax).is_some_and(|register| {
+                        matches!(
+                            register.part,
+                            RegisterPart::Low8 | RegisterPart::High8 | RegisterPart::Low16
+                        )
+                    }) && let Some(previous) = ssa.register(index, Gpr::Rax)
+                    {
+                        definitions.push((previous, true));
+                        continue;
+                    }
                     return Ok(ReturnObservation::Unresolved);
                 };
+                if needs_wide_base && !matches!(observed, Width::W32 | Width::W64) {
+                    return Ok(ReturnObservation::Unresolved);
+                }
                 // EAX writes clear the upper half. A narrow imported result
                 // only promises the returned low bits.
                 width = Some(if width == Some(Width::W64) {
@@ -287,7 +436,6 @@ pub(crate) fn observed_result(
     if reaches_no_value || width == Width::W64 && narrow_import {
         return Ok(ReturnObservation::Unresolved);
     }
-    writes.extend(setup_writes);
     Ok(ReturnObservation::Integer(ObservedResult {
         width,
         writes: writes
@@ -296,6 +444,73 @@ pub(crate) fn observed_result(
             .collect(),
         returns,
     }))
+}
+
+/// Check the accumulator lanes required by a narrow result on every path.
+/// Projection separately checks the operations and their other inputs.
+pub(crate) fn narrow_integer_result_defined(
+    layout: &Layout<'_>,
+    width: Width,
+    call_result_width: impl Fn(u64) -> Option<CallResultWidth>,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    let Some(entry) = layout.index(layout.function.entry_va) else {
+        return Ok(false);
+    };
+    let instructions = &layout.function.instructions;
+    let accumulator = RegSet::gpr(Gpr::Rax);
+    let required = RegSet::register(accumulator_halves(width).0);
+    let mut before = vec![None; instructions.len()];
+    before[entry] = Some(RegSet::EMPTY);
+    let mut work = VecDeque::from([entry]);
+    let mut saw_return = false;
+    while let Some(at) = work.pop_front() {
+        cancel.check()?;
+        let known = before[at].expect("queued instruction has a reaching state");
+        let instruction = &instructions[at];
+        let after = match &instruction.operation {
+            Operation::Return { .. } => {
+                if !known.contains(required) {
+                    return Ok(false);
+                }
+                saw_return = true;
+                continue;
+            }
+            Operation::Call { .. } => match call_result_width(instruction.source.va) {
+                Some(CallResultWidth::Local(width) | CallResultWidth::Imported(width)) => {
+                    RegSet::register(accumulator_halves(width).0)
+                }
+                _ => RegSet::EMPTY,
+            },
+            Operation::Branch {
+                target_va,
+                fallthrough_va,
+                ..
+            } if layout.index(*target_va).is_none() || layout.index(*fallthrough_va).is_none() => {
+                return Ok(false);
+            }
+            operation => {
+                let effect = liveness::effects(operation);
+                if effect.untracked || !known.contains(effect.uses.intersection(accumulator)) {
+                    known.difference(effect.defs)
+                } else {
+                    known.union(effect.kills.intersection(accumulator))
+                }
+            }
+        };
+        let successors = layout.successors(at);
+        if successors.is_empty() {
+            return Ok(false);
+        }
+        for &successor in successors {
+            let merged = before[successor].map_or(after, |prior| prior.intersection(after));
+            if before[successor] != Some(merged) {
+                before[successor] = Some(merged);
+                work.push_back(successor);
+            }
+        }
+    }
+    Ok(saw_return)
 }
 
 fn recover(
@@ -350,7 +565,10 @@ fn recover(
             continue;
         }
         let specialized = if caller_complete
-            && callee.leaf_proof.is_none()
+            && callee
+                .leaf_proof
+                .as_ref()
+                .is_none_or(|proof| proof.pointer_sizes.contains(&Some(0)))
             && !callee.closed_integer_summary
             && callee.observed_result.is_some()
         {
@@ -382,8 +600,48 @@ fn recover(
         } else {
             None
         };
-        let leaf_proof = callee.leaf_proof.as_ref().or(specialized.as_ref());
-        let closed = leaf_proof.is_some() || callee.closed_integer_summary;
+        // Keep the more precise caller-specific extent when one can be proved.
+        let projection_allowed = !tail || callee.projected_result.is_none();
+        let leaf_proof = specialized
+            .as_ref()
+            .or(callee.leaf_proof.as_ref())
+            .filter(|_| projection_allowed);
+        let constant = |parent| {
+            proven_constant(
+                layout,
+                ssa,
+                index,
+                Register {
+                    parent,
+                    part: RegisterPart::Full64,
+                },
+            )
+            .map(|(bits, _)| bits)
+        };
+        let byte_fill = if caller_complete
+            && matches!(
+                layout.function.instructions[index].operation,
+                Operation::Call { target: Target::Direct { va }, .. } if va == target_va
+            )
+            && (leaf_proof.is_some_and(|proof| {
+                proof.memory.writes
+                    && !proof.memory.reads
+                    && !proof.image_memory.observed()
+                    && proof.pointer_sizes == [Some(0), None, None, None]
+            }) || !callee.local.image.fill_thunks.is_empty()
+                && callee.stack_inputs.is_empty()
+                && callee
+                    .observed_result
+                    .as_ref()
+                    .is_some_and(|result| result.width == Width::W64))
+            && let (Some(value), Some(count)) = (constant(Gpr::Rdx), constant(Gpr::R8))
+        {
+            leaf::prove_byte_fill(&callee.local, value, count, cancel)?
+        } else {
+            None
+        };
+        let fixed_fill_summary = leaf_proof.is_none() && byte_fill.is_some();
+        let closed = leaf_proof.is_some() || callee.closed_integer_summary || fixed_fill_summary;
         let mut arguments = Vec::new();
         for (slot, parent) in leaf::ARGUMENT_REGISTERS.into_iter().enumerate() {
             let position = slot as u8 + 1;
@@ -414,32 +672,16 @@ fn recover(
                 }
                 let register = Register { parent, part };
                 let value = if caller_complete {
-                    value_origin(layout, ssa, index, register)
+                    call_input(caller_frame, layout, ssa, index, register, closed)
                 } else {
                     ValueOrigin::Unknown
                 };
-                match value {
-                    ValueOrigin::Forwarded => add_forwarded_use(caller_frame, register, source),
-                    ValueOrigin::ForwardedRegister { input, .. } => {
-                        add_forwarded_use(caller_frame, input, source);
-                    }
-                    ValueOrigin::Merged
-                        if closed && merged_entry_reaches(layout, ssa, index, register.parent) =>
-                    {
-                        record_forwarded_use(
-                            caller_frame,
-                            register,
-                            source,
-                            IncomingBits::Possible,
-                        );
-                    }
-                    _ => {}
-                }
                 let minimum_object_size = (part == RegisterPart::Full64)
-                    .then(|| match leaf_proof {
-                        Some(proof) => proof.pointer_sizes[slot],
-                        None if callee.closed_integer_summary => None,
-                        None => callee
+                    .then(|| match (parent, byte_fill, leaf_proof) {
+                        (Gpr::Rcx, Some(fill), _) => Some(u32::from(fill.count)),
+                        (_, _, Some(proof)) => proof.pointer_sizes[slot],
+                        (_, _, None) if callee.closed_integer_summary || fixed_fill_summary => None,
+                        (_, _, None) => callee
                             .local
                             .frame
                             .argument_layouts
@@ -461,7 +703,8 @@ fn recover(
                     relocatable_pointer: minimum_object_size.is_some()
                         && leaf_proof.is_some_and(|proof| proof.relocatable[slot]),
                     writes_before_read: minimum_object_size.is_some()
-                        && leaf_proof.is_some_and(|proof| proof.writes_before_read),
+                        && (parent == Gpr::Rcx && byte_fill.is_some()
+                            || leaf_proof.is_some_and(|proof| proof.writes_before_read)),
                     // The reader proves that private caller storage can move without
                     // changing the result. Call-site liveness still checks clobbers.
                     nul_terminated_unit: sentinel.map(|reader| reader.access.width),
@@ -496,12 +739,43 @@ fn recover(
             scalar_arguments,
             stack_arguments,
             observed_result: callee.observed_result.clone(),
+            projected_result: (caller_complete && !tail)
+                .then_some(callee.projected_result)
+                .flatten(),
+            byte_length_argument: leaf_proof
+                .filter(|_| caller_complete && !callee.closed_integer_summary)
+                .and_then(|proof| {
+                    proof
+                        .sentinels
+                        .iter()
+                        .position(|reader| reader.is_some_and(|reader| reader.returns_byte_length))
+                })
+                .map(|position| position as u8 + 1),
+            byte_result: leaf_proof
+                .filter(|_| caller_complete)
+                .and_then(|proof| proof.byte_result),
             observed_scalar_result: callee.scalar_result(),
-            closed_integer_leaf: caller_complete && leaf_proof.is_some(),
-            closed_integer_summary: caller_complete && callee.closed_integer_summary,
+            closed_integer_leaf: caller_complete
+                && leaf_proof.is_some()
+                && !callee.closed_integer_summary,
+            closed_integer_summary: caller_complete
+                && projection_allowed
+                && (callee.closed_integer_summary || fixed_fill_summary),
+            reads_incoming_volatile: !fixed_fill_summary && callee.reads_incoming_volatile,
             pointer_memory: leaf_proof
                 .map(|proof| proof.memory)
-                .filter(|memory| caller_complete && (memory.reads || memory.writes)),
+                .filter(|memory| caller_complete && (memory.reads || memory.writes))
+                .or(fixed_fill_summary.then_some(PointerMemory {
+                    reads: false,
+                    writes: true,
+                })),
+            tagged_output: leaf_proof
+                .filter(|_| caller_complete && !tail)
+                .and_then(|proof| proof.tagged_output.clone()),
+            byte_fill,
+            image_memory: leaf_proof
+                .map(|proof| proof.image_memory)
+                .filter(|memory| caller_complete && memory.observed()),
         });
     }
     caller_frame
@@ -577,6 +851,27 @@ pub(crate) fn proven_constant(
 ) -> Option<(u64, Source)> {
     const MAX_DEFINITIONS: usize = 16;
     constant_at(layout, ssa, at, read, MAX_DEFINITIONS)
+}
+
+pub(crate) fn constant_argument_index(
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    index: frame::IndexEvidence,
+) -> Option<u64> {
+    let at = layout.index(index.source.va)?;
+    if layout.function.instructions[at].source != index.source {
+        return None;
+    }
+    proven_constant(
+        layout,
+        ssa,
+        at,
+        Register {
+            parent: index.register,
+            part: RegisterPart::Full64,
+        },
+    )
+    .map(|(bits, _)| bits)
 }
 
 fn constant_at(
@@ -686,7 +981,7 @@ fn copied_input(
     None
 }
 
-fn definition_at_join(
+pub(super) fn definition_at_join(
     layout: &Layout<'_>,
     ssa: &Ssa,
     register: Gpr,
@@ -756,6 +1051,27 @@ fn joined_definition(
 
 pub(crate) fn add_forwarded_use(frame: &mut Analysis, register: Register, source: Source) {
     record_forwarded_use(frame, register, source, IncomingBits::All);
+}
+
+fn call_input(
+    frame: &mut Analysis,
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    at: usize,
+    register: Register,
+    closed: bool,
+) -> ValueOrigin {
+    let value = value_origin(layout, ssa, at, register);
+    let source = layout.function.instructions[at].source;
+    match value {
+        ValueOrigin::Forwarded => add_forwarded_use(frame, register, source),
+        ValueOrigin::ForwardedRegister { input, .. } => add_forwarded_use(frame, input, source),
+        ValueOrigin::Merged if closed && merged_entry_reaches(layout, ssa, at, register.parent) => {
+            record_forwarded_use(frame, register, source, IncomingBits::Possible);
+        }
+        _ => {}
+    }
+    value
 }
 
 fn record_forwarded_use(

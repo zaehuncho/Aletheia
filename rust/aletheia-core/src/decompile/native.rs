@@ -7,6 +7,7 @@
 use super::{CRefusal, DecompiledFunction, MappedSource, Renderer, ast, lower::Lowerer, render};
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::disasm;
+use crate::ir::calls::narrow_integer_result_defined;
 use crate::ir::calls::stack::Accesses;
 use crate::ir::flow::{Definition, Layout, Ssa, constant_written};
 use crate::ir::liveness::RegSet;
@@ -14,7 +15,7 @@ use crate::ir::simplify::{MbaChange, MbaOperand, MbaOperator, MbaReport};
 use crate::ir::*;
 use crate::pe::seh::Action;
 use crate::win32_api::{self, ImportCall, SymbolicArgument};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 #[cfg(test)]
 #[path = "../../../test-support/ast_constant_folding.rs"]
@@ -41,6 +42,21 @@ pub(crate) struct ImportSlots {
     pub(crate) slots: BTreeMap<u64, NamedImport>,
     /// File-backed import thunks and the IAT slots they read.
     pub(crate) thunks: BTreeMap<u64, (Source, u64)>,
+    pub(crate) forwarders: BTreeMap<u64, ImportForwarder>,
+    pub(crate) tail_wrappers: BTreeMap<u64, ImportTailWrapper>,
+}
+
+pub(crate) struct ImportForwarder {
+    pub(crate) rva: u32,
+    pub(crate) import: NamedImport,
+}
+
+/// A validated local C interface with ordinary ABI clobbers.
+pub(crate) struct ImportTailWrapper {
+    pub(crate) rva: u32,
+    pub(crate) confines_private_frame: bool,
+    pub(crate) result: RegisterPart,
+    pub(crate) parameters: Vec<RegisterPart>,
 }
 
 pub(crate) struct NamedImport {
@@ -57,6 +73,7 @@ pub(crate) struct ImageEvidence<'a> {
     pub(crate) strings: Option<&'a crate::ir::strings::Report>,
     pub(crate) track_operands: bool,
     pub(crate) narrow_integer_result: Option<Width>,
+    pub(crate) declared_signature: Option<&'a crate::ir::types::solve::DeclaredSignature>,
     pub(crate) member_types: Option<&'a crate::debug_types::Report>,
     pub(crate) prove_image_dispatch: bool,
     pub(crate) local_tail_transfers: Option<&'a BTreeMap<u64, u64>>,
@@ -64,6 +81,7 @@ pub(crate) struct ImageEvidence<'a> {
     pub(crate) import_tail_transfers: Option<&'a BTreeMap<u64, u64>>,
     pub(crate) stack_tail_dispatch: Option<&'a crate::switches::stack::tail::Proof>,
     pub(crate) callback_tail: Option<&'a crate::analysis::CallbackTail>,
+    pub(crate) cleanup_funclet: Option<crate::analysis::CleanupFunclet>,
     pub(crate) switch_call_image: Option<crate::switches::CallImage<'a>>,
 }
 
@@ -99,6 +117,23 @@ pub(crate) fn import_tail_targets(
         }
     }
     Ok(targets)
+}
+
+pub(crate) fn ordinary_import_slot(
+    layout: &Layout<'_>,
+    at: usize,
+    imports: &ImportSlots,
+) -> Option<(u64, Option<Source>)> {
+    if let Operation::Call {
+        target: Target::Direct { va },
+        ..
+    } = layout.function.instructions[at].operation
+        && layout.index(va).is_none()
+        && let Some(&(source, slot)) = imports.thunks.get(&va)
+    {
+        return Some((slot, Some(source)));
+    }
+    import_targets::at_call(layout, at).map(|target| (target.slot_va, None))
 }
 
 /// A frame-only view for existing C import proofs. The original lift
@@ -141,6 +176,7 @@ struct RenderInputs<'a> {
     include_ast: bool,
     track_operands: bool,
     narrow_integer_result: Option<Width>,
+    declared_signature: Option<&'a crate::ir::types::solve::DeclaredSignature>,
     member_types: Option<&'a crate::debug_types::Report>,
     prove_image_dispatch: bool,
     local_tail_transfers: Option<&'a BTreeMap<u64, u64>>,
@@ -148,6 +184,7 @@ struct RenderInputs<'a> {
     import_tail_transfers: Option<&'a BTreeMap<u64, u64>>,
     stack_tail_dispatch: Option<&'a crate::switches::stack::tail::Proof>,
     callback_tail: Option<&'a crate::analysis::CallbackTail>,
+    cleanup_funclet: Option<crate::analysis::CleanupFunclet>,
     switch_call_image: Option<crate::switches::CallImage<'a>>,
 }
 
@@ -175,6 +212,7 @@ pub(crate) fn render(
             include_ast: false,
             track_operands: false,
             narrow_integer_result: None,
+            declared_signature: None,
             member_types: None,
             prove_image_dispatch: false,
             local_tail_transfers: None,
@@ -182,6 +220,7 @@ pub(crate) fn render(
             import_tail_transfers: None,
             stack_tail_dispatch: None,
             callback_tail: None,
+            cleanup_funclet: None,
             switch_call_image: None,
             exception_ranges: None,
         },
@@ -216,6 +255,7 @@ pub(crate) fn render_with_imports(
             include_ast: matches!(renderer, Some(Renderer::Ast | Renderer::C)),
             track_operands: image.is_some_and(|image| image.track_operands),
             narrow_integer_result: image.and_then(|image| image.narrow_integer_result),
+            declared_signature: image.and_then(|image| image.declared_signature),
             member_types: image.and_then(|image| image.member_types),
             prove_image_dispatch: image.is_some_and(|image| image.prove_image_dispatch),
             local_tail_transfers: image.and_then(|image| image.local_tail_transfers),
@@ -223,6 +263,7 @@ pub(crate) fn render_with_imports(
             import_tail_transfers: image.and_then(|image| image.import_tail_transfers),
             stack_tail_dispatch: image.and_then(|image| image.stack_tail_dispatch),
             callback_tail: image.and_then(|image| image.callback_tail),
+            cleanup_funclet: image.and_then(|image| image.cleanup_funclet),
             switch_call_image: image.and_then(|image| image.switch_call_image),
         },
         cancel,
@@ -250,6 +291,7 @@ pub(crate) fn render_fixture_vm(
             include_ast: false,
             track_operands: false,
             narrow_integer_result: None,
+            declared_signature: None,
             member_types: None,
             prove_image_dispatch: false,
             local_tail_transfers: None,
@@ -259,6 +301,7 @@ pub(crate) fn render_fixture_vm(
             callback_tail: None,
             switch_call_image: None,
             exception_ranges: None,
+            cleanup_funclet: None,
         },
         cancel,
     )
@@ -326,15 +369,37 @@ fn render_with_inputs(
     let mut tail_arguments = BTreeMap::new();
     let mut tail_results = BTreeMap::new();
     if inputs.renderer != Renderer::Legacy && !frame.partial && !layout.overlapping {
-        for (&va, import) in &import_calls {
+        for (at, instruction) in function.instructions.iter().enumerate() {
             cancel.check()?;
-            let Some(signature) = render::c::imports::Signature::recover(import) else {
+            let va = instruction.source.va;
+            let (signature, tail) = if let Some(import) = import_calls.get(&va) {
+                let Some(signature) = render::c::imports::Signature::recover(import) else {
+                    continue;
+                };
+                (signature, import_targets::at_tail(&layout, at).is_some())
+            } else if inputs.renderer == Renderer::C
+                && let Operation::Call {
+                    target: Target::Direct { va: target },
+                    ..
+                } = instruction.operation
+                && let Some(signature) = inputs.imports.and_then(|imports| {
+                    imports
+                        .forwarders
+                        .get(&target)
+                        .and_then(|forwarder| {
+                            render::c::imports::Signature::forwarded(target, forwarder)
+                        })
+                        .or_else(|| {
+                            imports.tail_wrappers.get(&target).map(|wrapper| {
+                                render::c::imports::Signature::tail_wrapper(target, wrapper)
+                            })
+                        })
+                })
+            {
+                (signature, false)
+            } else {
                 continue;
             };
-            let Some(at) = layout.index(va) else {
-                continue;
-            };
-            let tail = import_targets::at_tail(&layout, at).is_some();
             if inputs.renderer != Renderer::C && !tail && signature.result.is_some() {
                 continue;
             }
@@ -353,7 +418,7 @@ fn render_with_inputs(
                 calls::add_forwarded_use(
                     import_frame.get_or_insert_with(|| frame.clone()),
                     forwarded,
-                    import.source,
+                    instruction.source,
                 );
             }
             if tail {
@@ -482,16 +547,48 @@ fn render_with_inputs(
     let result = calls::observed_result(&emitter.layout, &emitter.ssa, call_result_width, cancel)?;
     let mut unresolved_return = matches!(result, calls::ReturnObservation::Unresolved);
     let mut return_width = result.integer().map(|result| result.width);
-    if return_width.is_none()
-        && tail_results.is_empty()
+    let scoped_cleanup = inputs.cleanup_funclet.filter(|_| {
+        inputs.renderer == Renderer::C
+            && tail_results.is_empty()
+            && frame.scalar_result.is_none()
+            && matches!(frame.unwind, frame::UnwindReport::Matched { .. })
+            && !frame.partial
+            && !emitter.layout.overlapping
+            && function
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.operation, Operation::Return { stack_adjust: 0 }))
+    });
+    if scoped_cleanup.is_some() {
+        unresolved_return = false;
+        return_width = None;
+    }
+    if tail_results.is_empty()
         && frame.scalar_result.is_none()
         && let Some(width) = inputs.narrow_integer_result
     {
         let defined = !frame.partial
             && !emitter.layout.overlapping
-            && narrow_integer_result_defined(&emitter.layout, width, call_result_width, cancel)?;
-        return_width = defined.then_some(width);
-        unresolved_return = !defined;
+            && narrow_integer_result_defined(
+                &emitter.layout,
+                width,
+                |va| {
+                    call_result_width(va).or_else(|| {
+                        emitter
+                            .call_sites
+                            .get(&va)
+                            .and_then(|site| site.projected_result)
+                            .map(calls::CallResultWidth::Local)
+                    })
+                },
+                cancel,
+            )?;
+        if defined {
+            return_width = Some(width);
+            unresolved_return = false;
+        } else if return_width.is_none() {
+            unresolved_return = true;
+        }
     }
     let mut tail_widths = tail_results.values().copied();
     if let Some(width) = tail_widths.next()
@@ -655,7 +752,9 @@ fn render_with_inputs(
             let mut markers = render::c::Markers::with_capacity(edges.len());
             for &edge in edges {
                 cancel.check()?;
-                markers.insert(lower.edge_action(edge.from), edge);
+                if let Some(expr) = lower.edge_action(edge) {
+                    markers.insert(expr, edge);
+                }
             }
             Ok((lower.finish(&emitter.explicit, cancel)?, markers))
         };
@@ -693,7 +792,9 @@ fn render_with_inputs(
                 } else if !include_ast {
                     Err(CRefusal::ReportLimit)
                 } else {
-                    let cookie = if let Some(image) = inputs.image {
+                    let cookie = if scoped_cleanup.is_none()
+                        && let Some(image) = inputs.image
+                    {
                         cookie::prove(&emitter.layout, frame, image, cancel)?
                     } else {
                         None
@@ -710,8 +811,20 @@ fn render_with_inputs(
                     let attempt = project_c_ast(
                         protected.as_mut().unwrap_or(&mut lowered),
                         &emitter,
-                        (inputs.stack_states, frame, inputs.track_operands),
-                        (&import_signatures, cookie.as_ref()),
+                        (
+                            inputs.stack_states,
+                            frame,
+                            inputs.track_operands,
+                            scoped_cleanup.is_some(),
+                        ),
+                        (
+                            &import_signatures,
+                            cookie.as_ref(),
+                            inputs
+                                .declared_signature
+                                .and_then(|signature| signature.result)
+                                .map(|result| result.width),
+                        ),
                         variables,
                         |edges| lower_ast(parameters(frame), edges, result),
                         cancel,
@@ -735,6 +848,12 @@ fn render_with_inputs(
                 None
             };
             if let Some(c) = &c {
+                if let Some(cleanup) = scoped_cleanup {
+                    warnings.push(format!(
+                        "C preview uses the C++ cleanup interface from unwind action {:#x} in parent {:#x}.",
+                        cleanup.record_rva, cleanup.parent_rva
+                    ));
+                }
                 for (id, sites) in &c.folded_origins {
                     let origins = &mut lowered.exprs[id.0 as usize].origins;
                     for &va in sites {
@@ -824,6 +943,15 @@ fn render_with_inputs(
                     }
                 }
             }
+            recover_types(
+                &mut lowered,
+                &emitter,
+                frame,
+                &import_calls,
+                inputs.declared_signature,
+                (include_ast, c.is_some()),
+                cancel,
+            )?;
             let invert_evidence = |va| {
                 emitter
                     .layout
@@ -890,6 +1018,24 @@ fn render_with_inputs(
     } else {
         Vec::new()
     };
+    let (hash_loops, crc_loops, murmur_loops, memory_loops) = if dialect.is_some() {
+        (
+            super::idioms::hash::recognize(&emitter.layout, cancel)?
+                .into_iter()
+                .collect(),
+            super::idioms::crc::recognize(&emitter.layout, cancel)?
+                .into_iter()
+                .collect(),
+            super::idioms::murmur::recognize(&emitter.layout, cancel)?
+                .into_iter()
+                .collect(),
+            super::idioms::memory::recognize(&emitter.layout, cancel)?
+                .into_iter()
+                .collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
     let result = DecompiledFunction {
         name: name.into(),
         source: source.text,
@@ -915,6 +1061,10 @@ fn render_with_inputs(
         } else {
             Vec::new()
         },
+        hash_loops,
+        crc_loops,
+        murmur_loops,
+        memory_loops,
         ast,
         tokens,
         dialect,
@@ -922,80 +1072,19 @@ fn render_with_inputs(
     Ok((result, c_refusal))
 }
 
-/// Check the accumulator lanes required by a declared return on every path.
-/// Projection separately checks the operations and their other inputs.
-fn narrow_integer_result_defined(
-    layout: &Layout<'_>,
-    width: Width,
-    call_result_width: impl Fn(u64) -> Option<calls::CallResultWidth>,
-    cancel: Cancellation<'_>,
-) -> Result<bool, Cancelled> {
-    let Some(entry) = layout.index(layout.function.entry_va) else {
-        return Ok(false);
-    };
-    let instructions = &layout.function.instructions;
-    let accumulator = RegSet::gpr(Gpr::Rax);
-    let required = RegSet::register(accumulator_halves(width).0);
-    let mut before = vec![None; instructions.len()];
-    before[entry] = Some(RegSet::EMPTY);
-    let mut work = VecDeque::from([entry]);
-    let mut saw_return = false;
-    while let Some(at) = work.pop_front() {
-        cancel.check()?;
-        let known = before[at].expect("queued instruction has a reaching state");
-        let instruction = &instructions[at];
-        let after = match &instruction.operation {
-            Operation::Return { .. } => {
-                if !known.contains(required) {
-                    return Ok(false);
-                }
-                saw_return = true;
-                continue;
-            }
-            Operation::Call { .. } => match call_result_width(instruction.source.va) {
-                Some(
-                    calls::CallResultWidth::Local(width) | calls::CallResultWidth::Imported(width),
-                ) => RegSet::register(accumulator_halves(width).0),
-                _ => RegSet::EMPTY,
-            },
-            Operation::Branch {
-                target_va,
-                fallthrough_va,
-                ..
-            } if layout.index(*target_va).is_none() || layout.index(*fallthrough_va).is_none() => {
-                return Ok(false);
-            }
-            operation => {
-                let effect = crate::ir::liveness::effects(operation);
-                if effect.untracked || !known.contains(effect.uses.intersection(accumulator)) {
-                    known.difference(effect.defs)
-                } else {
-                    known.union(effect.kills.intersection(accumulator))
-                }
-            }
-        };
-        let successors = layout.successors(at);
-        if successors.is_empty() {
-            return Ok(false);
-        }
-        for &successor in successors {
-            let merged = before[successor].map_or(after, |prior| prior.intersection(after));
-            if before[successor] != Some(merged) {
-                before[successor] = Some(merged);
-                work.push_back(successor);
-            }
-        }
-    }
-    Ok(saw_return)
-}
-
 fn project_c_ast(
     ast: &mut ast::FunctionAst,
     emitter: &Emitter<'_>,
-    (stack_states, frame, track_operands): (&[frame::StackState], &frame::Analysis, bool),
-    (import_signatures, cookie): (
+    (stack_states, frame, track_operands, cleanup): (
+        &[frame::StackState],
+        &frame::Analysis,
+        bool,
+        bool,
+    ),
+    (import_signatures, cookie, declared_result): (
         &BTreeMap<u64, render::c::imports::Signature>,
         Option<&cookie::Proof>,
+        Option<Width>,
     ),
     native_variables: usize,
     lower_marked: impl FnOnce(
@@ -1055,14 +1144,26 @@ fn project_c_ast(
     } else {
         Vec::new()
     };
-    let tables = render::c::TableSwitches::collect(layout, ssa, cancel)?;
+    let original_tables = render::c::TableSwitches::collect(layout, ssa, None, cancel)?;
     let tail_stack = tail_stack_parameters(tail_arguments, import_signatures, frame);
-    let stack = render::c::StackEvidence {
+    let mut stack = render::c::StackEvidence {
         states: stack_states,
         frame_register: frame.unwind.stack_base_register(),
+        unwind: &frame.unwind,
         slots: stack_slots,
         indexed: &frame.indexed_stack_accesses,
         arguments: &arguments,
+        scalar_arguments: std::array::from_fn(|slot| {
+            let position = (slot + 1) as u8;
+            if frame
+                .arguments
+                .iter()
+                .any(|argument| argument.position == position)
+            {
+                return None;
+            }
+            frame::confirmed_scalar_argument(frame, position).map(|argument| argument.width)
+        }),
         calls: &frame.call_sites,
         imports: emitter.import_calls,
         import_signatures,
@@ -1071,9 +1172,28 @@ fn project_c_ast(
         image: emitter.image,
         probe,
         scaffolding: cookie_sources,
-        tables: &tables,
+        tables: &original_tables,
         track_operands,
+        cleanup,
+        declared_result,
     };
+    // Call-independent tables take the existing path. Reuse the exact
+    // call contracts from the C plan when opaque call barriers keep a
+    // recovered table's setup live.
+    let call_proof = original_tables
+        .needs_call_proof(layout, !tail_arguments.is_empty())
+        .then(|| render::c::Plan::collect_calls(layout, ssa, &stack, cancel))
+        .transpose()?;
+    let refined_tables = match &call_proof {
+        Some(Ok(calls)) => {
+            let tables = render::c::TableSwitches::collect(layout, ssa, Some(calls), cancel)?;
+            tables.extends(&original_tables).then_some(tables)
+        }
+        _ => None,
+    };
+    let tables = refined_tables.as_ref().unwrap_or(&original_tables);
+    stack.tables = tables;
+
     // Keep the Evidence AST intact until the extended C signature has passed
     // both the stack proof and projection.
     let needs_placeholders = ast
@@ -1119,21 +1239,12 @@ fn project_c_ast(
         Some(candidate)
     };
     let base = augmented.as_ref().unwrap_or(&*ast);
-    let plan = match render::c::Plan::prepare(base, layout, ssa, &stack, cancel)? {
+    let plan = match render::c::Plan::prepare(base, layout, ssa, &stack, call_proof, cancel)? {
         Ok(plan) => plan,
         Err(reason) => return Ok(Err(reason)),
     };
-    let (projection, candidate) = if plan.copies.markers.is_empty() {
-        let projection = render::c::Projection::build(
-            base,
-            layout,
-            ssa,
-            &plan,
-            &render::c::Markers::new(),
-            &stack,
-            cancel,
-        )?;
-        (projection, augmented)
+    let (candidate, markers) = if plan.copies.markers.is_empty() {
+        (augmented, render::c::Markers::new())
     } else {
         let (mut candidate, markers) = lower_marked(&plan.copies.markers)?;
         // Structuring can remove transfers from the display, so lower again with
@@ -1158,32 +1269,61 @@ fn project_c_ast(
         if !render::fits_json_budget(&candidate, cancel)? {
             return Ok(Err(CRefusal::ReportLimit));
         }
+        (Some(candidate), markers)
+    };
+    let project = |mut candidate: Option<ast::FunctionAst>| {
+        let body = candidate.as_ref().unwrap_or(&*ast);
         let projection =
-            render::c::Projection::build(&candidate, layout, ssa, &plan, &markers, &stack, cancel)?;
-        (projection, Some(candidate))
-    };
-    let projection = match projection {
-        Ok(projection) => projection,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let candidate = if projection.has_idioms() {
-        let mut candidate = candidate.unwrap_or_else(|| ast.clone());
-        projection.attach_idioms(&mut candidate, cancel)?;
-        let violations = ast::check::validate_with_limits(
-            &candidate,
-            Some(original),
-            ast::check::Limits::default(),
-            cancel,
-        )?;
-        if !violations.is_empty() {
-            return Ok(Err(CRefusal::InvalidAst));
+            match render::c::Projection::build(body, layout, ssa, &plan, &markers, &stack, cancel)?
+            {
+                Ok(projection) => projection,
+                Err(reason) => return Ok(Err(reason)),
+            };
+        if projection.has_idioms() {
+            let candidate = candidate.get_or_insert_with(|| ast.clone());
+            projection.attach_idioms(candidate, cancel)?;
+            let violations = ast::check::validate_with_limits(
+                candidate,
+                Some(original),
+                ast::check::Limits::default(),
+                cancel,
+            )?;
+            if !violations.is_empty() {
+                return Ok(Err(CRefusal::InvalidAst));
+            }
+            if !render::fits_json_budget(candidate, cancel)? {
+                return Ok(Err(CRefusal::ReportLimit));
+            }
         }
-        if !render::fits_json_budget(&candidate, cancel)? {
-            return Ok(Err(CRefusal::ReportLimit));
+        Ok::<_, Cancelled>(Ok((projection, candidate)))
+    };
+    let base = candidate.as_ref().unwrap_or(&*ast);
+    let mut structured_projection = None;
+    if !tail_arguments.is_empty() && base.metrics.gotos != 0 {
+        // Keep the original projection available if the structured tree
+        // crosses a node, source-mapping, or C projection limit.
+        let mut structured = base.clone();
+        if super::structure::finish_c_tail_conditionals(&mut structured, layout, cancel)?
+            && ast::check::validate_with_limits(
+                &structured,
+                Some(original),
+                ast::check::Limits::default(),
+                cancel,
+            )?
+            .is_empty()
+            && render::fits_json_budget(&structured, cancel)?
+            && let Ok(projection) = project(Some(structured))?
+        {
+            structured_projection = Some(projection);
         }
-        Some(candidate)
+    }
+    let (projection, candidate) = if let Some(projection) = structured_projection {
+        projection
     } else {
-        candidate
+        match project(candidate)? {
+            Ok(projection) => projection,
+            Err(reason) => return Ok(Err(reason)),
+        }
     };
     if ast.signature.unresolved_result {
         return Ok(Err(CRefusal::UnresolvedReturn));
@@ -1313,6 +1453,102 @@ fn extend_c_signature(
     true
 }
 
+fn recover_types(
+    ast: &mut ast::FunctionAst,
+    emitter: &Emitter<'_>,
+    frame: &frame::Analysis,
+    imports: &BTreeMap<u64, ImportCall>,
+    declared: Option<&crate::ir::types::solve::DeclaredSignature>,
+    (include_ast, c_preview): (bool, bool),
+    cancel: Cancellation<'_>,
+) -> Result<(), Cancelled> {
+    use crate::ir::types::{facts_with_flow, solve};
+    let layout = &emitter.layout;
+    if frame.partial || layout.overlapping {
+        return Ok(());
+    }
+    let types = if c_preview && imports.is_empty() && declared.is_none() {
+        solve::Types::default()
+    } else {
+        let report = facts_with_flow(layout, &emitter.ssa, frame, cancel);
+        solve::recover(&report, layout, &emitter.ssa, imports, declared, cancel)?
+    };
+    let narrow = ast
+        .register_flow
+        .as_ref()
+        .map(|flow| solve::low32_locals(layout, flow, ast.variables.len(), cancel))
+        .transpose()?;
+    let mut changes = Vec::new();
+    for (index, variable) in ast.variables.iter_mut().enumerate() {
+        cancel.check()?;
+        let Some(anchor) = variable.anchor else {
+            continue;
+        };
+        let (width, ty) = match anchor {
+            ast::VarAnchor::Argument { position } => {
+                let Some(width) = variable.width else {
+                    continue;
+                };
+                if variable.ty.as_ref().and_then(|ty| ty.display.as_deref())
+                    != solve::ValueType::Unsigned.spelling(width)
+                {
+                    continue;
+                }
+                let typed = position.checked_sub(1).and_then(|position| {
+                    let value = declared?.parameters.get(usize::from(position))?.as_ref()?;
+                    (width == value.width).then_some(value.ty)
+                });
+                (
+                    width,
+                    typed.or_else(|| types.get(anchor.into(), width, !c_preview)),
+                )
+            }
+            ast::VarAnchor::Register { .. }
+                if variable.ty.is_none() && narrow.as_ref().is_some_and(|narrow| narrow[index]) =>
+            {
+                // The variable's architectural width stays 64. Only its
+                // zero-extended C storage and presentation use 32 bits.
+                (Width::W32, Some(solve::ValueType::Unsigned))
+            }
+            _ => continue,
+        };
+        if let Some(ty) = ty.and_then(|ty| ty.spelling(width))
+            && variable.ty.as_ref().and_then(|ty| ty.display.as_deref()) != Some(ty)
+        {
+            let old = variable.ty.replace(super::lower::display_type(ty.into()));
+            changes.push((index, old));
+        }
+    }
+    let mut old_result = None;
+    if let Some(width) = ast.signature.integer_result
+        && declared
+            .and_then(|declared| declared.result)
+            .filter(|value| value.width == width)
+            .map(|value| value.ty)
+            .or_else(|| types.result(width, !c_preview))
+            == Some(solve::ValueType::Signed)
+        && let Some(spelling) = solve::ValueType::Signed.spelling(width)
+    {
+        old_result = Some(
+            ast.signature
+                .result
+                .replace(super::lower::display_type(spelling.into())),
+        );
+    }
+    if include_ast
+        && (!changes.is_empty() || old_result.is_some())
+        && !render::fits_json_budget(ast, cancel)?
+    {
+        for (index, old) in changes {
+            ast.variables[index].ty = old;
+        }
+        if let Some(old) = old_result {
+            ast.signature.result = old;
+        }
+    }
+    Ok(())
+}
+
 fn attach_register_flow(
     ast: &mut ast::FunctionAst,
     layout: &Layout<'_>,
@@ -1429,26 +1665,18 @@ fn inspect_import_calls(
     .transpose()?;
     for (index, instruction) in layout.function.instructions.iter().enumerate() {
         cancel.check()?;
-        let thunk = match instruction.operation {
-            Operation::Call {
-                target: Target::Direct { va },
-                ..
-            } if layout.index(va).is_none() => imports.thunks.get(&va),
-            _ => None,
-        };
-        let (slot_va, tail) = if let Some(&(_, slot_va)) = thunk {
-            (slot_va, false)
-        } else if let Some(target) = import_targets::at_call(layout, index) {
-            (target.slot_va, false)
-        } else if inputs.renderer != Renderer::Legacy
-            && can_prove_values
-            && inputs.stack_states.get(index).and_then(|state| state.rsp) == Some(0)
-            && let Some(target) = import_targets::at_tail(layout, index)
-        {
-            (target.slot_va, true)
-        } else {
-            continue;
-        };
+        let (slot_va, thunk, tail) =
+            if let Some((slot_va, thunk)) = ordinary_import_slot(layout, index, imports) {
+                (slot_va, thunk, false)
+            } else if inputs.renderer != Renderer::Legacy
+                && can_prove_values
+                && inputs.stack_states.get(index).and_then(|state| state.rsp) == Some(0)
+                && let Some(target) = import_targets::at_tail(layout, index)
+            {
+                (target.slot_va, None, true)
+            } else {
+                continue;
+            };
         let Some(NamedImport {
             library,
             symbol,
@@ -1527,7 +1755,7 @@ fn inspect_import_calls(
             ImportCall {
                 source: instruction.source,
                 slot_va,
-                thunk: thunk.map(|&(source, _)| source),
+                thunk,
                 library: library.clone(),
                 symbol: symbol.clone(),
                 prototype: prototype.clone(),
@@ -2324,21 +2552,24 @@ impl Emitter<'_> {
                     mnemonic,
                     direct_target,
                 } => {
+                    let asm = self.asm_text(va, mnemonic, *direct_target);
                     lower.push(
                         StmtKind::Asm {
                             va,
-                            evidence: Some(self.asm_text(va, mnemonic, *direct_target)),
+                            evidence: Some(asm),
                         },
                         va,
                         Role::Evidence,
                     );
-                    let id = lower.unresolved(
-                        UnresolvedKind::UnsupportedEffect,
-                        va,
-                        Some("unresolved_continuation();".into()),
-                        origin,
-                    );
-                    lower.append(id);
+                    if !self.is_trap(va) {
+                        let id = lower.unresolved(
+                            UnresolvedKind::UnsupportedEffect,
+                            va,
+                            Some("unresolved_continuation();".into()),
+                            origin,
+                        );
+                        lower.append(id);
+                    }
                 }
                 _ => {
                     let main = self.emit_effects(&mut scratch, index, 0, return_width);
@@ -2697,6 +2928,12 @@ impl Emitter<'_> {
             return None;
         }
         let instruction = &self.layout.function.instructions[definition];
+        if branch == definition + 1
+            && let Some(register) = shift_zero_branch_register(&self.layout, definition)
+            && self.ssa.register(branch, register.parent) == Some(Definition::Write(definition))
+        {
+            return zero_result_predicate(instruction.source, register, condition, false);
+        }
         if let Some((predicate, register)) = result_predicate(instruction, condition) {
             return (self.ssa.register(branch, register.parent)
                 == Some(Definition::Write(definition)))
@@ -2823,7 +3060,9 @@ pub(super) fn comparison_predicate(
     condition: Condition,
 ) -> Option<ast::BranchPredicate> {
     use ast::{CompareOperator, PredicateOperation};
-    if let Operation::BitScanForward { source, .. } = instruction.operation {
+    if let Operation::BitScanForward { source, .. } | Operation::BitScanReverse { source, .. } =
+        instruction.operation
+    {
         return Some(ast::BranchPredicate {
             source: instruction.source,
             left: Value::Read { location: source },
@@ -2893,7 +3132,7 @@ fn result_predicate(
     condition: Condition,
 ) -> Option<(ast::BranchPredicate, Register)> {
     let Operation::Update {
-        destination: location @ Location::Register { register },
+        destination: Location::Register { register },
         operator,
         flags,
         ..
@@ -2909,21 +3148,73 @@ fn result_predicate(
         (Alu::And | Alu::Or | Alu::Xor, FlagEffects::Logical) => true,
         _ => return None,
     };
-    let (comparison, signed) = zero_comparison(condition, logical)?;
     Some((
-        ast::BranchPredicate {
-            source: instruction.source,
-            left: Value::Read { location },
-            right: Value::Immediate {
-                width: register.part.width(),
-                bits: 0,
-            },
-            operation: ast::PredicateOperation::Result,
-            comparison,
-            signed,
-        },
+        zero_result_predicate(instruction.source, register, condition, logical)?,
         register,
     ))
+}
+
+/// A supported immediate shift defines ZF from the written result. Require a single,
+/// immediately following consumer so C variable coalescing cannot change it.
+pub(in crate::decompile) fn shift_zero_branch_register(
+    layout: &Layout<'_>,
+    at: usize,
+) -> Option<Register> {
+    let shift = layout.function.instructions.get(at)?;
+    let register = match shift.operation {
+        Operation::Shift {
+            destination: Location::Register { register },
+            operator: Shift::RightArithmetic,
+            count: ShiftCount::Immediate(1),
+        } if matches!(register.part, RegisterPart::Low32 | RegisterPart::Full64) => register,
+        Operation::DoubleShift {
+            destination: destination @ Location::Register { register },
+            source,
+            count: count @ ShiftCount::Immediate(distance),
+            ..
+        } if count.valid_double_shift(destination, source)
+            && (1..=register.part.width().bits()).contains(&u32::from(distance)) =>
+        {
+            register
+        }
+        _ => return None,
+    };
+    if register.parent == Gpr::Rsp {
+        return None;
+    }
+    let branch = layout.function.instructions.get(at + 1)?;
+    (Some(branch.source.va) == shift.source.next_va()
+        && layout.has_incoming(at + 1, &[at])
+        && matches!(
+            branch.operation,
+            Operation::Branch {
+                condition: Condition::Equal | Condition::NotEqual,
+                ..
+            }
+        ))
+    .then_some(register)
+}
+
+fn zero_result_predicate(
+    source: Source,
+    register: Register,
+    condition: Condition,
+    logical: bool,
+) -> Option<ast::BranchPredicate> {
+    let (comparison, signed) = zero_comparison(condition, logical)?;
+    Some(ast::BranchPredicate {
+        source,
+        left: Value::Read {
+            location: Location::Register { register },
+        },
+        right: Value::Immediate {
+            width: register.part.width(),
+            bits: 0,
+        },
+        operation: ast::PredicateOperation::Result,
+        comparison,
+        signed,
+    })
 }
 
 fn zero_comparison(condition: Condition, logical: bool) -> Option<(ast::CompareOperator, bool)> {
@@ -3609,6 +3900,13 @@ impl Emitter<'_> {
         }
     }
 
+    fn is_trap(&self, va: u64) -> bool {
+        self.layout
+            .function
+            .call_effect(va)
+            .is_some_and(|effect| effect.kind == CallEffectKind::Terminator)
+    }
+
     fn asm_text(&self, va: u64, mnemonic: &str, direct_target: Option<u64>) -> String {
         let original = self
             .original
@@ -3622,7 +3920,12 @@ impl Emitter<'_> {
         let target = direct_target.map_or_else(String::new, |address| {
             format!("; observed target {address:#x}")
         });
-        format!("__asm({assembly:?}); /* effects and continuation unresolved{target} */")
+        let effect = if self.is_trap(va) {
+            "trap terminates this path"
+        } else {
+            "effects and continuation unresolved"
+        };
+        format!("__asm({assembly:?}); /* {effect}{target} */")
     }
 
     /// Emit the instruction's lines and return its primary line. Recovered
@@ -4508,12 +4811,24 @@ impl Emitter<'_> {
             Operation::BitScanForward {
                 destination,
                 source,
-            } => format!(
-                "{} = bsf{}({}, &flags); /* destination undefined on zero */",
-                register_name(destination),
-                destination.part.width().bits(),
-                read(Value::Read { location: source }),
-            ),
+            }
+            | Operation::BitScanReverse {
+                destination,
+                source,
+            } => {
+                let mnemonic = if matches!(instruction.operation, Operation::BitScanReverse { .. })
+                {
+                    "bsr"
+                } else {
+                    "bsf"
+                };
+                format!(
+                    "{} = {mnemonic}{}({}, &flags); /* destination undefined on zero */",
+                    register_name(destination),
+                    destination.part.width().bits(),
+                    read(Value::Read { location: source }),
+                )
+            }
             Operation::BitComplement { destination, bit }
             | Operation::BitReset { destination, bit }
             | Operation::BitSet { destination, bit } => format!(
@@ -4563,13 +4878,7 @@ impl Emitter<'_> {
                 operator,
                 count,
             } => {
-                let name = match operator {
-                    Shift::Left => "shl",
-                    Shift::RightLogical => "shr",
-                    Shift::RightArithmetic => "sar",
-                    Shift::RotateLeft => "rol",
-                    Shift::RotateRight => "ror",
-                };
+                let name = operator.mnemonic();
                 let count = match count {
                     ShiftCount::Immediate(count) => count.to_string(),
                     ShiftCount::Cl => read(Value::Read {
@@ -4587,6 +4896,84 @@ impl Emitter<'_> {
                     })
                 )
             }
+            Operation::FlaglessShift {
+                destination,
+                source,
+                operator,
+                count,
+            } => format!(
+                "{} = {}x{}({}, {});",
+                register_name(destination),
+                operator.mnemonic(),
+                destination.part.width().bits(),
+                read(Value::Read { location: source }),
+                register_name(count)
+            ),
+            Operation::DoubleShift {
+                destination,
+                source,
+                direction,
+                count,
+            } => {
+                let name = direction.mnemonic();
+                let bits = destination.width().bits();
+                let count = match count {
+                    ShiftCount::Immediate(count) => count.to_string(),
+                    ShiftCount::Cl => read(Value::Read {
+                        location: Location::Register {
+                            register: ShiftCount::REGISTER,
+                        },
+                    }),
+                };
+                format!(
+                    "{} = {name}{bits}({}, {}, {count}, &flags);",
+                    loc(destination),
+                    read(Value::Read {
+                        location: destination
+                    }),
+                    read(Value::Read {
+                        location: Location::Register { register: source }
+                    }),
+                )
+            }
+            Operation::CarryRotate {
+                destination,
+                direction,
+                count,
+            } => {
+                let count = match count {
+                    ShiftCount::Immediate(count) => count.to_string(),
+                    ShiftCount::Cl => read(Value::Read {
+                        location: Location::Register {
+                            register: ShiftCount::REGISTER,
+                        },
+                    }),
+                };
+                format!(
+                    "{} = {}{}({}, {count}, &flags);",
+                    loc(destination),
+                    direction.mnemonic(),
+                    destination.width().bits(),
+                    read(Value::Read {
+                        location: destination
+                    })
+                )
+            }
+            Operation::CarryControl { control } => match control {
+                CarryControl::Clear => "flags.CF = 0;".into(),
+                CarryControl::Set => "flags.CF = 1;".into(),
+                CarryControl::Complement => "flags.CF = !flags.CF;".into(),
+            },
+            Operation::FlaglessRotateRight {
+                destination,
+                source,
+                count,
+            } => format!(
+                "{} = rorx{}({}, {count});",
+                register_name(destination),
+                destination.part.width().bits(),
+                read(Value::Read { location: source })
+            ),
             Operation::Push { source } => format!("push({});", register_name(source)),
             Operation::Pop { destination } => format!("{} = pop();", register_name(destination)),
             Operation::Call {
@@ -4690,7 +5077,7 @@ impl Emitter<'_> {
                 );
             }
         }
-        if matches!(instruction.operation, Operation::Unknown { .. }) {
+        if matches!(instruction.operation, Operation::Unknown { .. }) && !self.is_trap(va) {
             output.control_flow.unresolved_transfers += 1;
             line(output, indent, "unresolved_continuation();", None);
         }
@@ -6043,6 +6430,185 @@ pub(super) mod tests {
             "{}",
             view.source
         );
+    }
+
+    #[test]
+    fn c_keeps_the_index_sampled_by_a_private_stack_lea() {
+        let code = [
+            0x48, 0x83, 0xec, 32, // sub rsp, 32
+            0x48, 0xc7, 0x04, 0x24, 0x11, 0, 0, 0, // mov qword [rsp], 17
+            0x48, 0xc7, 0x44, 0x24, 8, 0x23, 0, 0, 0, // mov qword [rsp+8], 35
+            0x83, 0xe1, 1, // and ecx, 1
+            0x48, 0x8d, 0x14, 0x24, // lea rdx, [rsp]
+            0x48, 0x8d, 0x14, 0xca, // lea rdx, [rdx+rcx*8]
+            0x48, 0xc7, 0xc1, 0xff, 0xff, 0xff, 0xff, // mov rcx, -1
+            0x48, 0x8b, 0x02, // mov rax, [rdx]
+            0x48, 0x83, 0xc0, 3, // add rax, 3
+            0x48, 0x89, 0x02, // mov [rdx], rax
+            0x48, 0x8b, 0x44, 0x24, 8, // mov rax, [rsp+8]
+            0x48, 0x83, 0xc4, 32, 0xc3, // add rsp, 32; ret
+        ];
+        let c = render_c_code(&code);
+        assert_eq!(c.dialect, Some(render::Dialect::C), "{}", c.source);
+        assert!(c.source.contains("uint8_t local_20[16];"), "{}", c.source);
+        replay_returning_bytes(&code, &c, seeded_machine);
+
+        let mut returning_pointer = code;
+        returning_pointer[49..54].copy_from_slice(&[0x48, 0x89, 0xd0, 0x90, 0x90]);
+        let mut spilling_pointer = code;
+        spilling_pointer[48] = 0x12; // mov [rdx], rdx
+        for escape in [returning_pointer, spilling_pointer] {
+            let view = render_c_code(&escape);
+            assert_eq!(
+                view.dialect,
+                Some(render::Dialect::Evidence),
+                "{}",
+                view.source
+            );
+        }
+    }
+
+    #[test]
+    fn c_lowers_bounded_private_repeat_fills() {
+        let entry = [0x57, 0x48, 0x83, 0xec, 64]; // push rdi; sub rsp, 64
+        let destination = [0x48, 0x8d, 0x7c, 0x24, 32]; // lea rdi, [rsp+32]
+        let byte = [0xb8, 0xab, 0, 0, 0]; // mov eax, 0xab
+        let count = [0xb9, 11, 0, 0, 0]; // mov ecx, 11
+        let fill = [0xf3, 0xaa]; // rep stosb
+        let branches = [
+            0x85, 0xd2, 0x74, 7, // test edx, edx; jz first
+            0x0f, 0xb6, 0x44, 0x24, 42, // movzx eax, byte [rsp+42]
+            0xeb, 5, // jmp exit
+            0x0f, 0xb6, 0x44, 0x24, 32, // first: movzx eax, byte [rsp+32]
+        ];
+        let exit = [0x48, 0x83, 0xc4, 64, 0x5f, 0xc3]; // add rsp, 64; pop rdi; ret
+        let assemble =
+            |direction: &[u8], destination: &[u8], count: &[u8], before: &[u8], after: &[u8]| {
+                [
+                    &entry[..],
+                    direction,
+                    destination,
+                    &byte,
+                    count,
+                    before,
+                    &fill,
+                    after,
+                    &exit,
+                ]
+                .concat()
+            };
+        for direction in [&[][..], &[0xfc][..]] {
+            // no flag write or explicit CLD
+            let code = assemble(direction, &destination, &count, &[], &branches);
+            let view = render_c_code(&code);
+            assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+            assert!(
+                view.source.contains("0xababababababababULL"),
+                "{}",
+                view.source
+            );
+            assert!(
+                view.source
+                    .contains("store_u8((uint64_t)(&local_28[10]), 0xabU)"),
+                "{}",
+                view.source
+            );
+            replay_returning_bytes(&code, &view, |seed| {
+                let mut machine = seeded_machine(seed);
+                machine.set_direction_flag(false);
+                machine.set_register(Gpr::Rdx, u64::from(seed % 2));
+                machine
+            });
+        }
+
+        let skipped_clear = [0x85, 0xd2, 0x74, 1, 0xfc]; // test edx, edx; jz setup; cld
+        let overlaps_save = [0x48, 0x8d, 0x7c, 0x24, 56]; // lea rdi, [rsp+56]
+        let skip_fill = [0x85, 0xd2, 0x74, 2]; // test edx, edx; jz after the fill
+        let read_past_end = [0x0f, 0xb6, 0x44, 0x24, 43]; // movzx eax, byte [rsp+43]
+        let live_destination = [0x0f, 0xb6, 0x47, 0xff]; // movzx eax, byte [rdi-1]
+        for code in [
+            assemble(&[0xfd], &destination, &count, &[], &branches), // STD
+            assemble(&skipped_clear, &destination, &count, &[], &branches),
+            assemble(&[], &destination, &[], &[], &branches), // unproved RCX
+            assemble(&[], &overlaps_save, &count, &[], &branches),
+            assemble(&[], &destination, &count, &skip_fill, &branches),
+            assemble(&[], &destination, &count, &[], &read_past_end),
+            assemble(&[], &destination, &count, &[], &live_destination),
+        ] {
+            let view = render_c_code(&code);
+            assert_eq!(
+                view.dialect,
+                Some(render::Dialect::Evidence),
+                "{}",
+                view.source
+            );
+        }
+    }
+
+    #[test]
+    fn c_preserves_only_proven_private_xmm_zero_stores() {
+        let stack = |size, initialize: &[u8], store: &[u8], load: &[u8]| {
+            [
+                &[0x48, 0x83, 0xec, size][..], // sub rsp, size
+                initialize,
+                store,
+                load,
+                &[0x48, 0x83, 0xc4, size, 0xc3], // add rsp, size; ret
+            ]
+            .concat()
+        };
+        let zero = [0x0f, 0x57, 0xc9]; // xorps xmm1, xmm1
+        let unaligned = [0x0f, 0x11, 0x0c, 0x24]; // movups [rsp], xmm1
+        let aligned = [0x0f, 0x29, 0x0c, 0x24]; // movaps [rsp], xmm1
+        let last_bytes = [0x8b, 0x44, 0x24, 12]; // mov eax, [rsp+12]
+        for store in [unaligned, aligned] {
+            let code = stack(24, &zero, &store, &last_bytes);
+            let c = render_c_code(&code);
+            assert_eq!(c.dialect, Some(render::Dialect::C), "{}", c.source);
+            assert!(c.source.contains("uint8_t local_18[16];"), "{}", c.source);
+            for offset in [0, 8] {
+                assert!(
+                    c.source
+                        .contains(&format!("store_u64((uint64_t)(&local_18[{offset}]), 0ULL)")),
+                    "{}",
+                    c.source
+                );
+            }
+            replay_returning_bytes(&code, &c, |seed| {
+                let mut machine = seeded_machine(seed);
+                let old = machine.register(Gpr::Rsp);
+                let return_pc = machine.read_memory(old, Width::W64).unwrap();
+                machine
+                    .write_memory(old + 8, Width::W64, return_pc)
+                    .unwrap();
+                machine.set_register(Gpr::Rsp, old + 8);
+                machine
+            });
+        }
+
+        let path_dependent = [0x85, 0xc9, 0x74, 3, 0x0f, 0x57, 0xc9]; // test ecx,ecx; jz store
+        let beyond = [0x0f, 0x11, 0x4c, 0x24, 16]; // movups [rsp+16], xmm1
+        let next_bytes = [0x8b, 0x44, 0x24, 16]; // mov eax, [rsp+16]
+        let nonvolatile_zero = [0x0f, 0x57, 0xf6]; // xorps xmm6, xmm6
+        let nonvolatile_store = [0x0f, 0x11, 0x34, 0x24]; // movups [rsp], xmm6
+        let possible_return = [0x0f, 0x57, 0xc0]; // xorps xmm0, xmm0
+        let return_store = [0x0f, 0x11, 0x04, 0x24]; // movups [rsp], xmm0
+        for code in [
+            stack(24, &path_dependent, &unaligned, &last_bytes),
+            stack(32, &zero, &aligned, &last_bytes),
+            stack(24, &zero, &beyond, &last_bytes),
+            stack(24, &zero, &unaligned, &next_bytes),
+            stack(24, &nonvolatile_zero, &nonvolatile_store, &last_bytes),
+            stack(24, &possible_return, &return_store, &last_bytes),
+        ] {
+            let view = render_c_code(&code);
+            assert_eq!(
+                view.dialect,
+                Some(render::Dialect::Evidence),
+                "{}",
+                view.source
+            );
+        }
     }
 
     #[test]
@@ -7807,17 +8373,330 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn c_packed_stores_require_defined_bytes_and_preserve_nonvolatiles() {
+        let store = [
+            0xc5, 0xfe, 0x7f, 0x02, // vmovdqu [rdx],ymm0
+            0xc5, 0xf8, 0x77, 0xc3, // vzeroupper; ret
+        ];
+        for (load, expected) in [
+            (&[0xc5, 0xfa, 0x6f, 0x01][..], render::Dialect::C), // vmovdqu xmm0,[rcx]
+            (&[0xf3, 0x0f, 0x6f, 0x01], render::Dialect::Evidence), // movdqu keeps unknown high lanes
+        ] {
+            let view = render_c_code(&[load, &store].concat());
+            assert_eq!(view.dialect, Some(expected), "{}", view.source);
+        }
+        let missing_load = [
+            0x45, 0x85, 0xc0, 0x74, 4, // test r8d,r8d; je store
+            0xc5, 0xfe, 0x6f, 0x01, // vmovdqu ymm0,[rcx] on one path
+        ];
+        let view = render_c_code(&[missing_load.as_slice(), &store].concat());
+        assert_eq!(view.dialect, Some(render::Dialect::Evidence));
+        let nonvolatile = [
+            0xf3, 0x0f, 0x6f, 0x31, // movdqu xmm6,[rcx]
+            0xc3,
+        ];
+        assert_eq!(
+            render_c_code(&nonvolatile).dialect,
+            Some(render::Dialect::Evidence)
+        );
+    }
+
+    #[test]
+    fn c_vector_saves_preserve_the_full_private_slot_on_every_return() {
+        let enter = [0x48, 0x83, 0xec, 24]; // sub rsp,24
+        let save = [0xf3, 0x0f, 0x7f, 0x34, 0x24]; // movdqu [rsp],xmm6
+        let body = [
+            0xf3, 0x0f, 0x6f, 0x32, // movdqu xmm6,[rdx]
+            0xf3, 0x0f, 0x7f, 0x31, // movdqu [rcx],xmm6
+        ];
+        let restore = [0xf3, 0x0f, 0x6f, 0x34, 0x24]; // movdqu xmm6,[rsp]
+        let exit = [0x48, 0x83, 0xc4, 24, 0xc3]; // add rsp,24; ret
+        let complete = [enter.as_slice(), &save, &body, &restore, &exit].concat();
+        let view = render_c_code(&complete);
+        assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        assert!(view.source.contains("store_v128("));
+
+        for code in [
+            [enter.as_slice(), &save, &body, &exit].concat(),
+            [
+                enter.as_slice(),
+                &[0x45, 0x85, 0xc0, 0x74, save.len() as u8], // test r8d,r8d; je body
+                &save,
+                &body,
+                &restore,
+                &exit,
+            ]
+            .concat(),
+            [
+                enter.as_slice(),
+                &save,
+                &body,
+                &[0x45, 0x85, 0xc0, 0x74, restore.len() as u8], // test r8d,r8d; je exit
+                &restore,
+                &exit,
+            ]
+            .concat(),
+            [
+                enter.as_slice(),
+                &save,
+                &[0xf3, 0x0f, 0x7f, 0x7c, 0x24, 8], // movdqu [rsp+8],xmm7
+                &body,
+                &restore,
+                &exit,
+            ]
+            .concat(),
+            [
+                enter.as_slice(),
+                &save,
+                &body,
+                &[0x89, 0x4c, 0x24, 8], // mov [rsp+8],ecx
+                &restore,
+                &exit,
+            ]
+            .concat(),
+            [
+                enter.as_slice(),
+                &save,
+                &body,
+                &exit[..4],
+                &enter,
+                &restore,
+                &exit,
+            ]
+            .concat(), // Reallocating a slot does not restore its proof.
+            [
+                enter.as_slice(),
+                &save,
+                &body,
+                &restore,
+                &body[4..], // An observation of the restored caller value is unknown.
+                &exit,
+            ]
+            .concat(),
+        ] {
+            let view = render_c_code(&code);
+            assert_eq!(view.dialect, Some(render::Dialect::Evidence), "{code:02x?}");
+        }
+    }
+
+    #[test]
+    fn c_packed_float_requires_defined_exception_inputs() {
+        let add = [0xc5, 0xf8, 0x58, 0x09]; // vaddps xmm1,xmm0,[rcx]
+        let load = [0xc5, 0xfa, 0x6f, 0x02]; // vmovdqu xmm0,[rdx]
+        let uninitialized = render_c_code(&[add.as_slice(), &[0xc3]].concat());
+        assert_eq!(uninitialized.dialect, Some(render::Dialect::Evidence));
+        let initialized = render_c_code(&[load.as_slice(), &add, &[0xc3]].concat());
+        assert_eq!(
+            initialized.dialect,
+            Some(render::Dialect::C),
+            "{}",
+            initialized.source
+        );
+        assert!(
+            initialized
+                .source
+                .contains("aletheia_avx_add_ps128(packed_1, packed_0, packed_rhs)")
+        );
+    }
+
+    #[test]
+    fn c_float_mask_replays_predicate_and_requires_defined_comparison_inputs() {
+        let compare = [0xc5, 0xf8, 0xc2, 0x09, 27]; // vcmpps xmm1,xmm0,[rcx],27
+        let load = [0xc5, 0xfa, 0x6f, 0x02]; // vmovdqu xmm0,[rdx]
+        let unknown = render_c_code(&[compare.as_slice(), &[0xc3]].concat());
+        assert_eq!(unknown.dialect, Some(render::Dialect::Evidence));
+        let known = render_c_code(&[load.as_slice(), &compare, &[0xc3]].concat());
+        assert_eq!(known.dialect, Some(render::Dialect::C), "{}", known.source);
+        assert!(
+            known
+                .source
+                .contains("aletheia_vcmp_mask_ps128(packed_1, packed_0, packed_rhs, 27u)")
+        );
+    }
+
+    #[test]
+    fn c_avx_scalar_reads_only_the_lanes_the_instruction_observes() {
+        let right = [0xc5, 0xfa, 0x10, 0x0a]; // vmovss xmm1,[rdx]
+        let merge = [0xc5, 0xfa, 0x10, 0x02]; // vmovss xmm0,[rdx]
+        let sqrt = [0xc5, 0xfa, 0x51, 0xd1]; // vsqrtss xmm2,xmm0,xmm1
+        let add = [0xc5, 0xfa, 0x58, 0xd1]; // vaddss xmm2,xmm0,xmm1
+        let scalar = [0xc5, 0xfa, 0x11, 0x11, 0xc3]; // vmovss [rcx],xmm2; ret
+        let vector = [0xc5, 0xfe, 0x7f, 0x11, 0xc3]; // vmovdqu [rcx],ymm2; ret
+        for (code, expected) in [
+            (
+                [right.as_slice(), &sqrt, &scalar].concat(),
+                render::Dialect::C,
+            ),
+            (
+                [right.as_slice(), &sqrt, &vector].concat(),
+                render::Dialect::Evidence,
+            ),
+            (
+                [right.as_slice(), &add, &scalar].concat(),
+                render::Dialect::Evidence,
+            ),
+            (
+                [right.as_slice(), &merge, &sqrt, &vector].concat(),
+                render::Dialect::C,
+            ),
+        ] {
+            let preview = render_c_code(&code);
+            assert_eq!(
+                preview.dialect,
+                Some(expected),
+                "{code:02x?}\n{}",
+                preview.source
+            );
+        }
+    }
+
+    #[test]
+    fn c_bit_scans_require_the_undefined_lanes_to_be_unobserved() {
+        for opcode in [0xbc, 0xbd] {
+            let scan = [0x48, 0x0f, opcode, 0xc1]; // BSF or BSR RAX,RCX
+            let guarded = [
+                0x75, 6, // jnz found
+                0xb8, 1, 0, 0, 0, 0xc3, // mov eax,1; ret
+                0xc3, // found: ret
+            ];
+            for (between, condition, expected) in [
+                (&[][..], 0x75, render::Dialect::C),
+                (&[0x41, 0xb1, 1], 0x75, render::Dialect::C), // mov r9b,1 preserves ZF
+                (&[0x85, 0xd2], 0x75, render::Dialect::Evidence), // test edx,edx replaces ZF
+                (&[], 0x74, render::Dialect::Evidence),       // jz reaches the undefined result
+                (&[], 0x72, render::Dialect::Evidence),       // jb needs undefined CF
+            ] {
+                let code = [scan.as_slice(), between, &[condition], &guarded[1..]].concat();
+                let view = render_c_code(&code);
+                assert_eq!(view.dialect, Some(expected), "{}", view.source);
+            }
+
+            let returned = [scan.as_slice(), &[0xc3]].concat();
+            assert_eq!(
+                render_c_code(&returned).dialect,
+                Some(render::Dialect::Evidence)
+            );
+            let high_on_zero = [
+                0x0f, opcode, 0xc1, // BSF or BSR EAX,ECX
+                0x75, 5, // jnz found
+                0x48, 0xc1, 0xe8, 0x20, 0xc3, // shr rax,32; ret
+                0xc3,
+            ];
+            assert_eq!(
+                render_c_code(&high_on_zero).dialect,
+                Some(render::Dialect::Evidence)
+            );
+        }
+    }
+
+    #[test]
+    fn bit_scans_use_nonzero_facts_at_the_operand_width() {
+        let input = [0x8b, 0xc1]; // mov eax,ecx
+        let low_bit = [0x83, 0xc8, 1]; // or eax,1
+        let high_bit = [0x0d, 0, 0, 1, 0]; // or eax,0x10000
+        let scan = [0x66, 0x0f, 0xbd, 0xc0, 0xc3]; // bsr ax,ax; ret
+        for (setup, expected) in [
+            (low_bit.as_slice(), render::Dialect::C),
+            (high_bit.as_slice(), render::Dialect::Evidence),
+            (
+                &[0x85, 0xd2, 0x74, 3, 0x83, 0xc8, 1],
+                render::Dialect::Evidence,
+            ),
+            (&[0x83, 0xc8, 1, 0x8b, 0xc2], render::Dialect::Evidence),
+        ] {
+            let code = [input.as_slice(), setup, &scan].concat();
+            let preview = render_c_code(&code);
+            assert_eq!(
+                preview.dialect,
+                Some(expected),
+                "{code:02x?}: {}",
+                preview.source
+            );
+        }
+    }
+
+    #[test]
+    fn c_wide_multiply_conditions_require_a_product_on_every_path() {
+        let mut joined = [
+            0x45, 0x85, 0xc0, 0x74, 6, // test r8d,r8d; je signed
+            0x8b, 0xc1, 0xf7, 0xe2, 0xeb, 4, // mov eax,ecx; mul edx; jmp join
+            0x8b, 0xc1, 0xf7, 0xea, // signed: mov eax,ecx; imul edx
+            0x0f, 0x90, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3, // join: seto al; movzx eax,al; ret
+        ];
+        let view = render_c_code(&joined);
+        assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        assert_eq!(view.source.matches("wide_multiply_overflow =").count(), 2);
+        joined[13..15].copy_from_slice(&[0x85, 0xd2]); // test edx,edx replaces the signed product
+        assert_eq!(
+            render_c_code(&joined).dialect,
+            Some(render::Dialect::Evidence)
+        );
+
+        for (opcode, expected) in [
+            (0x90, render::Dialect::C),        // seto al
+            (0x93, render::Dialect::C),        // setae al
+            (0x94, render::Dialect::Evidence), // sete al reads undefined ZF
+        ] {
+            let code = [
+                0x8b, 0xc1, 0xf7, 0xe2, // mov eax,ecx; mul edx
+                0x0f, opcode, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3,
+            ];
+            let view = render_c_code(&code);
+            assert_eq!(view.dialect, Some(expected), "{}", view.source);
+        }
+
+        let cmovno = [
+            0x8b, 0xc1, 0xf7, 0xe2, // mov eax,ecx; mul edx
+            0x0f, 0x41, 0xc1, 0xc3, // cmovno eax,ecx; ret
+        ];
+        let view = render_c_code(&cmovno);
+        assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        assert!(
+            view.source.contains("!wide_multiply_overflow"),
+            "{}",
+            view.source
+        );
+    }
+
+    #[test]
+    fn c_branches_capture_subtraction_borrow() {
+        let code = [
+            0x83, 0xe9, 1, 0x72, 6, // sub ecx,1; jb
+            0xb8, 1, 0, 0, 0, 0xc3, // no borrow -> 1
+            0xb8, 2, 0, 0, 0, 0xc3, // borrow -> 2
+        ];
+        let view = render_c_code(&code);
+        assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        assert!(
+            view.source
+                .contains("integer_carry = (carry_left < carry_right)")
+        );
+        replay_returning_bytes(&code, &view, |seed| {
+            let mut state = seeded_machine(seed);
+            let values = [0, 1, 2, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
+            state.set_register(
+                Gpr::Rcx,
+                0xa5a5_a5a5_0000_0000 | values[seed as usize % values.len()],
+            );
+            state
+        });
+    }
+
+    #[test]
     fn c_branches_keep_unproved_alu_predicates_in_evidence() {
         let arms = [0xb8, 1, 0, 0, 0, 0xc3, 0xb8, 2, 0, 0, 0, 0xc3];
         for (update, branch) in [
-            (&[0x83, 0xe9, 1][..], 0x72),      // sub ecx,1; jb
-            (&[0x83, 0xe9, 1], 0x7c),          // sub ecx,1; jl
-            (&[0x83, 0xe9, 1], 0x7a),          // sub ecx,1; jp
-            (&[0xff, 0xc1], 0x76),             // inc ecx; jbe
-            (&[0x80, 0xed, 1], 0x75),          // sub ch,1; jne
-            (&[0x83, 0x29, 1], 0x75),          // sub dword ptr [rcx],1; jne
-            (&[0x83, 0xe9, 1, 0xb1, 0], 0x75), // sub ecx,1; mov cl,0; jne
-            (&[0xc1, 0xf9, 1], 0x75),          // sar ecx,1; jne
+            (&[0x83, 0xe9, 1][..], 0x7c),               // sub ecx,1; jl
+            (&[0x83, 0xe9, 1], 0x7a),                   // sub ecx,1; jp
+            (&[0xff, 0xc1], 0x76),                      // inc ecx; jbe
+            (&[0x80, 0xed, 1], 0x75),                   // sub ch,1; jne
+            (&[0x83, 0x29, 1], 0x75),                   // sub dword ptr [rcx],1; jne
+            (&[0x83, 0xe9, 1, 0xb1, 0], 0x75),          // sub ecx,1; mov cl,0; jne
+            (&[0xd1, 0xf9], 0x76),                      // sar ecx,1; jbe
+            (&[0xc1, 0xf9, 2], 0x75),                   // sar ecx,2; jne
+            (&[0xc1, 0xf9, 0], 0x75),                   // sar ecx,0; jne
+            (&[0xd3, 0xf9], 0x75),                      // sar ecx,cl; jne
+            (&[0xd1, 0xf9, 0x89, 0xca, 0xb2, 0], 0x75), // sar ecx,1; mov edx,ecx; mov dl,0; jne
         ] {
             let code = [update, &[branch, 6], &arms].concat();
             let view = render_c_code(&code);
@@ -7829,6 +8708,52 @@ pub(super) mod tests {
             );
             assert!(predicate_at(&view, ENTRY + update.len() as u64).is_none());
         }
+    }
+
+    #[test]
+    fn c_branches_use_the_zero_flag_of_adjacent_arithmetic_shifts() {
+        let arms = [0xb8, 1, 0, 0, 0, 0xc3, 0xb8, 2, 0, 0, 0, 0xc3];
+        for (shift, width) in [
+            (&[0xd1, 0xf9][..], Width::W32),
+            (&[0x48, 0xd1, 0xf9], Width::W64),
+        ] {
+            for branch in [0x74, 0x75] {
+                let code = [shift, &[branch, 6], &arms].concat();
+                let view = render_c_code(&code);
+                assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+                let predicate = predicate_at(&view, ENTRY + shift.len() as u64).unwrap();
+                assert_eq!(predicate.operation, ast::PredicateOperation::Result);
+                assert_eq!(predicate.source.va, ENTRY);
+                assert_eq!(predicate.left.width(), width);
+                replay_returning_bytes(&code, &view, |seed| {
+                    let mut state = seeded_machine(seed);
+                    let sign = 1u64 << (width.bits() - 1);
+                    let values = [0, 1, 2, 3, sign - 1, sign, width.mask()];
+                    let upper = if width == Width::W32 {
+                        0xa5a5a5a5_00000000
+                    } else {
+                        0
+                    };
+                    state.set_register(Gpr::Rcx, upper | values[seed as usize % values.len()]);
+                    state
+                });
+            }
+        }
+
+        let code = [
+            0x31, 0xc0, // xor eax,eax
+            0x48, 0x85, 0xc9, 0x74, 7, // test rcx,rcx; je done
+            0xff, 0xc0, // loop: inc eax
+            0x48, 0xd1, 0xf9, 0x75, 0xf9, // sar rcx,1; jne loop
+            0xc3, // done: ret
+        ];
+        let view = render_c_code(&code);
+        assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        replay_returning_bytes(&code, &view, |seed| {
+            let mut state = seeded_machine(seed);
+            state.set_register(Gpr::Rcx, u64::from(seed));
+            state
+        });
     }
 
     #[test]
@@ -7969,5 +8894,60 @@ pub(super) mod tests {
         assert!(function.source.contains("__asm(\"cpuid "));
         assert!(function.source.contains("unresolved_continuation();"));
         assert_eq!(function.control_flow.unwrap().unresolved_transfers, 1);
+    }
+
+    #[test]
+    fn terminal_assembly_stops_execution_without_an_unresolved_continuation() {
+        let code = [
+            0x85, 0xc9, 0x74, 1,    // test ecx, ecx; je return_value
+            0xcc, // int3
+            0xb8, 7, 0, 0, 0, 0xc3, // return_value: mov eax, 7; ret
+        ];
+        let (mut ir, decoded) = lift_bytes(&code, &[ENTRY], Vec::new());
+        let trap = ENTRY + 4;
+        ir.call_effects.push(crate::ir::CallEffect {
+            va: trap,
+            kind: CallEffectKind::Terminator,
+            evidence: Some("int3".to_owned()),
+        });
+        let (frame, stack) = crate::ir::frame::recover(&ir, Ok(None), Cancellation::NEVER).unwrap();
+        let [legacy, evidence, c] =
+            [Renderer::Legacy, Renderer::Ast, Renderer::C].map(|renderer| {
+                render_with_imports(
+                    "func_1000",
+                    &ir,
+                    (&frame, &stack),
+                    &decoded,
+                    None,
+                    (&ImportSlots::default(), Some(renderer), None),
+                    Cancellation::NEVER,
+                )
+                .unwrap()
+                .0
+            });
+        for view in [&legacy, &evidence] {
+            assert_eq!(view.control_flow.unwrap().unresolved_transfers, 0);
+            assert!(view.source.contains("trap terminates this path"));
+        }
+        assert_eq!(c.dialect, Some(render::Dialect::Evidence));
+        assert_seeded_execution(
+            &ir,
+            &evidence,
+            |seed| {
+                let mut machine = seeded_machine(seed);
+                machine.set_register(Gpr::Rcx, u64::from(seed & 1));
+                machine
+            },
+            |seed| {
+                if seed & 1 == 0 {
+                    ReplayEnd::Return
+                } else {
+                    ReplayEnd::Unavailable {
+                        ir: EvalError::Unsupported(trap),
+                        at: trap,
+                    }
+                }
+            },
+        );
     }
 }

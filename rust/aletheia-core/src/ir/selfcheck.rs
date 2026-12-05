@@ -49,15 +49,19 @@
 )]
 
 use crate::cancellation::{Cancellation, Cancelled};
+use crate::ir::calls::stack::{Accesses, MAX_REACHING_EDGES};
 use crate::ir::deobf::report::ClaimLabel;
 use crate::ir::flow::{Definition, Layout, Ssa, constant_written, written_registers};
+use crate::ir::frame::{StackSlot, StackState};
+use crate::ir::hardware_divide;
 use crate::ir::liveness::{Effects, effects};
 use crate::ir::{
-    Address, AddressWidth, Alu, Condition, Extend, Function, Gpr, Location, Operation,
-    PackedLocation, Register, RegisterPart, ScalarLocation, Source, Value, Width,
+    Address, AddressWidth, Alu, CarryOp, Condition, Extend, Function, Gpr, Location, Operation,
+    PackedLocation, Register, RegisterPart, ScalarLocation, Shift, ShiftCount, Source, Value,
+    Width,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// Functions with more instructions are not analyzed.
 pub const MAX_INSTRUCTIONS: usize = 1 << 18;
@@ -287,12 +291,63 @@ pub(crate) fn find_selfchecks(
 pub(crate) fn prove_index_ranges(
     function: &Function,
     requests: &[(usize, Gpr)],
+    preserves_nonvolatiles: Option<&dyn Fn(u64) -> bool>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<Option<(u64, u64)>>, Cancelled> {
-    Ok(prove_indices(function, requests, false, cancel)?
-        .into_iter()
-        .map(|proof| proof.map(|proof| (proof.min, proof.max)))
-        .collect())
+    let mut opaque_calls = true;
+    if let Some(preserves) = preserves_nonvolatiles {
+        opaque_calls = false;
+        for insn in &function.instructions {
+            cancel.check()?;
+            if matches!(insn.operation, Operation::Call { .. }) && !preserves(insn.source.va) {
+                opaque_calls = true;
+                break;
+            }
+        }
+    }
+    Ok(
+        prove_indices(function, requests, false, opaque_calls, false, None, cancel)?
+            .into_iter()
+            .map(|proof| proof.map(|proof| (proof.min, proof.max)))
+            .collect(),
+    )
+}
+
+pub(crate) fn prove_stack_index_ranges(
+    function: &Function,
+    requests: &[(usize, Gpr)],
+    states: &[StackState],
+    slots: &BTreeMap<(i64, u32), StackSlot>,
+    cancel: Cancellation<'_>,
+) -> Result<Vec<Option<(u64, u64)>>, Cancelled> {
+    let spills = StackSpills { states, slots };
+    Ok(
+        prove_indices(function, requests, false, true, false, Some(spills), cancel)?
+            .into_iter()
+            .map(|proof| proof.map(|proof| (proof.min, proof.max)))
+            .collect(),
+    )
+}
+
+struct StackSpills<'a> {
+    states: &'a [StackState],
+    slots: &'a BTreeMap<(i64, u32), StackSlot>,
+}
+
+/// Bounds for an index added to a separately proved relocated image base.
+/// A base-free LEA could have been RIP- or EIP-relative before lifting, so
+/// its immediate representation is not a runtime constant.
+pub(crate) fn prove_relocation_independent_ranges(
+    function: &Function,
+    requests: &[(usize, Gpr)],
+    cancel: Cancellation<'_>,
+) -> Result<Vec<Option<(u64, u64)>>, Cancelled> {
+    Ok(
+        prove_indices(function, requests, false, true, true, None, cancel)?
+            .into_iter()
+            .map(|proof| proof.map(|proof| (proof.min, proof.max)))
+            .collect(),
+    )
 }
 
 pub(crate) struct IndexRange {
@@ -312,13 +367,16 @@ pub(crate) fn prove_index_sweeps(
     requests: &[(usize, Gpr)],
     cancel: Cancellation<'_>,
 ) -> Result<Vec<Option<IndexRange>>, Cancelled> {
-    prove_indices(function, requests, true, cancel)
+    prove_indices(function, requests, true, true, false, None, cancel)
 }
 
 fn prove_indices(
     function: &Function,
     requests: &[(usize, Gpr)],
     sweeps: bool,
+    opaque_calls: bool,
+    opaque_absolute_addresses: bool,
+    spills: Option<StackSpills<'_>>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<Option<IndexRange>>, Cancelled> {
     cancel.check()?;
@@ -334,10 +392,25 @@ fn prove_indices(
     if layout.overlapping {
         return Ok(unavailable());
     }
-    let ssa = Ssa::build_with_opaque_calls(&layout, cancel)?;
+    let ssa = if opaque_calls {
+        Ssa::build_with_opaque_calls(&layout, cancel)?
+    } else {
+        Ssa::build(&layout, cancel)?
+    };
+    let spill_accesses = spills
+        .map(|spills| Accesses::new(&layout, &ssa, spills.states, spills.slots.values(), cancel))
+        .transpose()?;
+    let nonzero_scans = if hardware_divide::Nonzero::has_register_scan(function) {
+        hardware_divide::Nonzero::collect(&layout, &ssa, cancel)?
+    } else {
+        hardware_divide::Nonzero::default()
+    };
     let mut meter = Meter { work: 0, cancel };
     let outcome = Finder::new(&layout, &ssa, &[], &mut meter).and_then(|mut finder| {
+        finder.nonzero_scans = nonzero_scans;
         finder.require_full_initial_value = true;
+        finder.opaque_absolute_addresses = opaque_absolute_addresses;
+        finder.spill_accesses = spill_accesses.as_ref();
         finder.index_ranges(requests, sweeps, &mut meter)
     });
     match outcome {
@@ -486,8 +559,12 @@ struct Finder<'f, 'l> {
     /// Instructions whose `Ssa` state is a phi (more than one `Layout`
     /// predecessor, or the entry with any predecessor).
     joins: Vec<usize>,
+    loop_headers: HashSet<usize>,
     entry: Option<usize>,
     require_full_initial_value: bool,
+    opaque_absolute_addresses: bool,
+    spill_accesses: Option<&'f Accesses<'f>>,
+    nonzero_scans: hardware_divide::Nonzero,
 }
 
 impl<'f, 'l> Finder<'f, 'l> {
@@ -539,8 +616,12 @@ impl<'f, 'l> Finder<'f, 'l> {
             successors,
             predecessors,
             joins,
+            loop_headers: HashSet::new(),
             entry,
             require_full_initial_value: false,
+            opaque_absolute_addresses: false,
+            spill_accesses: None,
+            nonzero_scans: hardware_divide::Nonzero::default(),
         })
     }
 
@@ -553,13 +634,15 @@ impl<'f, 'l> Finder<'f, 'l> {
     }
 
     fn index_ranges(
-        &self,
+        &mut self,
         requests: &[(usize, Gpr)],
         sweeps: bool,
         meter: &mut Meter<'_>,
     ) -> Result<Vec<Option<IndexRange>>, Stop> {
+        let loops = self.loops(meter)?;
+        self.loop_headers = loops.iter().map(|info| info.header).collect();
         let mut cycles = Vec::new();
-        for info in self.loops(meter)? {
+        for info in loops {
             if let Some(exit) = self.single_entry_cycle_exit(&info, meter)? {
                 cycles.push((info, exit));
             }
@@ -578,7 +661,6 @@ impl<'f, 'l> Finder<'f, 'l> {
         sweeps: bool,
         meter: &mut Meter<'_>,
     ) -> Result<Option<IndexRange>, Stop> {
-        const MAX_INDEX_TRIPS: u64 = 4096;
         let definition = proved!(self.ssa.register(at, register));
         let mut steps = MAX_RESOLVE_STEPS;
         if let Some(value) =
@@ -590,6 +672,39 @@ impl<'f, 'l> Finder<'f, 'l> {
                 sweep: None,
             }));
         }
+        let cyclic = self.cyclic_range(at, register, cycles, sweeps, meter)?;
+        let bounded = self.bounded_range(at, register, meter)?;
+        Ok(match (cyclic, bounded) {
+            (Some(cyclic), Some((min, max))) => {
+                if max - min < cyclic.max - cyclic.min {
+                    Some(IndexRange {
+                        min,
+                        max,
+                        sweep: None,
+                    })
+                } else {
+                    Some(cyclic)
+                }
+            }
+            (Some(cyclic), None) => Some(cyclic),
+            (None, Some((min, max))) => Some(IndexRange {
+                min,
+                max,
+                sweep: None,
+            }),
+            (None, None) => None,
+        })
+    }
+
+    fn cyclic_range(
+        &self,
+        at: usize,
+        register: Gpr,
+        cycles: &[(LoopInfo, usize)],
+        sweeps: bool,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<IndexRange>, Stop> {
+        const MAX_INDEX_TRIPS: u64 = 4096;
         let mut cycle = None;
         for (info, exit) in cycles {
             meter.charge(1)?;
@@ -616,6 +731,373 @@ impl<'f, 'l> Finder<'f, 'l> {
             max: first.max(last),
             sweep,
         }))
+    }
+
+    /// A backward walk over register definitions for a proven value bound.
+    /// Only rules that are exact or trivially sound are used; anything else
+    /// stays unproved. Bounds are on the full parent register: sub-32-bit
+    /// writes merge with the old value, so only 32-bit (zero-extending) and
+    /// 64-bit parts admit a bound below `u64::MAX`.
+    fn bounded_range(
+        &self,
+        at: usize,
+        register: Gpr,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<(u64, u64)>, Stop> {
+        self.bounded_at(at, register, 0, meter)
+    }
+
+    fn bounded_at(
+        &self,
+        at: usize,
+        register: Gpr,
+        depth: usize,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<(u64, u64)>, Stop> {
+        let definition = proved!(self.ssa.register(at, register));
+        self.bounded_definition(definition, register, depth, meter)
+    }
+
+    fn bounded_definition(
+        &self,
+        definition: Definition,
+        register: Gpr,
+        depth: usize,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<(u64, u64)>, Stop> {
+        const MAX_DEPTH: usize = 24;
+        meter.charge(1)?;
+        if depth >= MAX_DEPTH {
+            return Ok(None);
+        }
+        let definition = match definition {
+            Definition::Write(at) => at,
+            // The separate induction analysis proves loop headers, including
+            // entry width, call clobbers, and the back edge. A coarse join of
+            // the inputs would bypass those checks.
+            Definition::Phi(join)
+                if Some(join) != self.entry && !self.loop_headers.contains(&join) =>
+            {
+                let mut range: Option<(u64, u64)> = None;
+                for &previous in &self.layout.predecessors[join] {
+                    meter.charge(1)?;
+                    let incoming = proved!(self.ssa.register_after(previous, register));
+                    if incoming == definition {
+                        continue;
+                    }
+                    let (min, max) =
+                        proved!(self.bounded_definition(incoming, register, depth + 1, meter)?);
+                    range = Some(match range {
+                        Some((low, high)) => (low.min(min), high.max(max)),
+                        None => (min, max),
+                    });
+                }
+                return Ok(range);
+            }
+            Definition::Entry | Definition::Phi(_) => return Ok(None),
+        };
+        let operation = self.operation(definition);
+        if let Some(value) = constant_written(
+            operation,
+            Register {
+                parent: register,
+                part: RegisterPart::Full64,
+            },
+        ) {
+            return Ok(Some((value, value)));
+        }
+        let before =
+            |source, meter: &mut Meter<'_>| self.bounded_at(definition, source, depth + 1, meter);
+        let full_operand =
+            |source: Register, meter: &mut Meter<'_>| -> Result<Option<(u64, u64)>, Stop> {
+                Ok(before(source.parent, meter)?.map(|(min, max)| {
+                    modular_bounds(i128::from(min), i128::from(max), source.part.width().mask())
+                }))
+            };
+        let zero_ext = |part: RegisterPart| match part {
+            RegisterPart::Low32 => Some(u64::from(u32::MAX)),
+            RegisterPart::Full64 => Some(u64::MAX),
+            RegisterPart::Low16 | RegisterPart::Low8 | RegisterPart::High8 => None,
+        };
+        match operation {
+            Operation::ConditionalMove {
+                destination,
+                source: Location::Register { register: selected },
+                ..
+            } if destination.parent == register && destination.part == selected.part => {
+                if zero_ext(destination.part).is_none() {
+                    return Ok(None);
+                }
+                let (old_min, old_max) = proved!(full_operand(*destination, meter)?);
+                let (new_min, new_max) = proved!(full_operand(*selected, meter)?);
+                Ok(Some((old_min.min(new_min), old_max.max(new_max))))
+            }
+            Operation::Address {
+                destination,
+                address,
+            } if destination.parent == register
+                && (address.base.is_some() || address.index.is_some()) =>
+            {
+                let cap = proved!(zero_ext(destination.part));
+                let cap = if address.width == AddressWidth::W32 {
+                    cap.min(u64::from(u32::MAX))
+                } else {
+                    cap
+                };
+                let displacement = i128::from(address.displacement as i64);
+                let mut min = displacement;
+                let mut max = displacement;
+                for (source, scale) in [(address.base, 1), (address.index, address.scale)] {
+                    if let Some(source) = source {
+                        let (lo, hi) = proved!(before(source, meter)?);
+                        let scale = i128::from(scale);
+                        min += i128::from(lo) * scale;
+                        max += i128::from(hi) * scale;
+                    }
+                }
+                Ok(Some(modular_bounds(min, max, cap)))
+            }
+            Operation::SetCondition {
+                destination:
+                    Location::Register {
+                        register: destination,
+                    },
+                ..
+            } if destination.parent == register && destination.part == RegisterPart::Low8 => {
+                let (min, max) = proved!(before(register, meter)?);
+                Ok(Some((min & !0xff, (max & !0xff) | 1)))
+            }
+            Operation::CarryArithmetic {
+                destination:
+                    Location::Register {
+                        register: destination,
+                    },
+                operator,
+                source,
+            } if destination.parent == register => {
+                let cap = proved!(zero_ext(destination.part));
+                if source.width() != destination.part.width() {
+                    return Ok(None);
+                }
+                let (left_min, left_max) = proved!(full_operand(*destination, meter)?);
+                let (right_min, right_max) = match source {
+                    Value::Immediate { bits, .. } => (bits & cap, bits & cap),
+                    Value::Read {
+                        location: Location::Register { register: source },
+                    } => proved!(full_operand(*source, meter)?),
+                    _ => return Ok(None),
+                };
+                let (min, max) = match operator {
+                    CarryOp::Add => (
+                        i128::from(left_min) + i128::from(right_min),
+                        i128::from(left_max) + i128::from(right_max) + 1,
+                    ),
+                    CarryOp::Subtract => (
+                        i128::from(left_min) - i128::from(right_max) - 1,
+                        i128::from(left_max) - i128::from(right_min),
+                    ),
+                };
+                Ok(Some(modular_bounds(min, max, cap)))
+            }
+            Operation::Move {
+                destination:
+                    Location::Register {
+                        register: destination,
+                    },
+                source,
+                extend,
+            } if destination.parent == register => {
+                let Some(cap) = zero_ext(destination.part) else {
+                    return Ok(None);
+                };
+                let range = match source {
+                    Value::Immediate { width, bits } => {
+                        let raw = bits & width.mask();
+                        let value = if *extend == Extend::Sign && width.bits() < 64 {
+                            let shift = 64 - width.bits();
+                            (((raw << shift) as i64) >> shift) as u64
+                        } else {
+                            raw
+                        };
+                        let value = value & cap;
+                        Some((value, value))
+                    }
+                    Value::Read {
+                        location: Location::Register { register: source },
+                    } => {
+                        if *extend == Extend::Sign {
+                            // A sign-extended read can reach the top of the
+                            // destination width.
+                            return Ok(Some((0, cap)));
+                        }
+                        let read_cap = source.part.width().mask().min(cap);
+                        if source.part == RegisterPart::High8 {
+                            return Ok(Some((0, read_cap)));
+                        }
+                        match self.bounded_at(definition, source.parent, depth + 1, meter)? {
+                            Some((min, max)) if max <= read_cap => Some((min, max)),
+                            _ => Some((0, read_cap)),
+                        }
+                    }
+                    Value::Read {
+                        location: Location::Memory { address, width },
+                    } => {
+                        if *extend == Extend::Sign {
+                            return Ok(Some((0, cap)));
+                        }
+                        let read_cap = width.mask().min(cap);
+                        let range = if *extend == Extend::None {
+                            self.spilled_range(definition, *address, *width, depth, meter)?
+                        } else {
+                            None
+                        };
+                        match range {
+                            Some((min, max)) if max <= read_cap => Some((min, max)),
+                            _ => Some((0, read_cap)),
+                        }
+                    }
+                };
+                Ok(range)
+            }
+            Operation::Shift {
+                destination:
+                    Location::Register {
+                        register: destination,
+                    },
+                operator: operator @ (Shift::Left | Shift::RightLogical),
+                count,
+            } if destination.parent == register => {
+                let Some(cap) = zero_ext(destination.part) else {
+                    return Ok(None);
+                };
+                let width = destination.part.width().bits();
+                // The hardware masks the count to the operand width.
+                let ShiftCount::Immediate(count) = count else {
+                    return Ok(Some((0, cap)));
+                };
+                let effective = u32::from(*count) & (width - 1);
+                let (min, max) = match self.bounded_at(definition, register, depth + 1, meter)? {
+                    Some((min, max)) if max <= cap => (min, max),
+                    // A 32-bit shift reads only the low half of its input.
+                    _ => (0, cap),
+                };
+                let range = if *operator == Shift::Left {
+                    modular_bounds(
+                        i128::from(min) << effective,
+                        i128::from(max) << effective,
+                        cap,
+                    )
+                } else {
+                    (min >> effective, max >> effective)
+                };
+                Ok(Some(range))
+            }
+            Operation::BitScanForward { destination, .. }
+            | Operation::BitScanReverse { destination, .. }
+                if destination.parent == register
+                    && self.nonzero_scans.proves_scan(definition, operation) =>
+            {
+                let width = destination.part.width();
+                let max = u64::from(width.bits() - 1);
+                if width == Width::W16 {
+                    let (low, high) = proved!(before(register, meter)?);
+                    let preserved = !width.mask();
+                    Ok(Some((low & preserved, (high & preserved) | max)))
+                } else {
+                    Ok(Some((0, max)))
+                }
+            }
+            Operation::UnsignedDivide { .. } if register == Gpr::Rax => {
+                let Some((low, divisor)) =
+                    hardware_divide::unsigned_constant_divisor(self.layout, self.ssa, definition)
+                else {
+                    return Ok(None);
+                };
+                let cap = low.part.width().mask();
+                let (min, max) = match self.bounded_at(definition, register, depth + 1, meter)? {
+                    Some((min, max)) if max <= cap => (min, max),
+                    _ => (0, cap),
+                };
+                Ok(Some((min / divisor, max / divisor)))
+            }
+            Operation::Update {
+                destination:
+                    Location::Register {
+                        register: destination,
+                    },
+                operator,
+                source,
+                ..
+            } if destination.parent == register => {
+                let Some(cap) = zero_ext(destination.part) else {
+                    return Ok(None);
+                };
+                let range = if *operator == Alu::And
+                    && let Value::Immediate { bits, .. } = source
+                {
+                    (0, bits & cap)
+                } else if *operator == Alu::Xor
+                    && let Value::Immediate { bits, width } = source
+                    && *width == destination.part.width()
+                    && let Some((min, max)) = full_operand(*destination, meter)?
+                {
+                    // High bits common to the whole interval remain fixed.
+                    let varying = u64::MAX
+                        .checked_shr((min ^ max).leading_zeros())
+                        .unwrap_or(0);
+                    let common = (min ^ (bits & cap)) & !varying;
+                    (common, common | varying)
+                } else if matches!(operator, Alu::Add | Alu::Subtract)
+                    && let Value::Immediate { bits, width } = source
+                    && *width == destination.part.width()
+                    && let Some((min, max)) = full_operand(*destination, meter)?
+                {
+                    let delta = i128::from(bits & cap);
+                    let delta = if *operator == Alu::Subtract {
+                        -delta
+                    } else {
+                        delta
+                    };
+                    modular_bounds(i128::from(min) + delta, i128::from(max) + delta, cap)
+                } else {
+                    (0, cap)
+                };
+                Ok(Some(range))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn spilled_range(
+        &self,
+        load: usize,
+        address: Address,
+        width: Width,
+        depth: usize,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<(u64, u64)>, Stop> {
+        let Some(accesses) = self.spill_accesses else {
+            return Ok(None);
+        };
+        if address.base != Some(Gpr::Rsp) || address.index.is_some() {
+            return Ok(None);
+        }
+        meter.charge(MAX_REACHING_EDGES as u64)?;
+        let Some(store) = accesses.fixed_rsp_store(load, address, width, meter.cancel)? else {
+            return Ok(None);
+        };
+        match self.operation(store) {
+            Operation::Move {
+                source:
+                    Value::Read {
+                        location: Location::Register { register },
+                    },
+                ..
+            } if register.part.width() == width && register.part != RegisterPart::High8 => {
+                self.bounded_at(store, register.parent, depth + 1, meter)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// A store is reached once per counted iteration and its bytes remain
@@ -1089,6 +1571,12 @@ impl<'f, 'l> Finder<'f, 'l> {
                 destination,
                 address,
             } if destination.parent == register => {
+                if self.opaque_absolute_addresses
+                    && address.base.is_none()
+                    && address.index.is_none()
+                {
+                    return Ok(None);
+                }
                 let mask = proved!(full_write_mask(destination.part));
                 let mut value = address.displacement;
                 for (source, scale) in [(address.base, 1), (address.index, address.scale)] {
@@ -1599,11 +2087,22 @@ fn memory_read(operation: &Operation) -> Option<MemoryRead> {
         | Operation::WideMultiply { factor: source, .. }
         | Operation::SignedDivide { divisor: source }
         | Operation::UnsignedDivide { divisor: source }
+        | Operation::FlaglessShift { source, .. }
+        | Operation::FlaglessRotateRight { source, .. }
         | Operation::Shift {
+            destination: source,
+            ..
+        }
+        | Operation::DoubleShift {
+            destination: source,
+            ..
+        }
+        | Operation::CarryRotate {
             destination: source,
             ..
         } => memory(source).and_then(|(a, w)| value(a, w)),
         Operation::BitScanForward { source, .. }
+        | Operation::BitScanReverse { source, .. }
         | Operation::BitsToXmm { source, .. }
         | Operation::SignedToScalar { source, .. }
         | Operation::UnsignedToScalar { source, .. }
@@ -1724,6 +2223,19 @@ fn combine(components: &[(Linear, i128)], address: Address) -> Linear {
 
 /// The exact range of `reads` reads starting at `first`, or `None` when the
 /// trip count is unknown or a register or the address wraps on the way.
+/// An unsigned lane contains both ends of an interval only when the interval
+/// crosses no wrap boundary. Otherwise the full lane is the safe bound.
+fn modular_bounds(min: i128, max: i128, cap: u64) -> (u64, u64) {
+    let modulus = i128::from(cap) + 1;
+    if min.div_euclid(modulus) != max.div_euclid(modulus) {
+        return (0, cap);
+    }
+    (
+        min.rem_euclid(modulus) as u64,
+        max.rem_euclid(modulus) as u64,
+    )
+}
+
 fn checked_range(
     first: u64,
     address: Linear,
@@ -1922,8 +2434,60 @@ mod tests {
         assert_eq!(site.label, ClaimLabel::Heuristic);
         assert_eq!((site.range.start_va, site.range.end_va), (ENTRY, ENTRY + 4));
         assert_eq!(
-            prove_index_ranges(&lift(&bytes), &[(3, Gpr::Rcx)], NEVER).unwrap(),
+            prove_index_ranges(&lift(&bytes), &[(3, Gpr::Rcx)], None, NEVER).unwrap(),
             [None]
+        );
+    }
+
+    #[test]
+    fn relocated_image_addresses_are_opaque_to_index_proofs() {
+        let function = lift(&[
+            0x48, 0x8d, 0x0d, 0, 0, 0, 0, // lea rcx,[rip]
+            0x48, 0x8b, 0xd1, // mov rdx,rcx
+            0x83, 0xe2, 0x03, // and edx,3
+            0xc3, // ret
+        ]);
+        let requests = [(3, Gpr::Rcx), (3, Gpr::Rdx)];
+        assert_eq!(
+            prove_relocation_independent_ranges(&function, &requests, NEVER).unwrap(),
+            [None, Some((0, 3))]
+        );
+    }
+
+    #[test]
+    fn high_byte_index_bounds_do_not_reuse_the_low_byte_value() {
+        let function = lift(&[
+            0xb8, 0x01, 0, 0, 0, // mov eax,1
+            0x0f, 0xb6, 0xcc, // movzx ecx,ah
+            0xc3, // ret
+        ]);
+        assert_eq!(
+            prove_relocation_independent_ranges(&function, &[(2, Gpr::Rcx)], NEVER).unwrap(),
+            [Some((0, 255))]
+        );
+    }
+
+    #[test]
+    fn composed_table_selectors_bound_both_cmov_arms_and_incoming_carry() {
+        let function = lift(&[
+            0x31, 0xd2, // xor edx, edx
+            0xb9, 3, 0, 0, 0, // mov ecx, 3
+            0x85, 0xc0, // test eax, eax
+            0x48, 0x0f, 0x44, 0xca, // cmovz rcx, rdx
+            0x48, 0x8d, 0x49, 8, // lea rcx,[rcx+8]
+            0x0f, 0x95, 0xc2, // setne dl
+            0x48, 0x11, 0xca, // adc rdx, rcx
+            0xc3, // ret
+        ]);
+        let requests = [(4, Gpr::Rcx), (5, Gpr::Rcx), (6, Gpr::Rdx), (7, Gpr::Rdx)];
+        assert_eq!(
+            prove_relocation_independent_ranges(&function, &requests, NEVER).unwrap(),
+            [Some((0, 3)), Some((8, 11)), Some((0, 1)), Some((8, 13))]
+        );
+        assert_eq!(modular_bounds(-1, 0, u64::MAX), (0, u64::MAX));
+        assert_eq!(
+            modular_bounds(1 << 32, (1 << 32) + 2, u32::MAX.into()),
+            (0, 2)
         );
     }
 
@@ -2041,6 +2605,124 @@ mod tests {
                 va: ENTRY + 0x21,
                 kind: DecisionKind::CallArgument,
             }
+        );
+    }
+
+    #[test]
+    fn an_index_range_crosses_only_calls_proved_to_preserve_nonvolatiles() {
+        let function = lift(&[
+            0x31, 0xf6, // xor esi,esi
+            0x48, 0x8d, 0x0c, 0xb3, // loop: lea rcx,[rbx+rsi*4]
+            0xe8, 0, 1, 0, 0, // call outside the loop
+            0xff, 0xc6, // inc esi
+            0x83, 0xfe, 4, // cmp esi,4
+            0x72, 0xf0, // jb loop
+            0xc3,
+        ]);
+        let requests = &[(1, Gpr::Rsi)];
+        let closed = |va| va == ENTRY + 6;
+        assert_eq!(
+            prove_index_ranges(&function, requests, Some(&closed), NEVER).unwrap(),
+            [Some((0, 3))]
+        );
+        assert_eq!(
+            prove_index_ranges(&function, requests, Some(&|_| false), NEVER).unwrap(),
+            [None]
+        );
+    }
+
+    #[test]
+    fn a_right_shift_bounds_the_index_without_a_loop() {
+        // B8 78 56 34 12    mov eax, 0x12345678
+        // C1 E8 13          shr eax, 0x13
+        // C3                ret
+        let bytes = [0xB8, 0x78, 0x56, 0x34, 0x12, 0xC1, 0xE8, 0x13, 0xC3];
+        let function = lift(&bytes);
+        assert_eq!(function.instructions.len(), 3);
+        assert_eq!(
+            prove_index_ranges(&function, &[(2, Gpr::Rax)], None, NEVER).unwrap(),
+            [Some((0x246, 0x246))]
+        );
+    }
+
+    #[test]
+    fn bounded_left_shift_and_additive_offsets_follow_register_width() {
+        let prefix = [
+            0x31, 0xc0, // xor eax,eax
+            0x83, 0xf9, 121, // cmp ecx,121
+            0x0f, 0x93, 0xc0, // setae al
+        ];
+        let shifts = [
+            0xc1, 0xe0, 4, // shl eax,4
+            0x83, 0xc0, 3, // add eax,3
+            0x83, 0xe8, 3,    // sub eax,3
+            0xc3, // ret
+        ];
+        let function = lift(&[prefix.as_slice(), &shifts].concat());
+        let requests = [(4, Gpr::Rax), (5, Gpr::Rax), (6, Gpr::Rax)];
+        assert_eq!(
+            prove_index_ranges(&function, &requests, None, NEVER).unwrap(),
+            [Some((0, 16)), Some((3, 19)), Some((0, 16))]
+        );
+
+        let wrap = [
+            0x05, 0xff, 0xff, 0xff, 0x7f, // add eax,0x7fffffff
+            0xd1, 0xe0, // shl eax,1
+            0xc3, // ret
+        ];
+        let function = lift(&[prefix.as_slice(), &wrap].concat());
+        assert_eq!(
+            prove_index_ranges(&function, &[(5, Gpr::Rax)], None, NEVER).unwrap(),
+            [Some((0, u64::from(u32::MAX)))]
+        );
+    }
+
+    #[test]
+    fn an_and_immediate_bounds_the_result() {
+        // B8 FF FF FF FF    mov eax, -1
+        // 83 E0 7F          and eax, 0x7f
+        // C3                ret
+        let bytes = [0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0x83, 0xE0, 0x7F, 0xC3];
+        let function = lift(&bytes);
+        // and -1, 0x7f proves the exact value 127 through the move chain.
+        assert_eq!(
+            prove_index_ranges(&function, &[(2, Gpr::Rax)], None, NEVER).unwrap(),
+            [Some((127, 127))]
+        );
+    }
+
+    #[test]
+    fn a_move_chain_keeps_the_inner_constant() {
+        // B9 07 00 00 00    mov ecx, 7
+        // 89 C8             mov eax, ecx
+        // C1 E8 02          shr eax, 2
+        // C3                ret
+        let bytes = [
+            0xB9, 0x07, 0x00, 0x00, 0x00, 0x89, 0xC8, 0xC1, 0xE8, 0x02, 0xC3,
+        ];
+        let function = lift(&bytes);
+        // The shift retains the bound from the reaching move.
+        assert_eq!(
+            prove_index_ranges(&function, &[(3, Gpr::Rax)], None, NEVER).unwrap(),
+            [Some((1, 1))]
+        );
+        assert_eq!(
+            prove_index_ranges(&function, &[(2, Gpr::Rax)], None, NEVER).unwrap(),
+            [Some((7, 7))]
+        );
+    }
+
+    #[test]
+    fn a_sub_32_bit_write_stays_unbounded_for_the_parent() {
+        // 66 B8 FF FF       mov ax, 0xffff
+        // C3                ret
+        let bytes = [0x66, 0xB8, 0xFF, 0xFF, 0xC3];
+        let function = lift(&bytes);
+        // A 16-bit write merges with the old upper bits, so no bound below
+        // u64::MAX is proved for the parent register.
+        assert_eq!(
+            prove_index_ranges(&function, &[(1, Gpr::Rax)], None, NEVER).unwrap(),
+            [None]
         );
     }
 

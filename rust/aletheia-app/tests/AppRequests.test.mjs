@@ -1475,6 +1475,148 @@ test("PDB Types binds the picked PDB to the sample and selected function", async
     center.unmount()
 })
 
+test("hash loop evidence preserves 64-bit constants and links decoded instructions", async () => {
+    const harness = fixture()
+    const center = harness.renderer(harness.exported.Center)
+    const decompiler = harness.renderer(harness.exported.DecompilePane)
+    const props = {
+        disasm: { ...view(), instructions: [{ address: entry }, { address: entry + 4 }] },
+        selectedFn: entry, loadedPath: "sample.dll", sessionId: "one",
+        selectionEpoch: 0, metadataImageBase: entry - 0x1000, nativeWin64: true,
+    }
+    const showCode = () => decompiler.render(find(center.render(props), "DecompilePane").props)
+    showCode()
+    await flush()
+    harness.calls.find(call => call.command === "decompile_at").resolve({
+        name: "f", source: "uint64_t f(void) {\nreturn 0;\n}", warnings: [],
+        hash_loops: [{
+            algorithm: "fnv1a", width: "w64",
+            seed: { value_hex: "0xcbf29ce484222325", va: entry },
+            multiplier: { value_hex: "0x100000001b3", va: entry + 6 },
+            byte_load_va: entry + 4, mix_va: entry + 5, multiply_va: entry + 6, back_edge_va: entry + 8,
+        }],
+    })
+    await flush()
+    const evidence = find(showCode(), "HashLoopEvidence")
+    const renderer = harness.renderer(evidence.type)
+    const details = renderer.render(evidence.props)
+    const text = renderedText(details, "")
+    assert.match(text, /FNV-1a · 64 bits/)
+    assert.match(text, /0xcbf29ce484222325.*0x100000001b3/)
+    assert.equal(find(details, "button", p => p.children === `0x${(entry + 6).toString(16)}`), null)
+    find(details, "button", p => p.children === `0x${(entry + 4).toString(16)}`).props.onClick()
+    assert.equal(find(center.render(props), "Disasm").props.focus.address, entry + 4)
+    renderer.unmount()
+    decompiler.unmount()
+    center.unmount()
+})
+
+test("checksum evidence shows the exact polynomial and opens its decoded instruction", async () => {
+    const harness = fixture()
+    const center = harness.renderer(harness.exported.Center)
+    const decompiler = harness.renderer(harness.exported.DecompilePane)
+    const props = {
+        disasm: { ...view(), instructions: [{ address: entry }, { address: entry + 4 }] },
+        selectedFn: entry, loadedPath: "sample.dll", sessionId: "one",
+        selectionEpoch: 0, metadataImageBase: entry - 0x1000, nativeWin64: true,
+    }
+    const showCode = () => decompiler.render(find(center.render(props), "DecompilePane").props)
+    showCode()
+    await flush()
+    harness.calls.find(call => call.command === "decompile_at").resolve({
+        name: "crc", source: "uint32_t crc(void) {\nreturn 0;\n}", warnings: [],
+        crc_loops: [{
+            kind: "castagnoli", seed: { value_hex: "0xffffffff", va: entry },
+            polynomial_hex: "0x82f63b78", polynomial_sites: [entry + 4],
+            byte_load_va: entry + 1, byte_mix_va: entry + 2,
+            bit_loop: { iterations: { value_hex: "0x8", va: entry + 3 }, back_edge_va: entry + 5 },
+            back_edge_va: entry + 6, final_invert_va: entry + 7,
+        }],
+    })
+    await flush()
+    const evidence = find(showCode(), "HashLoopEvidence")
+    const renderer = harness.renderer(evidence.type)
+    const details = renderer.render(evidence.props)
+    const text = renderedText(details, "")
+    assert.match(text, /Checksum loops.*CRC-32C \(Castagnoli\).*0x82f63b78/)
+    assert.match(text, /Eight bit steps per byte/)
+    assert.equal(find(details, "button", p => p.children === `0x${(entry + 5).toString(16)}`), null)
+    find(details, "button", p => p.children === `0x${(entry + 4).toString(16)}`).props.onClick()
+    assert.equal(find(center.render(props), "Disasm").props.focus.address, entry + 4)
+    renderer.unmount()
+    decompiler.unmount()
+    center.unmount()
+})
+
+test("MurmurHash3 evidence links the tail selector and finalizer", async () => {
+    const harness = fixture()
+    const center = harness.renderer(harness.exported.Center)
+    const decompiler = harness.renderer(harness.exported.DecompilePane)
+    const props = {
+        disasm: { ...view(), instructions: [{ address: entry }, { address: entry + 8 }] },
+        selectedFn: entry, loadedPath: "sample.dll", sessionId: "one",
+        selectionEpoch: 0, metadataImageBase: entry - 0x1000, nativeWin64: true,
+    }
+    const showCode = () => decompiler.render(find(center.render(props), "DecompilePane").props)
+    showCode()
+    await flush()
+    harness.calls.find(call => call.command === "decompile_at").resolve({
+        name: "hash", source: "uint32_t hash(void) {\nreturn 0;\n}", warnings: [],
+        murmur_loops: [{
+            seed: { value_hex: "0x0", va: entry },
+            constants: [{ value_hex: "0x85ebca6b", va: entry + 10 }],
+            block_load_sites: [entry + 1], block_back_edge_va: entry + 4,
+            tail_selector_va: entry + 5, tail_load_sites: [entry + 6], finalizer_va: entry + 8,
+        }],
+    })
+    await flush()
+    const evidence = find(showCode(), "HashLoopEvidence")
+    const renderer = harness.renderer(evidence.type)
+    const details = renderer.render(evidence.props)
+    const text = renderedText(details, "")
+    assert.match(text, /MurmurHash3 x86-32.*Tail selector.*finalizer.*0x85ebca6b/)
+    assert.equal(find(details, "button", p => p.children === `0x${(entry + 5).toString(16)}`), null)
+    find(details, "button", p => p.children === `0x${(entry + 8).toString(16)}`).props.onClick()
+    assert.equal(find(center.render(props), "Disasm").props.focus.address, entry + 8)
+    renderer.unmount()
+    decompiler.unmount()
+    center.unmount()
+})
+
+test("memory loop evidence keeps read-write order and opens the store", async () => {
+    const harness = fixture()
+    const center = harness.renderer(harness.exported.Center)
+    const decompiler = harness.renderer(harness.exported.DecompilePane)
+    const props = {
+        disasm: { ...view(), instructions: [{ address: entry }, { address: entry + 4 }, { address: entry + 8 }] },
+        selectedFn: entry, loadedPath: "sample.dll", sessionId: "one",
+        selectionEpoch: 0, metadataImageBase: entry - 0x1000, nativeWin64: true,
+    }
+    const showCode = () => decompiler.render(find(center.render(props), "DecompilePane").props)
+    showCode()
+    await flush()
+    harness.calls.find(call => call.command === "decompile_at").resolve({
+        name: "copy", source: "uint64_t copy(void) {\nreturn 0;\n}", warnings: [],
+        memory_loops: [{
+            kind: "forward_byte_copy", guard_va: entry, back_edge_va: entry + 12,
+            entry_accesses: [], iteration_accesses: [
+                { kind: "read", va: entry + 4 }, { kind: "write", va: entry + 8 },
+            ],
+        }],
+    })
+    await flush()
+    const evidence = find(showCode(), "MemoryLoopEvidence")
+    const renderer = harness.renderer(evidence.type)
+    const details = renderer.render(evidence.props)
+    assert.match(renderedText(details, ""), /Forward byte copy.*Read at .* → Write at/)
+    assert.equal(find(details, "button", p => p.children === `0x${(entry + 12).toString(16)}`), null)
+    find(details, "button", p => p.children === `0x${(entry + 8).toString(16)}`).props.onClick()
+    assert.equal(find(center.render(props), "Disasm").props.focus.address, entry + 8)
+    renderer.unmount()
+    decompiler.unmount()
+    center.unmount()
+})
+
 test("decompilation uses only the verified PDB for its current sample", async () => {
     const harness = fixture()
     const center = harness.renderer(harness.exported.Center)

@@ -2,9 +2,9 @@ use super::*;
 use crate::ir::{calls, frame::*};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-type SubjectKey = (u8, u64, u16, u16);
+pub(super) type SubjectKey = (u8, u64, u16, u16);
 
-fn key(subject: Subject) -> SubjectKey {
+pub(super) fn key(subject: Subject) -> SubjectKey {
     match subject {
         Subject::Variable { anchor } => match anchor {
             VarAnchor::Argument { position } => (0, u64::from(position), 0, 0),
@@ -539,4 +539,4 @@ fn call_definition(value: calls::ValueOrigin) -> Option<Source> {
     }
 }
 
-mod v1;
+pub(super) mod v1;

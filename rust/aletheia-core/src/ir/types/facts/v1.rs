@@ -28,52 +28,69 @@ impl FactSource for ir::Function {
             return Ok(());
         }
         let layout = flow::Layout::new(self, cancel)?;
-        let Some(entry) = layout.index(self.entry_va) else {
-            into.mark_partial();
-            return Ok(());
-        };
-        if layout.overlapping {
-            into.mark_partial();
-            return Ok(());
-        }
         let ssa = flow::Ssa::build(&layout, cancel)?;
-        let origin = self.instructions[entry].source;
-        let image_base = origin
-            .rva
-            .and_then(|rva| origin.va.checked_sub(u64::from(rva)));
-        let mut adapter = V1Facts {
-            layout,
-            ssa,
-            into,
-            image_base,
-            pending_phis: VecDeque::new(),
-            seen_phis: BTreeSet::new(),
-        };
-        for (at, instruction) in self.instructions.iter().enumerate() {
-            cancel.check()?;
-            if adapter.into.exhausted() {
-                return Ok(());
-            }
-            if adapter.ssa.flags(at).is_none() {
-                continue;
-            }
-            let successors = self.successors(instruction);
-            if successors.unresolved
-                || successors
-                    .addresses()
-                    .any(|va| adapter.layout.index(va).is_none())
-            {
-                adapter.into.mark_partial();
-            }
-            adapter.instruction(at, instruction);
-        }
-        adapter.emit_phis(cancel)
+        collect_using(&layout, &ssa, into, cancel)
     }
 }
 
+pub(in crate::ir::types) fn collect_using(
+    layout: &flow::Layout<'_>,
+    ssa: &flow::Ssa,
+    into: &mut FactCollector<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<(), Cancelled> {
+    let function = layout.function;
+    if into.exhausted() {
+        return Ok(());
+    }
+    if function.instructions.len() > MAX_SUBJECTS {
+        into.exhaust();
+        return Ok(());
+    }
+    let Some(entry) = layout.index(function.entry_va) else {
+        into.mark_partial();
+        return Ok(());
+    };
+    if layout.overlapping {
+        into.mark_partial();
+        return Ok(());
+    }
+    let origin = function.instructions[entry].source;
+    let image_base = origin
+        .rva
+        .and_then(|rva| origin.va.checked_sub(u64::from(rva)));
+    let mut adapter = V1Facts {
+        layout,
+        ssa,
+        into,
+        image_base,
+        pending_phis: VecDeque::new(),
+        seen_phis: BTreeSet::new(),
+    };
+    for (at, instruction) in function.instructions.iter().enumerate() {
+        cancel.check()?;
+        if adapter.into.exhausted() {
+            return Ok(());
+        }
+        if adapter.ssa.flags(at).is_none() {
+            continue;
+        }
+        let successors = function.successors(instruction);
+        if successors.unresolved
+            || successors
+                .addresses()
+                .any(|va| adapter.layout.index(va).is_none())
+        {
+            adapter.into.mark_partial();
+        }
+        adapter.instruction(at, instruction);
+    }
+    adapter.emit_phis(cancel)
+}
+
 struct V1Facts<'a, 'b, 'f> {
-    layout: flow::Layout<'a>,
-    ssa: flow::Ssa,
+    layout: &'a flow::Layout<'a>,
+    ssa: &'a flow::Ssa,
     into: &'b mut FactCollector<'f>,
     image_base: Option<u64>,
     pending_phis: VecDeque<(usize, Gpr)>,

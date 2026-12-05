@@ -58,7 +58,7 @@ pub(super) fn prototype(library: &str, symbol: &str) -> Option<Prototype> {
     const UTILITY: &str = "api-ms-win-crt-utility-l1-1-0";
 
     let (header, result, parameters): (_, _, &[(&str, &str)]) = match (library, symbol) {
-        ("ucrtbase" | STRING, "isdigit" | "isspace" | "tolower") => {
+        ("ucrtbase" | STRING, "isdigit" | "isspace" | "tolower" | "toupper") => {
             (CType, "int32_t", &[("character", "int32_t")])
         }
         ("ucrtbase" | STRING, "strlen") => (String, "uint64_t", &[("string", "const char*")]),
@@ -83,6 +83,16 @@ pub(super) fn prototype(library: &str, symbol: &str) -> Option<Prototype> {
         ("ucrtbase" | UTILITY, "_byteswap_uint64") => {
             (Stdlib, "uint64_t", &[("value", "uint64_t")])
         }
+        ("ucrtbase" | UTILITY, "_rotl") => (
+            Stdlib,
+            "uint32_t",
+            &[("value", "uint32_t"), ("shift", "int32_t")],
+        ),
+        ("ucrtbase" | UTILITY, "_rotl64") => (
+            Stdlib,
+            "uint64_t",
+            &[("value", "uint64_t"), ("shift", "int32_t")],
+        ),
         ("vcruntime140", "memcpy" | "memmove") => (
             VcruntimeString,
             "void*",
@@ -133,4 +143,24 @@ pub(super) fn prototype(library: &str, symbol: &str) -> Option<Prototype> {
         metadata: header.source(),
         catalog_library: None,
     })
+}
+
+pub(crate) fn rotate_width(
+    library: &str,
+    symbol: &str,
+    prototype: &Prototype,
+) -> Option<crate::ir::Width> {
+    use crate::ir::Width;
+
+    let library = library.to_ascii_lowercase();
+    let library = library.strip_suffix(".dll").unwrap_or(&library);
+    if !matches!(library, "ucrtbase" | "api-ms-win-crt-utility-l1-1-0") {
+        return None;
+    }
+    let width = match symbol {
+        "_rotl" => Width::W32,
+        "_rotl64" => Width::W64,
+        _ => return None,
+    };
+    (self::prototype(library, symbol).as_ref() == Some(prototype)).then_some(width)
 }

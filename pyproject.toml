@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aletheia-re"
 version = "0.2.0"
-description = "Defensive reverse-engineering workbench for Windows PE files"
+description = "Test-oracle PE triage and decompiler reference for the Aletheia workbench"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -23,7 +23,6 @@ classifiers = [
 
 [project.optional-dependencies]
 disasm = ["capstone>=5.0.6,<6"]
-capabilities = ["flare-capa==10.0.0"]
 test = ["pytest>=9,<10"]
 dev = ["capstone>=5.0.6,<6", "pytest>=9,<10"]
 
@@ -35,8 +34,6 @@ Security = "https://github.com/zaehuncho/Aletheia/security/policy"
 [tool.setuptools.packages.find]
 include = ["aletheia*", "tools*"]
 
-[tool.setuptools.package-data]
-aletheia = ["data/msvc-library-fingerprints.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

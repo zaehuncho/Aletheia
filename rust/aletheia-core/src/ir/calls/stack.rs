@@ -1,15 +1,28 @@
 use super::super::frame::{AccessKind, StackRegion, StackSlot, StackState, WIN64_HOME_BYTES};
-use super::{CallSite, StackArgument, ValueOrigin, proven_constant};
+use super::{CallSite, StackArgument, ValueOrigin, graph::ThunkEffect, proven_constant};
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::indirect::Kind;
 use crate::ir::flow::{Layout, Ssa};
-use crate::ir::{Extend, Gpr, Location, Operation, Source, Target, Value, Width};
-use std::collections::BTreeSet;
+use crate::ir::{
+    Address, AddressWidth, Extend, Gpr, Location, Operation, Source, Target, Value, Width,
+};
+use crate::ir::{hardware_divide, liveness};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 const RETURN_ADDRESS_BYTES: i64 = 8;
 const MAX_ARGUMENT_SLICES: usize = 32;
-const MAX_EDGES: usize = 256;
+pub(crate) const MAX_REACHING_EDGES: usize = 256;
+
+#[derive(Default)]
+pub(super) struct SpillCalls<'a> {
+    pub(super) sites: &'a [CallSite],
+    pub(super) disjoint_writes: &'a [bool],
+    /// Canonical imports already bound and checked by the summary.
+    pub(super) imports: Option<&'a BTreeMap<u64, ThunkEffect>>,
+    pub(super) checked_write: Option<&'a dyn Fn(usize) -> bool>,
+    pub(super) allow_proved_division: bool,
+}
 
 #[derive(Debug)]
 pub(crate) struct Incoming {
@@ -33,6 +46,10 @@ pub(crate) fn incoming_arguments(
         return Ok(Vec::new());
     }
     let accesses = Accesses::new(layout, ssa, states, slots, cancel)?;
+    let calls = SpillCalls {
+        sites: call_sites,
+        ..SpillCalls::default()
+    };
     let mut inputs = Vec::new();
     for slot in slots {
         let (StackRegion::IncomingArgument { position }, Some(width)) = (slot.region, slot.width)
@@ -48,7 +65,7 @@ pub(crate) fn incoming_arguments(
             cancel.check()?;
             if matches!(access.kind, AccessKind::Read | AccessKind::ReadWrite)
                 && let Some(at) = layout.index(access.source.va)
-                && accesses.reaching(at, &bytes, &[], call_sites, cancel)? == Origin::Entry
+                && accesses.reaching(at, &bytes, &calls, cancel)? == Origin::Entry
             {
                 reads.push(access.source);
             }
@@ -81,11 +98,11 @@ pub(crate) struct Accesses<'a> {
 }
 
 impl<'a> Accesses<'a> {
-    pub(crate) fn new(
+    pub(crate) fn new<'s>(
         layout: &'a Layout<'a>,
         ssa: &'a Ssa,
         states: &'a [StackState],
-        slots: &[StackSlot],
+        slots: impl IntoIterator<Item = &'s StackSlot>,
         cancel: Cancellation<'_>,
     ) -> Result<Self, Cancelled> {
         let mut writes = vec![Vec::new(); states.len()];
@@ -138,8 +155,7 @@ impl<'a> Accesses<'a> {
             && self.reaching(
                 index,
                 &byte_range(input.offset, input.width),
-                &[],
-                &[],
+                &SpillCalls::default(),
                 cancel,
             )? == Origin::Entry
         {
@@ -156,20 +172,89 @@ impl<'a> Accesses<'a> {
         at: usize,
         offset: i64,
         width: Width,
-        disjoint_writes: &[bool],
-        call_sites: &[CallSite],
+        calls: &SpillCalls<'_>,
         cancel: Cancellation<'_>,
     ) -> Result<bool, Cancelled> {
         Ok(matches!(
-            self.reaching(
-                at,
-                &byte_range(offset, width),
-                disjoint_writes,
-                call_sites,
-                cancel
-            )?,
+            self.reaching(at, &byte_range(offset, width), calls, cancel)?,
             Origin::Store { .. } | Origin::Merged
         ))
+    }
+
+    /// Recover one exact reaching store with independently checked stack writes.
+    pub(crate) fn unique_private_store(
+        &self,
+        at: usize,
+        offset: i64,
+        width: Width,
+        sites: &[CallSite],
+        checked_write: &dyn Fn(usize) -> bool,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<usize>, Cancelled> {
+        let calls = SpillCalls {
+            sites,
+            checked_write: Some(checked_write),
+            ..SpillCalls::default()
+        };
+        Ok(
+            match self.reaching(at, &byte_range(offset, width), &calls, cancel)? {
+                Origin::Store {
+                    index,
+                    offset: start,
+                } if start == offset => Some(index),
+                _ => None,
+            },
+        )
+    }
+
+    /// Find the exact MOV that initialized a fixed RSP-relative load. The
+    /// frame's pending indexed accesses cannot justify an intervening write.
+    pub(crate) fn fixed_rsp_store(
+        &self,
+        at: usize,
+        address: Address,
+        width: Width,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<usize>, Cancelled> {
+        let Some(bytes) = self.fixed_rsp_bytes(at, address, width) else {
+            return Ok(None);
+        };
+        let fixed_write = |at| self.fixed_mov_store(at).is_some();
+        let calls = SpillCalls {
+            checked_write: Some(&fixed_write),
+            allow_proved_division: true,
+            ..SpillCalls::default()
+        };
+        let Origin::Store { index, .. } = self.reaching(at, &bytes, &calls, cancel)? else {
+            return Ok(None);
+        };
+        Ok((self.fixed_mov_store(index).as_ref() == Some(&bytes)).then_some(index))
+    }
+
+    fn fixed_rsp_bytes(&self, at: usize, address: Address, width: Width) -> Option<Range<i64>> {
+        if address.width != AddressWidth::W64
+            || address.base != Some(Gpr::Rsp)
+            || address.index.is_some()
+        {
+            return None;
+        }
+        let rsp = self.states[at].rsp?;
+        let start = rsp.checked_add(address.displacement as i64)?;
+        let end = start.checked_add(i64::from(width.bits() / 8))?;
+        (rsp <= start && end <= 0).then_some(start..end)
+    }
+
+    fn fixed_mov_store(&self, at: usize) -> Option<Range<i64>> {
+        let Operation::Move {
+            destination: Location::Memory { address, width },
+            extend: Extend::None,
+            ..
+        } = self.layout.function.instructions[at].operation
+        else {
+            return None;
+        };
+        let bytes = self.fixed_rsp_bytes(at, address, width)?;
+        (self.writes[at].as_slice() == std::slice::from_ref(&bytes)).then_some(bytes)
     }
 
     pub(crate) fn outgoing_slice(
@@ -218,7 +303,12 @@ impl<'a> Accesses<'a> {
         cancel: Cancellation<'_>,
     ) -> Result<ValueOrigin, Cancelled> {
         Ok(
-            match self.reaching(index, &byte_range(start, width), &[], &[], cancel)? {
+            match self.reaching(
+                index,
+                &byte_range(start, width),
+                &SpillCalls::default(),
+                cancel,
+            )? {
                 Origin::Store { index, offset } => self.store_value(index, start - offset, width),
                 Origin::Merged => ValueOrigin::Merged,
                 _ => ValueOrigin::Unknown,
@@ -230,14 +320,13 @@ impl<'a> Accesses<'a> {
         &self,
         at: usize,
         bytes: &Range<i64>,
-        disjoint_writes: &[bool],
-        call_sites: &[CallSite],
+        calls: &SpillCalls<'_>,
         cancel: Cancellation<'_>,
     ) -> Result<Origin, Cancelled> {
         let mut pending = vec![at];
         let mut visited = BTreeSet::new();
         let mut result = None;
-        let mut edges_left = MAX_EDGES;
+        let mut edges_left = MAX_REACHING_EDGES;
         while let Some(index) = pending.pop() {
             cancel.check()?;
             if !visited.insert(index) {
@@ -261,12 +350,38 @@ impl<'a> Accesses<'a> {
                     continue;
                 }
                 let operation = &self.layout.function.instructions[previous].operation;
-                if (self.states[previous].opaque_write
-                    && !disjoint_writes.get(previous).copied().unwrap_or(false))
+                if let Some(checked_write) = calls.checked_write
+                    && !matches!(operation, Operation::Call { .. })
+                {
+                    let effects = liveness::effects(operation);
+                    let untracked = effects.untracked
+                        && !(calls.allow_proved_division
+                            && hardware_divide::unsigned_constant_divisor(
+                                self.layout,
+                                self.ssa,
+                                previous,
+                            )
+                            .is_some());
+                    if untracked
+                        || effects.writes_memory
+                            && (self.writes[previous].is_empty() || !checked_write(previous))
+                    {
+                        return Ok(Origin::Unknown);
+                    }
+                }
+                let disjoint = calls
+                    .disjoint_writes
+                    .get(previous)
+                    .copied()
+                    .unwrap_or(false);
+                let bound_import = calls
+                    .imports
+                    .is_some_and(|sites| sites.contains_key(&self.layout.va(previous)));
+                if (self.states[previous].opaque_write && !disjoint && !bound_import)
                     || matches!(
                         *operation,
                         Operation::Call { target, .. }
-                            if !self.call_preserves(previous, target, bytes.start, call_sites)
+                            if !self.call_preserves(previous, target, bytes.start, calls.sites, disjoint, bound_import)
                     )
                     || !self.active(previous, bytes.start)
                 {
@@ -308,15 +423,39 @@ impl<'a> Accesses<'a> {
         self.states[at].rsp.is_some_and(|rsp| rsp <= address)
     }
 
-    fn call_preserves(&self, at: usize, target: Target, offset: i64, sites: &[CallSite]) -> bool {
+    fn call_preserves(
+        &self,
+        at: usize,
+        target: Target,
+        offset: i64,
+        sites: &[CallSite],
+        disjoint: bool,
+        bound_import: bool,
+    ) -> bool {
         let source = self.layout.function.instructions[at].source;
+        let (Some(rsp), [next]) = (self.states[at].rsp, self.layout.successors(at)) else {
+            return false;
+        };
+        // A confirmed call can use its own frame and home slots, even when
+        // its explicit memory effect is separate from this activation.
+        if rsp.rem_euclid(16) != RETURN_ADDRESS_BYTES
+            || self.states[*next].rsp != Some(rsp)
+            || rsp
+                .checked_add(WIN64_HOME_BYTES)
+                .is_none_or(|end| end > offset.min(0))
+        {
+            return false;
+        }
+        if bound_import {
+            return matches!(target, Target::Direct { .. });
+        }
         let Ok(site) = sites.binary_search_by_key(&source.va, |site| site.source.va) else {
             return false;
         };
         let site = &sites[site];
         if site.source != source
             || !site.has_closed_integer_proof()
-            || site.pointer_memory.is_some_and(|memory| memory.writes)
+            || !disjoint && site.pointer_memory.is_some_and(|memory| memory.writes)
         {
             return false;
         }
@@ -329,17 +468,7 @@ impl<'a> Accesses<'a> {
                 .filter(|proof| proof.kind == Kind::Call)
                 .map(|proof| proof.target_va),
         };
-        let (Some(rsp), [next]) = (self.states[at].rsp, self.layout.successors(at)) else {
-            return false;
-        };
-        // This proof restricts writes to the call's own frame and home space.
-        // Its home space ends 32 bytes above caller RSP.
         destination == Some(site.target_va)
-            && rsp.rem_euclid(16) == RETURN_ADDRESS_BYTES
-            && self.states[*next].rsp == Some(rsp)
-            && rsp
-                .checked_add(WIN64_HOME_BYTES)
-                .is_some_and(|end| end <= offset.min(0))
     }
 
     fn store_value(&self, index: usize, byte_offset: i64, width: Width) -> ValueOrigin {
@@ -429,13 +558,20 @@ mod tests {
             scalar_arguments: Vec::new(),
             stack_arguments: Vec::new(),
             observed_result: None,
+            projected_result: None,
+            byte_length_argument: None,
+            byte_result: None,
             observed_scalar_result: None,
             closed_integer_leaf: true,
             closed_integer_summary: false,
+            reads_incoming_volatile: false,
             pointer_memory: Some(PointerMemory {
                 reads: true,
                 writes: false,
             }),
+            tagged_output: None,
+            byte_fill: None,
+            image_memory: None,
         };
         let inputs = incoming(std::slice::from_ref(&site));
         let [input] = inputs.as_slice() else {

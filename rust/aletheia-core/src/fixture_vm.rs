@@ -204,6 +204,7 @@ impl<'a> Program<'a> {
             shortcut_reads: Vec::new(),
             seh: None,
             cxx_eh: None,
+            call_effects: Vec::new(),
         };
         Ok((
             Evidence {

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 pub(super) mod c;
+pub(crate) use c::image::Image;
 mod condition;
 mod modeled_strings;
 mod operands;
@@ -236,7 +237,14 @@ pub(super) fn function(
                     Some(_) => c::parameter_type(variable),
                     None => display(variable.ty.as_ref()),
                 };
-                declaration(ty.unwrap_or("unknown_t"), &variable.name)
+                let ty = ty.unwrap_or("unknown_t");
+                if c.is_some() && c::parameter_carrier(variable).is_some() {
+                    // The ABI formal is reserved. Variable edits apply to the
+                    // bit carrier and its uses through the existing VarId.
+                    declaration(ty, &format!("in_{}", variable.name))
+                } else {
+                    declaration(ty, &variable.name)
+                }
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -258,6 +266,22 @@ pub(super) fn function(
         }
     }
     if let Some(c) = c {
+        for parameter in &ast.signature.parameters {
+            cancel.check()?;
+            let variable = &ast.variables[parameter.0 as usize];
+            if let Some(carrier) = c::parameter_carrier(variable) {
+                let name = &variable.name;
+                if !out.write_line(
+                    1,
+                    &format!("{carrier} {name} = ({carrier})in_{name};"),
+                    None,
+                    None,
+                    None,
+                ) {
+                    break;
+                }
+            }
+        }
         for declaration in &c.declarations {
             cancel.check()?;
             if !out.write_line(1, declaration, None, None, None) {

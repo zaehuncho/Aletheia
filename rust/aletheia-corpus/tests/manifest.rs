@@ -186,6 +186,34 @@ fn checked_in_corpus_loads_29_programs_5_recipes_and_58_variants() {
     assert!(corpus.program("missing").is_none());
 }
 
+/// The source as a corpus build compiles it. Blocks under
+/// `ALETHEIA_TRACE_CALLS`, which only `ir_msvc.rs` defines to record native
+/// call traces, are dropped; inside one, the only directive allowed is the
+/// test-only recorder include.
+fn corpus_view(text: &str, source: &str) -> String {
+    let mut view = String::new();
+    let mut traced = false;
+    for line in text.lines() {
+        match line.trim() {
+            "#ifdef ALETHEIA_TRACE_CALLS" => {
+                assert!(!traced, "{source}: nested trace block");
+                traced = true;
+            }
+            "#endif" if traced => traced = false,
+            directive if traced => assert!(
+                !directive.starts_with('#') || directive == "#include \"ir_call_trace.h\"",
+                "{source}: unexpected directive in a trace block: {directive}"
+            ),
+            _ => {
+                view.push_str(line);
+                view.push('\n');
+            }
+        }
+    }
+    assert!(!traced, "{source}: unterminated trace block");
+    view
+}
+
 #[test]
 fn every_referenced_source_exists_and_declares_its_exports() {
     let root = repo_root();
@@ -200,7 +228,7 @@ fn every_referenced_source_exists_and_declares_its_exports() {
                 source.starts_with("rust/aletheia-core/tests/fixtures/ir_"),
                 "{source}"
             );
-            let text = fs::read_to_string(&path).unwrap();
+            let text = corpus_view(&fs::read_to_string(&path).unwrap(), source);
             // Every declared export is defined and exported by the source,
             // and the source exports nothing the manifest leaves out.
             for export in &program.exports {

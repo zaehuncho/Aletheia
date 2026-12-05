@@ -3,7 +3,10 @@
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::flow::{Definition, Layout, Ssa};
 use crate::ir::liveness::{self, RegSet};
-use crate::ir::{Alu, Condition, FlagEffects, Location, Operation, Register, RegisterPart, Value};
+use crate::ir::{
+    Alu, Condition, FlagEffects, Function, Location, Operation, Register, RegisterPart, Value,
+    Width,
+};
 use std::collections::VecDeque;
 
 const UNKNOWN: u8 = u8::MAX;
@@ -15,12 +18,24 @@ pub(super) const MAX_GUARD_SPAN: usize = 16;
 type Facts = [u8; 16];
 
 #[derive(Default)]
-pub(super) struct Nonzero {
+pub(crate) struct Nonzero {
     before: Vec<Option<Facts>>,
 }
 
 impl Nonzero {
-    pub(super) fn collect(
+    pub(crate) fn has_register_scan(function: &Function) -> bool {
+        function.instructions.len() <= MAX_INSTRUCTIONS
+            && function
+                .instructions
+                .iter()
+                .any(|instruction| scan_source(&instruction.operation).is_some())
+    }
+
+    pub(crate) fn proves_scan(&self, at: usize, operation: &Operation) -> bool {
+        scan_source(operation).is_some_and(|source| self.proves(at, source))
+    }
+
+    pub(crate) fn collect(
         layout: &Layout<'_>,
         ssa: &Ssa,
         cancel: Cancellation<'_>,
@@ -74,11 +89,29 @@ impl Nonzero {
         Ok(Self { before })
     }
 
-    pub(super) fn proves(&self, at: usize, register: Register) -> bool {
+    pub(crate) fn proves(&self, at: usize, register: Register) -> bool {
         self.before
             .get(at)
             .and_then(Option::as_ref)
             .is_some_and(|facts| prefix(*facts, register) != UNKNOWN)
+    }
+}
+
+fn scan_source(operation: &Operation) -> Option<Register> {
+    match *operation {
+        Operation::BitScanForward {
+            destination,
+            source: Location::Register { register },
+        }
+        | Operation::BitScanReverse {
+            destination,
+            source: Location::Register { register },
+        } if destination.part.width() == register.part.width()
+            && register.part.width() != Width::W8 =>
+        {
+            Some(register)
+        }
+        _ => None,
     }
 }
 
@@ -91,29 +124,54 @@ fn prefix(facts: Facts, register: Register) -> u8 {
     }
 }
 
+fn prefix_for_bit(bit: u32) -> u8 {
+    match bit {
+        0..=7 => 8,
+        8..=15 => 16,
+        16..=31 => 32,
+        32..=63 => 64,
+        _ => UNKNOWN,
+    }
+}
+
 fn transfer(mut facts: Facts, operation: &Operation) -> Facts {
-    let copy = if let Operation::Move {
-        destination: Location::Register { register },
-        source,
-        ..
-    } = *operation
-        && register.part != RegisterPart::High8
-    {
-        let bits = match source {
-            Value::Read {
-                location: Location::Register { register: source },
-            } => prefix(facts, source),
-            Value::Immediate { bits, width } if bits & width.mask() != 0 => width.bits() as u8,
-            _ => UNKNOWN,
-        };
-        (u32::from(bits) <= register.part.width().bits()).then_some((register, bits))
-    } else {
-        None
+    let proof = match *operation {
+        Operation::Move {
+            destination: Location::Register { register },
+            source,
+            ..
+        } if register.part != RegisterPart::High8 => {
+            let bits = match source {
+                Value::Read {
+                    location: Location::Register { register: source },
+                } => prefix(facts, source),
+                Value::Immediate { bits, width } => {
+                    prefix_for_bit((bits & width.mask()).trailing_zeros())
+                }
+                _ => UNKNOWN,
+            };
+            (u32::from(bits) <= register.part.width().bits()).then_some((register, bits))
+        }
+        Operation::Update {
+            destination: Location::Register { register },
+            operator: Alu::Or,
+            source: Value::Immediate { bits, width },
+            ..
+        } if width == register.part.width() && bits & width.mask() != 0 => {
+            let offset = if register.part == RegisterPart::High8 {
+                8
+            } else {
+                0
+            };
+            let set_bit = (bits & width.mask()).trailing_zeros() + offset;
+            Some((register, prefix_for_bit(set_bit)))
+        }
+        _ => None,
     };
     for written in liveness::effects(operation).defs.gprs() {
         facts[written as usize] = UNKNOWN;
     }
-    if let Some((register, bits)) = copy {
+    if let Some((register, bits)) = proof {
         facts[register.parent as usize] = bits;
     }
     facts

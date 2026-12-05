@@ -11,7 +11,7 @@ and on where the analyst chooses to run a sample.
 | Region emulation | Planned. Model selected instructions without launching a sample process. |
 | Built-in disposable sandbox | Planned Windows Sandbox and QEMU/KVM providers. The disposable VM is the execution boundary. Host-side import treats the guest's bundle, collection disk, kit, and channel data as hostile. |
 | Analyst-managed VM | Available by running Aletheia in a guest you control. The VM and its settings are the boundary. Configure networking and shared resources, then restore a clean snapshot after use. |
-| This machine | The desktop Dynamic pane **executes on this machine, not recommended**, with a confirmation before launch. Python `run_unpack` and `run_trace` execute on the system where the interpreter runs. These paths have no sample isolation boundary of their own. |
+| This machine | The desktop Dynamic pane **executes on this machine, not recommended**, with a confirmation before launch; the native CLI dynamic commands behave the same way. These paths have no sample isolation boundary of their own. |
 | Plugins | A planned Wasm sandbox will bound plugin execution and exposed host capabilities. Treat imported plugin metadata and data packs as untrusted. |
 | Network | Aletheia's policy prohibits product telemetry. Planned network features use the `aletheia-net` broker with an explicit request, preview, confirmation, and local log. A sample can use the network allowed by its execution environment. |
 

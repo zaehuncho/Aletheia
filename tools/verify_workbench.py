@@ -1,8 +1,9 @@
 """Run the workbench quality gates and retain exact commands, outputs, and exits.
 
 No dependency installation, sample execution, deployment, or Git writes occur.
-The existing full Python suite includes benign Windows debugger integration
-tests and public-symbol-server tests; use --offline-python to omit those groups.
+The Python suite is now the offline test oracle only (the dynamic-layer tests
+were removed with the Python engine); --offline-python is retained for
+compatibility and no longer changes the pytest invocation.
 """
 from __future__ import annotations
 
@@ -45,16 +46,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
                         default=ROOT / "artifacts/workbench-improvements/MODIFIED_RESULTS.json")
-    parser.add_argument("--offline-python", action="store_true")
+    parser.add_argument("--offline-python", action="store_true",
+                        help="deprecated no-op; the Python suite is offline-only")
     args = parser.parse_args()
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     cargo = shutil.which("cargo")
     if not npm or not cargo:
         parser.error("Node/npm and the pinned Rust toolchain must already be installed")
     pytest = [sys.executable, "-m", "pytest", "-q"]
-    if args.offline_python:
-        for name in ("debugger", "unpack", "antidebug", "behavior", "imports", "pdb", "procdump"):
-            pytest.append(f"--ignore=tests/test_{name}.py")
     commands = [
         ("python", ROOT, pytest, 180),
         ("rust-tests", ROOT / "rust", [cargo, "test", "--workspace", "--all-targets", "--locked", "--offline"], 300),

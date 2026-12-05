@@ -25,6 +25,22 @@ pub(super) fn prove(table: &JumpTable, layout: &Layout<'_>, ssa: &Ssa) -> Option
     prove_with_calls(table, layout, ssa, &BTreeMap::new())
 }
 
+pub(super) fn covers_cases(cases: &[Case], count: usize) -> bool {
+    if cases.len() != count {
+        return false;
+    }
+    // Structuring can order cases by their targets. Check every index once
+    // without changing the case order or their fallthrough.
+    let mut covered = vec![false; count];
+    cases.iter().all(|case| {
+        case.last.is_none()
+            && usize::try_from(case.first)
+                .ok()
+                .and_then(|index| covered.get_mut(index))
+                .is_some_and(|present| !std::mem::replace(present, true))
+    })
+}
+
 fn prove_with_calls(
     table: &JumpTable,
     layout: &Layout<'_>,
@@ -229,33 +245,15 @@ pub(super) fn finish_evidence_tables(
         if let Some(groups) = BranchGroups::plan(ast, table, cases, cancel)? {
             grouped.push((id, groups));
         }
-        if !proved.contains(&table.dispatch_va) || cases.len() != table.cases.len() {
+        if !proved.contains(&table.dispatch_va) || !covers_cases(cases, table.cases.len()) {
             continue;
         }
-        // Structured bodies can order cases by target address. Require
-        // every index once without reordering their fallthrough.
-        let mut covered = vec![false; cases.len()];
-        let mut complete = true;
-        for case in cases {
-            cancel.check()?;
-            let index = usize::try_from(case.first).ok();
-            let Some(index) = index.filter(|&index| index < covered.len()) else {
-                complete = false;
-                break;
-            };
-            if case.last.is_some() || std::mem::replace(&mut covered[index], true) {
-                complete = false;
-                break;
-            }
-        }
         let fallback = guard.as_ref().map_or(*default, |guard| guard.unresolved);
-        if complete
-            && matches!(
-                ast.stmts[fallback.0 as usize].kind,
-                StmtKind::Unresolved { kind: UnresolvedKind::IndirectTransfer, va, .. }
-                    if va == table.dispatch_va
-            )
-        {
+        if matches!(
+            ast.stmts[fallback.0 as usize].kind,
+            StmtKind::Unresolved { kind: UnresolvedKind::IndirectTransfer, va, .. }
+                if va == table.dispatch_va
+        ) {
             closed.insert(fallback.0 as usize);
         }
     }

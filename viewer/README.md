@@ -1,7 +1,11 @@
 # Aletheia project viewer
 
+> **Legacy.** The Rust + Tauri workbench (`rust/aletheia-app/`) is the primary
+> UI. This single-file dashboard remains for offline viewing of project JSON
+> exports, including files written by the retired Python `Project` model.
+
 A single-file, zero-dependency HTML dashboard for Aletheia project exports
-(the JSON written by `aletheia.project.Project.to_json()` / `.save()`).
+(the JSON written by the schema-1 project document).
 
 ## Use
 

@@ -608,6 +608,19 @@ fn visit_imports(
 /// Loader-written IAT ranges. Delay imports and missing IAT bounds prevent
 /// treating an arbitrary on-disk pointer slot as immutable.
 pub(crate) fn loader_owned_pointer_range(data: &[u8], pe: &PeInfo) -> Option<std::ops::Range<u64>> {
+    loader_pointer_range(data, pe, None)
+}
+
+/// Require one normal import write to this slot and no overlapping writes.
+pub(crate) fn unique_loader_slot(data: &[u8], pe: &PeInfo, slot: u32) -> bool {
+    loader_pointer_range(data, pe, Some(slot)).is_some()
+}
+
+fn loader_pointer_range(
+    data: &[u8],
+    pe: &PeInfo,
+    required_slot: Option<u32>,
+) -> Option<std::ops::Range<u64>> {
     if !pe.ok {
         return None;
     }
@@ -628,15 +641,17 @@ pub(crate) fn loader_owned_pointer_range(data: &[u8], pe: &PeInfo) -> Option<std
     }
     let (iat, size) = directory(12);
     if iat == 0 || size == 0 {
-        return (directory(1) == (0, 0) && (iat, size) == (0, 0)).then_some(0..0);
+        return (required_slot.is_none() && directory(1) == (0, 0) && (iat, size) == (0, 0))
+            .then_some(0..0);
     }
     let start = u64::from(iat);
     let end = u64::from(iat.checked_add(size)?);
     let (import_rva, import_size) = directory(1);
+    let mut matches = 0;
     if (import_rva, import_size) != (0, 0) {
         let mut valid = import_rva != 0 && import_size >= 20;
         let width = if is_pe32_plus { 8 } else { 4 };
-        visit_imports(
+        let walk = visit_imports(
             data,
             &pe.sections,
             pe.size_of_headers,
@@ -647,15 +662,34 @@ pub(crate) fn loader_owned_pointer_range(data: &[u8], pe: &PeInfo) -> Option<std
                 if let ImportRecord::Thunk { slot, .. } = record {
                     let slot = u64::from(slot);
                     valid &= slot >= start && slot + width <= end;
+                    if let Some(required) = required_slot.map(u64::from)
+                        && slot < required + width
+                        && required < slot + width
+                    {
+                        valid &= slot == required;
+                        matches += 1;
+                    }
                 }
             },
         )
         .expect("cancellation is disabled");
-        if !valid {
+        if !valid || walk.descriptor_terminator.is_none() || walk.incomplete_lookups != 0 {
             return None;
         }
     }
-    Some(start..end)
+    (required_slot.is_none() || matches == 1).then_some(start..end)
+}
+
+/// A writable section on the same Win64 page may share its protection.
+pub(crate) fn has_writable_image_page(pe: &PeInfo, start: u64, end: u64) -> bool {
+    const PAGE: u64 = 0x1000;
+    let start = start & !(PAGE - 1);
+    let end = end.div_ceil(PAGE) * PAGE;
+    pe.sections.iter().any(|section| {
+        let base = u64::from(section.vaddr);
+        let extent = u64::from(section.vsize.max(section.raw_size));
+        section.writable && extent != 0 && base < end && start < base + extent
+    })
 }
 
 /// Resolve normal import slots referenced by the current instruction window.
@@ -839,6 +873,30 @@ fn u64_le(data: &[u8], off: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn immutable_import_proofs_require_one_loader_write_per_slot() {
+        use crate::test_pe_builder::{Import, PeBuilder};
+
+        let mut builder = PeBuilder::pe32_plus();
+        builder.import("kernel32.dll", &[Import::named("GetLastError")]);
+        builder.import("vcruntime140.dll", &[Import::named("memcpy")]);
+        let built = builder.build();
+        let slot = built.layout.imports[0].slots[0].slot_rva;
+        assert!(unique_loader_slot(
+            &built.bytes,
+            &parse_bytes(&built.bytes),
+            slot
+        ));
+        for destination in [slot, slot + 1] {
+            let mut input = built.clone();
+            let first_thunk = built.layout.imports[1].descriptor_rva + 16;
+            input.patch(first_thunk, &destination.to_le_bytes());
+            let pe = parse_bytes(&input.bytes);
+            assert!(loader_owned_pointer_range(&input.bytes, &pe).is_some());
+            assert!(!unique_loader_slot(&input.bytes, &pe, slot));
+        }
+    }
 
     #[test]
     fn entropy_scan_observes_cancellation_between_chunks() {

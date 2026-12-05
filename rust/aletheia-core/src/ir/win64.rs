@@ -31,9 +31,19 @@ pub(crate) fn lift_function(
         };
         let operation = lift_decoded(instruction).unwrap_or_else(|| {
             unsupported += 1;
+            // `int imm8` (CD ib) never decodes as a branch, so its vector
+            // never reaches `instruction.target`; trap termination matching
+            // reads the vector through `direct_target` instead.
+            let direct_target = if instruction.mnemonic == "int"
+                && let [0xcd, vector] = instruction.bytes.as_slice()
+            {
+                Some(u64::from(*vector))
+            } else {
+                instruction.target
+            };
             Operation::Unknown {
                 mnemonic: instruction.mnemonic.clone(),
-                direct_target: instruction.target,
+                direct_target,
             }
         });
         instructions.push(Instruction { source, operation });
@@ -53,6 +63,7 @@ pub(crate) fn lift_function(
         shortcut_reads: Vec::new(),
         seh: None,
         cxx_eh: None,
+        call_effects: Vec::new(),
     })
 }
 
@@ -707,6 +718,10 @@ fn lift(i: &Decoded, bytes: &[u8]) -> Option<Operation> {
             destination: register(i.op0_register())?,
             source: location(i, 1)?,
         },
+        Bsr => Operation::BitScanReverse {
+            destination: register(i.op0_register())?,
+            source: location(i, 1)?,
+        },
         Btc if i.op0_kind() == OpKind::Register => Operation::BitComplement {
             destination: register(i.op0_register())?,
             bit: value(i, 1)?,
@@ -738,21 +753,10 @@ fn lift(i: &Decoded, bytes: &[u8]) -> Option<Operation> {
                 operator: BitwiseUnary::ByteSwap,
             }
         }
-        // SAL (the /6 alias), SHLX, SHLD/SHRD and RCL/RCR stay unlifted.
+        // SAL (the /6 alias) stays unlifted.
         Shl | Shr | Sar | Rol | Ror => {
             let destination = location(i, 0)?;
             let width = destination.width();
-            let count = match i.op1_kind() {
-                OpKind::Immediate8 => {
-                    let count = i.immediate8() & ShiftCount::mask(width);
-                    if count == 0 || u32::from(count) >= width.bits() {
-                        return None;
-                    }
-                    ShiftCount::Immediate(count)
-                }
-                OpKind::Register if i.op1_register() == Reg::CL => ShiftCount::Cl,
-                _ => return None,
-            };
             let operator = match i.mnemonic() {
                 Shl => Shift::Left,
                 Shr => Shift::RightLogical,
@@ -760,12 +764,116 @@ fn lift(i: &Decoded, bytes: &[u8]) -> Option<Operation> {
                 Rol => Shift::RotateLeft,
                 _ => Shift::RotateRight,
             };
+            let count = match i.op1_kind() {
+                OpKind::Immediate8 => {
+                    let count = i.immediate8() & ShiftCount::mask(width);
+                    if !ShiftCount::valid_immediate(count, destination, operator) {
+                        return None;
+                    }
+                    ShiftCount::Immediate(count)
+                }
+                OpKind::Register if i.op1_register() == Reg::CL => ShiftCount::Cl,
+                _ => return None,
+            };
             Operation::Shift {
                 destination,
                 operator,
                 count,
             }
         }
+        Shlx | Shrx | Sarx => {
+            let destination = register(i.op0_register())?;
+            let source = location(i, 1)?;
+            let encoded_count = register(i.op2_register())?;
+            if encoded_count.part != destination.part {
+                return None;
+            }
+            let count = Register {
+                part: RegisterPart::Low8,
+                ..encoded_count
+            };
+            let operator = match i.mnemonic() {
+                Shlx => Shift::Left,
+                Shrx => Shift::RightLogical,
+                _ => Shift::RightArithmetic,
+            };
+            if !operator.valid_flagless(destination, source, count) {
+                return None;
+            }
+            Operation::FlaglessShift {
+                destination,
+                source,
+                operator,
+                count,
+            }
+        }
+        Rorx => {
+            let destination = register(i.op0_register())?;
+            let source = location(i, 1)?;
+            if i.op2_kind() != OpKind::Immediate8 {
+                return None;
+            }
+            let count = i.immediate8() & ShiftCount::mask(destination.part.width());
+            if !ShiftCount::valid_rotate_right_immediate(destination, source, count) {
+                return None;
+            }
+            Operation::FlaglessRotateRight {
+                destination,
+                source,
+                count,
+            }
+        }
+        Shld | Shrd => {
+            let destination = location(i, 0)?;
+            let source = register(i.op1_register())?;
+            let count = match i.op2_kind() {
+                OpKind::Immediate8 => {
+                    ShiftCount::Immediate(i.immediate8() & ShiftCount::mask(destination.width()))
+                }
+                OpKind::Register if i.op2_register() == Reg::CL => ShiftCount::Cl,
+                _ => return None,
+            };
+            if !count.valid_double_shift(destination, source) {
+                return None;
+            }
+            let direction = if i.mnemonic() == Shld {
+                DoubleShiftDirection::Left
+            } else {
+                DoubleShiftDirection::Right
+            };
+            Operation::DoubleShift {
+                destination,
+                source,
+                direction,
+                count,
+            }
+        }
+        Rcl | Rcr => {
+            let destination = location(i, 0)?;
+            let count = match i.op1_kind() {
+                OpKind::Immediate8 => {
+                    ShiftCount::Immediate(i.immediate8() & ShiftCount::mask(destination.width()))
+                }
+                OpKind::Register if i.op1_register() == Reg::CL => ShiftCount::Cl,
+                _ => return None,
+            };
+            Operation::CarryRotate {
+                destination,
+                direction: if i.mnemonic() == Rcl {
+                    CarryRotateDirection::Left
+                } else {
+                    CarryRotateDirection::Right
+                },
+                count,
+            }
+        }
+        Clc | Stc | Cmc => Operation::CarryControl {
+            control: match i.mnemonic() {
+                Clc => CarryControl::Clear,
+                Stc => CarryControl::Set,
+                _ => CarryControl::Complement,
+            },
+        },
         Push | Pop if i.op0_kind() == OpKind::Register => {
             let register = register(i.op0_register())?;
             if register.part != RegisterPart::Full64 {

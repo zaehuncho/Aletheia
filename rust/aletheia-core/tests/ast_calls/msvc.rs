@@ -88,6 +88,59 @@ fn checked_projection(
 
 #[test]
 #[ignore = "requires the MSVC x64 C compiler, MASM and Windows Python"]
+fn win64_c_preview_projects_jump_tables_with_closed_calls() {
+    let names = [
+        "table_closed_call",
+        "table_reset_then_call",
+        "table_projection_leaf",
+        "table_call_reads_scratch",
+        "table_read_scratch_leaf",
+    ];
+    let fixture = build_masm_fixture("ir_table_calls", &names, &new_scratch());
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let python = PathBuf::from(env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into()));
+    let inputs: Vec<_> = (0..260)
+        .chain([0x7fff_ffff, 0x8000_0000, u32::MAX])
+        .map(|value| [value])
+        .collect();
+    let leaf = export_entry(&snapshot, "table_projection_leaf");
+    let leaf_view = render_native(&snapshot, leaf, 128, Renderer::C);
+    assert_eq!(leaf_view.dialect, Some(Dialect::C));
+    let leaf_symbol = format!("aletheia_call_{leaf:x}");
+    let leaf_source = leaf_view
+        .source
+        .replacen(leaf_view.name.as_str(), &leaf_symbol, 1);
+
+    for name in &names[..2] {
+        let entry = export_entry(&snapshot, name);
+        let ir = snapshot.lift_ir(entry, 128).unwrap();
+        let [table] = ir.jump_tables.as_slice() else {
+            panic!("{name} should have a recovered table");
+        };
+        assert_eq!(table.cases.len(), 2);
+        let unit = rendered_fixture_unit(&snapshot, entry, name);
+        assert!(unit.contains("switch (") && unit.contains(&leaf_symbol));
+        let observe = |image: &Path| native_returns(&python, image, name, &inputs);
+        let expected = observe(&fixture);
+        assert_eq!(&expected[..3], &[21, 33, 44]);
+        check_c_fixture_unit(name, &format!("{leaf_source}\n{unit}"), &expected, observe);
+    }
+
+    let name = "table_call_reads_scratch";
+    let entry = export_entry(&snapshot, name);
+    let ir = snapshot.lift_ir(entry, 128).unwrap();
+    let [table] = ir.jump_tables.as_slice() else {
+        panic!("scratch-dependent dispatch should have a recovered table");
+    };
+    let offset = u32::from_le_bytes(table.cases[0].bytes.as_slice().try_into().unwrap());
+    let native = native_returns(&python, &fixture, name, &inputs);
+    assert_eq!(&native[..3], &[offset, 33, 44]);
+    let rendered = render_native(&snapshot, entry, 128, Renderer::C);
+    assert_eq!(rendered.dialect, Some(Dialect::Evidence));
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 C compiler, MASM and Windows Python"]
 fn win64_c_preview_recompiles_direct_integer_calls() {
     let Some(cl) = corpus::require_found(msvc::MSVC_X64_CL, msvc::msvc_x64_cl()) else {
         return;
@@ -195,10 +248,12 @@ __declspec(dllexport) uint32_t func_1000(uint32_t a, uint32_t b, uint32_t c, uin
         ("call_live_home", true),
         ("call_uninitialized_frame", false),
         ("call_frame_flags", false),
-        ("call_read_after_pointer_write", true),
+        ("call_read_after_private_write", true),
     ];
     let mut names = wrappers.map(|(name, _)| name).to_vec();
     names.push("call_read_only_with_local");
+    let outside_writer = "call_read_after_pointer_write";
+    names.push(outside_writer);
     let copy_exports = ["call_fold_copies", "call_keep_overwritten_source"];
     names.extend(copy_exports);
     let Some(dll) = corpus::require_found(
@@ -275,6 +330,80 @@ __declspec(dllexport) uint32_t func_1000(uint32_t a, uint32_t b) {{
             rendered.source
         );
     }
+    let entry = export_entry(&snapshot, outside_writer);
+    let analysis = snapshot.analyze_ir(entry, 128).unwrap();
+    let [site] = analysis.frame.call_sites.as_slice() else {
+        panic!("expected one external writer call");
+    };
+    assert!(site.closed_integer_leaf);
+    assert_eq!(site.arguments[0].minimum_object_size, Some(4));
+    assert_eq!(
+        site.pointer_memory,
+        Some(PointerMemory {
+            reads: true,
+            writes: true
+        })
+    );
+    let rendered = render_native(&snapshot, entry, 128, Renderer::C);
+    assert_eq!(rendered.dialect, Some(Dialect::C), "{}", rendered.source);
+    let hook = format!("aletheia_call_{:x}", site.target_rva);
+    let name = &rendered.ast.as_ref().unwrap().signature.name;
+    let pointer = if rendered.source.lines().next().unwrap().contains("void *") {
+        "&output"
+    } else {
+        "(uint64_t)&output"
+    };
+    let source = format!(
+        r#"
+uint32_t {hook}(void *address, uint32_t salt) {{
+    uint32_t *word = address;
+    *word ^= salt;
+    return *word;
+}}
+{rendered_source}
+__declspec(dllexport) uint32_t func_1000(uint32_t initial, uint32_t salt) {{
+    uint32_t output = initial;
+    uint32_t result = {name}({pointer}, salt);
+    return output == (initial ^ salt) ? result : ~initial;
+}}
+"#,
+        rendered_source = rendered.source
+    );
+    let reference = checked_output(
+        Command::new(&python)
+            .args([
+                "-I",
+                "-c",
+                r#"
+import ctypes, json, sys
+function = ctypes.CDLL(sys.argv[1]).call_read_after_pointer_write
+function.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]
+function.restype = ctypes.c_uint32
+rows = []
+for initial, salt in json.loads(sys.argv[2]):
+    word = ctypes.c_uint32(initial)
+    result = function(ctypes.byref(word), salt)
+    rows.append([result, word.value])
+print(json.dumps(rows))
+"#,
+            ])
+            .arg(&dll)
+            .arg(serde_json::to_string(&inputs).unwrap()),
+    );
+    let native: Vec<(u32, u32)> = serde_json::from_slice(&reference.stdout).unwrap();
+    assert_eq!(native.len(), inputs.len());
+    let cases: Vec<_> = inputs
+        .iter()
+        .copied()
+        .zip(native)
+        .map(|(input, (result, written))| {
+            let [initial, salt] = input;
+            assert_eq!((result, written), (initial, initial ^ salt));
+            (input, result)
+        })
+        .collect();
+    assert_win64_c_export_returns(&source, &cases);
+
     let entry = export_entry(&snapshot, "call_read_only_with_local");
     let analysis = snapshot.analyze_ir(entry, 128).unwrap();
     assert_eq!(

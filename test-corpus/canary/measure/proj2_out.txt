@@ -1,0 +1,214 @@
+== 0x140001d20 refuses: cmp byte ptr [rcx+r11],0C0h
+   1d3f and r9d,7
+   1d43 mov rax,r8
+   1d46 xor r10d,r10d
+   1d49 sub rax,rcx
+   1d4c je short 0000000140001D76h
+   1d4e xor r11d,r11d
+   1d51 nop [rax+rax]
+   1d60 xor esi,esi
+   1d62 cmp byte ptr [rcx+r11],0C0h
+== 0x1400022b0 refuses: mov [r8+r9],ax
+   2307 imul eax,edx,2710h
+   230d mov edi,r10d
+   2310 sub edi,eax
+   2312 imul eax,edi,147Bh
+   2318 shr eax,13h
+   231b imul ebx,eax,64h
+   231e sub edi,ebx
+   2320 movzx eax,word ptr [rsi+rax*2]
+   2324 mov [r8+r9],ax
+== 0x140002ee0 refuses: mov r11,[rdx+rax+8]
+   2f3a sub r11d,eax
+   2f3d test r11b,7
+   2f41 je short 0000000140002F54h
+   2f43 inc rax
+   2f46 jmp short 0000000140002F26h
+   2f50 add rax,10h
+   2f54 cmp rax,r9
+   2f57 jae short 0000000140002F67h
+   2f59 mov r11,[rdx+rax+8]
+== 0x140003390 refuses: movzx edx,byte ptr [r14+rcx]
+   3400 mov rcx,r14
+   3403 mov r8,r13
+   3406 call 0000000140012EACh
+   340b test eax,eax
+   340d je 000000014000355Dh
+   3413 xor eax,eax
+   3415 xor ecx,ecx
+   3417 nop [rax+rax]
+   3420 movzx edx,byte ptr [r14+rcx]
+== 0x140003f10 refuses: mov rdi,[rdx+r10]
+   3f22 lea rax,[r8-10h]
+   3f26 xor r10d,r10d
+   3f29 movzx r11d,cl
+   3f2d mov r9,101010101010101h
+   3f37 imul r9,r11
+   3f3b mov r11,101010101010100h
+   3f45 mov rsi,8080808080808080h
+   3f4f nop 
+   3f50 mov rdi,[rdx+r10]
+== 0x140004120 refuses: add rax,rbp
+   4178 jne short 0000000140004192h
+   417a movzx ecx,r8b
+   417e lea r8,[140015686h]
+   4185 movzx ecx,byte ptr [r8+rcx*2+1]
+   418b mov [rbp+rax-4],cl
+   418f dec rax
+   4192 mov ecx,3
+   4197 sub rcx,rax
+   419a add rax,rbp
+== 0x140004670 refuses: movzx r9d,byte ptr [r11+r14]
+   46f4 sub r9,r12
+   46f7 inc r9
+   46fa mov [rbp-18h],r9
+   46fe lea r13,[r11+r8]
+   4702 mov rsi,r15
+   4705 mov r9,r8
+   4708 cmp r8,r9
+   470b jne 000000014000483Ah
+   4711 movzx r9d,byte ptr [r11+r14]
+== 0x140005bbf refuses: mov bl,[r11+r8]
+   5c06 inc r8
+   5c09 mov [r10+10h],r8
+   5c0d test al,al
+   5c0f je short 0000000140005C41h
+   5c11 movzx eax,al
+   5c14 mov r9d,0Ah
+   5c1a cmp rsi,r8
+   5c1d je short 0000000140005C58h
+   5c1f mov bl,[r11+r8]
+== 0x14000e360 refuses: movzx edi,byte ptr [rdx+rsi]
+   e572 lea r11,[r9+1]
+   e576 sub r10,r11
+   e579 je short 000000014000E5CCh
+   e57b lea r11,[rax+r9]
+   e57f inc r11
+   e582 neg r8
+   e585 xor esi,esi
+   e587 nop [rax+rax]
+   e590 movzx edi,byte ptr [rdx+rsi]
+== 0x140010710 refuses: ud2 
+   0321 add rsp,28h
+   0325 pop rsi
+   0326 pop rbp
+   0327 jmp qword ptr [1400141B8h]
+   0710 push rbp
+   0711 sub rsp,20h
+   0715 lea rbp,[rsp+20h]
+   071a call 0000000140010730h
+   071f ud2 
+== 0x140010c00 refuses: ud2 
+   0c30 add rsp,20h
+   0c34 pop rdi
+   0c35 pop rsi
+   0c36 pop rbp
+   0c37 ret 
+   0c38 mov ecx,8
+   0c3d mov edx,10h
+   0c42 call 00000001400130B7h
+   0c47 ud2 
+== 0x140010d60 refuses: ud2 
+   0d2d pop rsi
+   0d2e pop rbp
+   0d2f jmp r8
+   0d60 push rbp
+   0d61 sub rsp,20h
+   0d65 lea rbp,[rsp+20h]
+   0d6a call 0000000140010D80h
+   0d6f call 0000000140010DD0h
+   0d74 ud2 
+== 0x140012914 refuses: or qword ptr [rax],24h
+   2904 lea rax,[14001C260h]
+   290b ret 
+   290c lea rax,[14001C268h]
+   2913 ret 
+   2914 sub rsp,28h
+   2918 call 0000000140012904h
+   291d or qword ptr [rax],24h
+== 0x140012b10 refuses: mov rbx,[rdi+8]
+   2b4a je short 0000000140012B59h
+   2b4c mov rbx,[rsp+30h]
+   2b51 xor eax,eax
+   2b53 add rsp,20h
+   2b57 pop rdi
+   2b58 ret 
+   2b59 call 0000000140012EC4h
+   2b5e mov [rax],rbx
+   2b61 mov rbx,[rdi+8]
+== 0x140012b74 refuses: mov rax,[rbx]
+   2b74 mov [rsp+8],rbx
+   2b79 push rdi
+   2b7a sub rsp,20h
+   2b7e lea rbx,[140018DD0h]
+   2b85 lea rdi,[140018DD0h]
+   2b8c jmp short 0000000140012BA0h
+   2b8e mov rax,[rbx]
+== 0x140012bb0 refuses: mov rax,[rbx]
+   2bb0 mov [rsp+8],rbx
+   2bb5 push rdi
+   2bb6 sub rsp,20h
+   2bba lea rbx,[140018DE0h]
+   2bc1 lea rdi,[140018DE0h]
+   2bc8 jmp short 0000000140012BDCh
+   2bca mov rax,[rbx]
+== 0x140012fa0 refuses: ud2 
+   0d2e pop rbp
+   0d2f jmp r8
+   2fa0 push rbp
+   2fa1 sub rsp,20h
+   2fa5 lea rbp,[rsp+20h]
+   2faa test rcx,rcx
+   2fad jne short 0000000140012FB6h
+   2faf call 00000001400130E0h
+   2fb4 ud2 
+== 0x140012fc0 refuses: ud2 
+   3010 mov [rsi],rdi
+   3013 add rsp,40h
+   3017 pop rdi
+   3018 pop rsi
+   3019 pop rbp
+   301a ret 
+   301b xor ecx,ecx
+   301d call 0000000140012FA0h
+   3022 ud2 
+== 0x140013040 refuses: mov [rsi+rax],rdi
+   3089 xor edi,edi
+   308b jmp short 00000001400130A7h
+   308d mov rcx,rdi
+   3090 call 0000000140010300h
+   3095 test rax,rax
+   3098 jne short 0000000140013077h
+   309a mov qword ptr [rsi+8],1
+   30a2 mov eax,10h
+   30a7 mov [rsi+rax],rdi
+== 0x140013520 refuses: mov [rsi+8],rax
+   3567 mov [rsp+20h],r9
+   356c lea rcx,[rbp-18h]
+   3570 mov rdx,rax
+   3573 mov r9,rdi
+   3576 call 00000001400135B0h
+   357b cmp dword ptr [rbp-18h],1
+   357f je short 000000014001359Dh
+   3581 mov rax,[rbp-10h]
+   3585 mov [rsi+8],rax
+== 0x1400135b0 refuses: mul qword ptr [rbp+58h]
+   35b4 push rdi
+   35b5 push rbx
+   35b6 sub rsp,20h
+   35ba lea rbp,[rsp+20h]
+   35bf mov rax,r9
+   35c2 mov r9,rdx
+   35c5 mov rsi,rcx
+   35c8 mov rbx,[rbp+50h]
+   35cc mul qword ptr [rbp+58h]
+== 0x140013c31 refuses: ud2 
+   3a44 lea rbx,[14001871Ch]
+   3a4b movsxd rdx,[rbx+rdx*4]
+   3a4f add rdx,rbx
+   3a52 jmp rdx
+   3c31 push rbp
+   3c32 sub rsp,20h
+   3c36 lea rbp,[rsp+20h]
+   3c3b call 00000001400134D0h
+   3c40 ud2 

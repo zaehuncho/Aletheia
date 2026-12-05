@@ -6,7 +6,7 @@
 
 **A defensive reverse-engineering workbench for Windows PEs.**
 **Triage → dynamic unpacking → import reconstruction → disassembly → SSA IR → decompilation → readable C-ish source.**
-**Native Rust + Tauri workbench UI; Python engine as the reference implementation; a clean-room VT-x/EPT hypervisor scaffold on the side.**
+**Native Rust + Tauri workbench UI and `aletheia` CLI; a clean-room VT-x/EPT hypervisor scaffold on the side; the Python package remains only as a frozen test oracle.**
 
 Where [Lethe](https://github.com/zaehuncho/Lethe) *conceals*, Aletheia *reveals* — the name is Greek for **truth / un-concealment**, the literal antonym of *lethe* (oblivion). Point it at a packed or suspicious binary and it tells you how it is protected, runs it under observation, dumps the code it hides, resolves the dumped imports, symbolically explores paths, folds obfuscator patterns out, and turns the recovered machine code into readable C-ish pseudocode.
 
@@ -39,21 +39,21 @@ Current community builds are not Authenticode-signed, so Windows may show a Smar
 
 ### The engine (Rust — `rust/aletheia-core/`)
 
+The shipping engine. ~60 modules covering the full pipeline: PE/ELF/Mach-O
+parsing and metadata, packer detection, bounded disassembly, the versioned
+native IR with SSA, symbolic execution, deobfuscation passes, structuring
+decompilation to C, Win32-API-aware annotation, string recovery, project
+persistence, dynamic unpacking, and the ground-truth corpus scorer. See
+[`docs/native-analysis.md`](docs/native-analysis.md) for interfaces and
+[`docs/python-engine.md`](docs/python-engine.md) for the oracle contract.
+
 | Module | What |
 |---|---|
-| `pe.rs` | Zero-dep PE reader — sections, entropy, R/W/X, import table walk, RVA↔offset, `.NET` detection. Port of `aletheia/pe.py`. |
+| `pe.rs` | Zero-dep PE reader — sections, entropy, R/W/X, import table walk, RVA↔offset, `.NET` detection, plus CLR/Authenticode/Go/RTTI/resource metadata. Port of `aletheia/pe.py`. |
 | `detect.rs` | Packer verdict — UPX, VMProtect, Themida/WinLicense, Enigma, ASPack, MPRESS, PECompact, MEW, FSG, Obsidium, Petite, Lethe. Byte-equivalent to `aletheia/detect.py`. |
 | `disasm.rs` | iced-x86 recursive descent + CFG + xrefs. |
-| `decompile.rs` | Lightweight x64 → C-like emitter with source-to-assembly mapping. |
+| `ir.rs` + `decompile/` | Versioned IR, SSA, symbolic layer, and the full lower→AST→structure→C pipeline. |
 | `unpack.rs` | Win32 Debug API single-stepper with three unpack levers — see below. |
-
-### The engine (Python — `aletheia/`, reference implementation)
-
-Reference implementation with SSA/dataflow regression coverage and 12 decompiler golden files.
-Same behavior as the Rust engine for the ported modules; **the full**
-**SSA-driven decompilation pipeline lives here** (`ir.py` + `dataflow.py` +
-`simplify.py` + `structuring.py` + `decompile.py`) and hasn't been ported
-to Rust yet. See the module table in [`docs/python-engine.md`](docs/python-engine.md).
 
 ### The hypervisor scaffold (C — `hv/`)
 
@@ -111,27 +111,29 @@ Drag the divider bars to resize any pane. Drag any pane's header onto
 another pane's header to swap positions. Ctrl+F focuses find in the
 top-most center pane.
 
-### CLI (Python)
+### CLI (Rust `aletheia`)
 
 ```bash
-# Install the reference engine and full test dependencies
-python -m pip install -e ".[dev]"
+# Static analysis to versioned JSON (also --batch for directories,
+# JSON-RPC, and a read-only MCP server -- see docs/native-analysis.md)
+aletheia sample.exe --count 500 --ir --out analysis.json
 
-# 1. Static triage
-python aletheia.py suspect.exe
-
-# 2. Dump every loaded module of a live process
-python aletheia.py dump-process <pid> --out dumps/
-
-# 3. Full-pipeline benchmark on notepad.exe
-python aletheia.py benchmark C:\Windows\System32\notepad.exe --out bench/
-
-# 4. Ghidra interop — export as script + JSON for import
-python aletheia.py ghidra-export project.json --out ghidra/
-
-# 5. Full test suite
-python -m pytest -q                                       # includes Windows integration tests
+# Dynamic unpack of a sample (disposable VM only -- it is a debugger,
+# not a sandbox; the workbench asks for confirmation first)
+aletheia run-unpack suspect.exe
 ```
+
+### Python oracle (test-only)
+
+```bash
+python -m pip install -e ".[dev]"
+python aletheia.py suspect.exe          # read-only static triage
+python -m pytest -q                     # golden + parity suite
+```
+
+The Python package no longer ships a dynamic layer, project model, or
+Ghidra/IDA exporters — the Rust engine covers all of it. It exists so the
+Rust ports can be regression-checked against a frozen reference.
 
 ### Engine, from Rust
 
@@ -161,10 +163,11 @@ selections. Native decoding follows backward/cross-section direct targets under
 in-traversal instruction and mapping budgets, with explicit partial-result notes.
 Only x86/x64 instruction analysis is enabled; other machine types remain metadata-only.
 
-The Rust PE parser and detector are compared against Python on shared generated
-fixtures. Python projects use atomic saves, validated metadata, and retained
-sample identity. For the native static JSON CLI, interfaces, limits, and repeatable
-quality gates, see [native analysis](docs/native-analysis.md).
+The Rust PE parser and detector are compared field-for-field against the
+Python oracle on shared generated fixtures. Native analyst projects use
+atomic saves, validated metadata, and retained sample identity. For the
+native static JSON CLI, interfaces, limits, and repeatable quality gates,
+see [native analysis](docs/native-analysis.md).
 
 ---
 
@@ -175,7 +178,7 @@ quality gates, see [native analysis](docs/native-analysis.md).
 | `notepad.exe` (raw) | likely clean 100% | 30 ms | no detection (20 s budget, no false positive) |
 | `aletheia_canary.exe` (raw) | likely clean 100% | 30 ms | detected 2.7 s (MEM_PRIVATE at OEP `0x…`) |
 | `aletheia_canary_upx.exe` (UPX-packed) | PACKED 100% — UPX | 30 ms | detected **14 ms** (in-image UPX0 jump) |
-| `notepad.exe` full pipeline (Python) | likely clean 100% | 6.3 s | — 203 functions decompiled, 4 MB of C-ish |
+| `notepad.exe` full pipeline (historical Python run) | likely clean 100% | 6.3 s | — 203 functions decompiled, 4 MB of C-ish |
 
 ---
 
@@ -183,9 +186,9 @@ quality gates, see [native analysis](docs/native-analysis.md).
 
 Every heuristic that can lie says so on its output. The load-bearing ones:
 
-- **Rust decompiler** lowers individual instructions and structures a limited
-  set of branches and loops. Run the Python engine for SSA, memory analysis,
-  and basic signature and type recovery.
+- **Decompiler** coverage is bounded per function — unsupported instructions,
+  irreducible flow, and unproven predicates surface as typed refusals and
+  warnings, never silent guesses.
 - **Symbolic execution** is structural satisfiability only — path
   constraints like `x + y > 10 AND x < 5` are not SMT-solved.
 - **PDB** public symbol lookup and full debug data use separate paths. The
@@ -211,10 +214,10 @@ rust/                        Native workbench + engine
   aletheia-core/               Rust engine: pe / detect / disasm / decompile / unpack
   aletheia-app/                Tauri + React workbench
 
-aletheia/                    Python reference implementation (21 modules)
-tools/                       Benchmark harness + Ghidra export
+aletheia/                    Python test oracle (9 modules, frozen reference)
+tools/                       Decompiler comparison + release/verification gates
 viewer/                      Offline HTML analysis dashboard
-tests/                       389 tests, 12 golden files
+tests/                       Golden files + oracle/parity/regression suite
   goldens/decompile/           pre-Rust behavior lock
 
 hv/                          Clean-room VT-x/EPT + SVM/NPT HV scaffold
@@ -233,8 +236,10 @@ ROADMAP.md                   What's done, what's next
 
 ## Status
 
-**v0.2.0** — current source version. Python engine locked by 12 golden
-files (regen via `ALETHEIA_UPDATE_GOLDENS=1`). CI validates Python, Rust,
+**v0.2.0+** — the Rust engine is the shipping implementation; the Python
+package is a frozen test oracle locked by 12 golden files (regen via
+`ALETHEIA_UPDATE_GOLDENS=1`) and the `pe_parity.py` fixture corpus. CI
+validates Python, Rust,
 frontend, and publication policy on every push and pull request. A `v0.2.0`
 tag builds the MSI and NSIS installers and publishes SHA-256 checksums.
 

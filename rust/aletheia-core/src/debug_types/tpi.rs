@@ -63,6 +63,7 @@ pub(super) struct ArgumentTypes {
     pub enumerations: Vec<Enumeration>,
     pub omitted_enumerations: Option<usize>,
     pub narrow_integer_result: Option<crate::ir::Width>,
+    pub declared_signature: Option<crate::ir::types::solve::DeclaredSignature>,
 }
 
 pub(super) fn read_arguments_cancellable(
@@ -80,6 +81,12 @@ pub(super) fn read_arguments_cancellable(
     let mut imported = Vec::new();
     let mut constructor = None;
     let mut destructor = false;
+    let mut declared_signature = (signature.abi_known && signature.member.is_none()).then(|| {
+        crate::ir::types::solve::DeclaredSignature {
+            parameters: Vec::with_capacity(signature.count),
+            result: types.declared_value(signature.return_type),
+        }
+    });
     if let Some((class, this)) = signature.receiver {
         match (types.class(class), types.parameter(this)) {
             (Some((index, class)), Some((true, layout))) if index == layout.type_index => {
@@ -104,6 +111,9 @@ pub(super) fn read_arguments_cancellable(
         let Some(index) = signature.arguments.u32() else {
             return Ok(None);
         };
+        if let Some(declared) = &mut declared_signature {
+            declared.parameters.push(types.declared_value(index));
+        }
         if let Some((by_pointer, layout)) = types.parameter(index) {
             imported.push(ParameterLayout {
                 position,
@@ -196,6 +206,9 @@ pub(super) fn read_arguments_cancellable(
         enumerations,
         omitted_enumerations: (omitted > 0).then_some(omitted),
         narrow_integer_result,
+        declared_signature: declared_signature.filter(|signature| {
+            signature.result.is_some() || signature.parameters.iter().any(Option::is_some)
+        }),
     }))
 }
 
@@ -931,6 +944,39 @@ impl<'a> Types<'a> {
             _ => return None,
         };
         Some((u8::try_from(primitive_size(index)?).ok()?, signed))
+    }
+
+    fn declared_value(&self, index: u32) -> Option<crate::ir::types::solve::DeclaredValue> {
+        use crate::ir::types::solve::{DeclaredValue, ValueType};
+        let index = self.strip_modifiers(index)?;
+        if self
+            .call_value(index)
+            .is_some_and(|value| matches!(value, CallValue::Integer(Width::W64)))
+            && (0x600..=0x6ff).contains(&index)
+        {
+            return Some(DeclaredValue {
+                width: Width::W64,
+                ty: ValueType::Pointer,
+            });
+        }
+        // CodeView's plain char record does not encode /J signedness.
+        if index == 0x70 {
+            return None;
+        }
+        let (bytes, signed) = self.enum_storage(index)?;
+        let width = match bytes {
+            1 => Width::W8,
+            2 => Width::W16,
+            4 => Width::W32,
+            8 => Width::W64,
+            _ => return None,
+        };
+        let ty = if signed {
+            ValueType::Signed
+        } else {
+            ValueType::Unsigned
+        };
+        Some(DeclaredValue { width, ty })
     }
 
     pub(super) fn enumeration(&self, index: u32) -> Option<Enumeration> {

@@ -113,8 +113,7 @@ pub(in crate::ir::calls) fn proves_stack_confinement(
     )?;
     // Reads through pointers can affect values and branches, but cannot
     // overwrite a saved lane. The write checks above supply that guarantee.
-    let pointer_writes = vec![None; function.instructions.len()];
-    saves.proves(callee, &layout, &live, &nested, &pointer_writes, cancel)
+    saves.proves(callee, &layout, &live, &nested, |_| false, cancel)
 }
 
 fn fixed_stack_write(operation: &Operation, rsp: i64) -> Option<(i64, i64)> {

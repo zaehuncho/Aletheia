@@ -6,6 +6,29 @@ version scheme is [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Removed
+
+- **Python engine demoted to test oracle.** The `aletheia` package is cut to
+  the frozen reference subset (`pe`, `detect`, `disasm`, `ir`, `dataflow`,
+  `simplify`, `structuring`, `decompile`, `symexec`) that generates the 12
+  decompiler golden files and backs the Rust `pe_parity.py` fixture oracle.
+  Deleted modules: `antidebug`, `behavior`, `capabilities`, `debugger`,
+  `diff`, `dump`, `extract`, `imports`, `pdb`, `procdump`, `project`,
+  `signatures`, `unpack`, the bundled `aletheia/data/` MSVC fingerprint
+  catalog, and the `dump-process` / `ghidra-export` / `benchmark` CLI
+  subcommands. `python aletheia.py <file>` still does read-only static
+  triage; everything else lives in the Rust engine.
+- **`tools/benchmark` packer harness** (`runner.py`, packer adapters, tier-B
+  host-execution policy) removed with the Python dynamic layer;
+  `compare_decompilers.py` remains for Ghidra-vs-native pseudocode comparison.
+- **`tools/ghidra_export/exporter.py`** (Aletheia→Ghidra project export)
+  removed with the Python project model; the Ghidra→Aletheia headless
+  annotation report (`ExportAletheiaAnnotations.java`) is unchanged.
+- Python tests covering removed modules deleted; `tools/release_check.py`
+  no longer requires the Python-side fingerprint catalog or its parity with
+  the Rust copy. `tools/verify_workbench.py --offline-python` is now a
+  deprecated no-op.
+
 ### Added
 
 - Reusable native static-analysis snapshots, bounded multi-section decoding,

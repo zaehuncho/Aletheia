@@ -10,6 +10,7 @@ mod go_symbols;
 mod msvc_rtti;
 mod resources;
 mod rust_panic;
+mod stable_data;
 mod tables;
 
 use super::{PeInfo, codeview, image::Image};
@@ -42,6 +43,7 @@ pub use resources::{
     ResourceKey, Version, VersionString, VersionTranslation,
 };
 pub use rust_panic::{RustPanicLocation, RustPanics, RustRegistrySources, RustcSources};
+pub(crate) use stable_data::has_stable_win64_data;
 pub use tables::{GuardPointer, LoadConfig, Relocation, Tls, TlsCallback};
 
 const DIRECTORY_NAMES: [&str; 16] = [
@@ -63,6 +65,117 @@ const DIRECTORY_NAMES: [&str; 16] = [
     "Reserved",
 ];
 const MAX_LABEL_BYTES: usize = 256;
+
+/// Whether code decoded from disk has the same instruction bytes after
+/// rebasing. Refuse a partial relocation inventory and any relocation that
+/// can overlap executable sections.
+pub(crate) fn has_stable_code(
+    bytes: &[u8],
+    pe: &PeInfo,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    has_stable_code_and_range(bytes, pe, None, cancel)
+}
+
+/// A single Win64 loader write initializes this read-only slot. The slot
+/// and its referencing code are stable under rebasing.
+pub(crate) fn read_only_import_slot(
+    bytes: &[u8],
+    pe: &PeInfo,
+    slot: u32,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    let Some(end) = slot.checked_add(8) else {
+        return Ok(false);
+    };
+    if !slot.is_multiple_of(8)
+        || slot < pe.size_of_headers
+        || end > pe.size_of_image
+        || !super::unique_loader_slot(bytes, pe, slot)
+    {
+        return Ok(false);
+    }
+    let mut sections = pe.sections.iter().filter(|section| {
+        let extent = section.vsize.max(section.raw_size);
+        extent != 0
+            && section.vaddr < end
+            && u64::from(slot) < u64::from(section.vaddr) + u64::from(extent)
+    });
+    let Some(section) = sections.next() else {
+        return Ok(false);
+    };
+    let mapped = if section.vsize == 0 {
+        section.raw_size
+    } else {
+        section.vsize
+    };
+    if sections.next().is_some()
+        || !section.readable
+        || section.executable
+        || section.writable
+        || slot < section.vaddr
+        || u64::from(end) > u64::from(section.vaddr) + u64::from(mapped)
+        || super::rva_range(std::slice::from_ref(section), 0, slot, 8, bytes.len()).is_none()
+    {
+        return Ok(false);
+    }
+    let slot = u64::from(slot)..u64::from(end);
+    if super::has_writable_image_page(pe, slot.start, slot.end) {
+        return Ok(false);
+    }
+    has_stable_code_and_range(bytes, pe, Some(slot), cancel)
+}
+
+pub(crate) fn has_stable_code_and_range(
+    bytes: &[u8],
+    pe: &PeInfo,
+    data: Option<std::ops::Range<u64>>,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    let Some(image) = Image::new(bytes, pe) else {
+        return Ok(false);
+    };
+    let Some((rva, size)) = image.directory(5) else {
+        return Ok(true);
+    };
+    if image.span(rva, size).is_none() {
+        return Ok(false);
+    }
+    let mut warnings = Vec::new();
+    let relocations = tables::relocations(&image, &mut warnings, cancel)?;
+    if !warnings.is_empty() {
+        return Ok(false);
+    }
+    let mut stable_ranges: Vec<_> = pe
+        .sections
+        .iter()
+        .filter(|section| section.executable)
+        .map(|section| {
+            let start = u64::from(section.vaddr);
+            start..start + u64::from(section.vsize.max(section.raw_size))
+        })
+        .collect();
+    let directory_start = u64::from(rva);
+    stable_ranges.push(directory_start..directory_start + size as u64);
+    stable_ranges.extend(data);
+    for relocation in relocations {
+        cancel.check()?;
+        let width = match relocation.type_id {
+            1 | 2 | 4 => 2,
+            3 => 4,
+            10 => 8,
+            _ => return Ok(false),
+        };
+        let start = u64::from(relocation.target_rva);
+        if stable_ranges
+            .iter()
+            .any(|section| start < section.end && section.start < start + width)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {

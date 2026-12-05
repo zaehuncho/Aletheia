@@ -14,6 +14,7 @@ PUBLIC call_private_initializer
 PUBLIC call_copied_private_initializer
 PUBLIC call_private_reader_writer
 PUBLIC call_read_after_pointer_write
+PUBLIC call_read_after_private_write
 PUBLIC call_read_only_with_local
 PUBLIC call_fold_copies
 PUBLIC call_keep_overwritten_source
@@ -251,6 +252,18 @@ call_read_after_pointer_write PROC FRAME
     ret
 call_read_after_pointer_write ENDP
 
+call_read_after_private_write PROC FRAME
+    sub rsp, 38h
+    .allocstack 38h
+    .endprolog
+    mov DWORD PTR [rsp+30h], edx
+    lea rcx, [rsp+30h]
+    call pointer_write
+    xor eax, DWORD PTR [rsp+30h]
+    add rsp, 38h
+    ret
+call_read_after_private_write ENDP
+
 call_read_only_with_local PROC FRAME
     sub rsp, 38h
     .allocstack 38h
@@ -428,6 +441,7 @@ read_saved_home_through_pointer PROC FRAME
     .endprolog
     xor ebx, ebx
     mov rbx, QWORD PTR [rsp+8]
+    lea rcx, [rsp+8]
     mov eax, DWORD PTR [rcx]
     ret
 read_saved_home_through_pointer ENDP

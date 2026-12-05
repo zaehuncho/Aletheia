@@ -2647,10 +2647,59 @@ type ResolvedVirtualCall = {
     slot_index: number; table_rva: number; target_rva: number
 }
 
+type HashConstant = { value_hex: string; va: number }
+
+type HashLoop = {
+    algorithm: "fnv1" | "fnv1a" | "djb2"
+    width: "w32" | "w64"
+    seed: HashConstant
+    multiplier: HashConstant
+    byte_load_va: number
+    mix_va: number
+    multiply_va: number
+    back_edge_va: number
+}
+
+type CrcLoop = {
+    kind: "ieee" | "castagnoli"
+    seed: HashConstant
+    polynomial_hex: string
+    polynomial_sites: number[]
+    byte_load_va: number
+    byte_mix_va: number
+    bit_loop?: { iterations: HashConstant; back_edge_va: number }
+    back_edge_va: number
+    final_invert_va: number
+}
+
+type MurmurLoop = {
+    seed: HashConstant
+    constants: HashConstant[]
+    block_load_sites: number[]
+    block_back_edge_va: number
+    tail_selector_va: number
+    tail_load_sites: number[]
+    finalizer_va: number
+}
+
+type MemoryAccess = { va: number; kind: "read" | "write" }
+type MemoryLoop = {
+    kind: "forward_byte_copy" | "byte_fill" | "nul_length" | "unsigned_byte_compare"
+    guard_va: number
+    back_edge_va: number
+    mismatch_va?: number
+    entry_accesses: MemoryAccess[]
+    iteration_accesses: MemoryAccess[]
+}
+
 type Decompiled = {
     vtable_writes?: VtableWrite[]
     virtual_calls?: VirtualCall[]
     resolved_virtual_calls?: ResolvedVirtualCall[]
+    hash_loops?: HashLoop[]
+    crc_loops?: CrcLoop[]
+    murmur_loops?: MurmurLoop[]
+    memory_loops?: MemoryLoop[]
     name: string; source: string; warnings: string[]
     source_locations?: { line: number; address: number }[]
     control_flow?: { gotos: number; unresolved_transfers: number }
@@ -2890,6 +2939,11 @@ function DecompilePane({ path, sessionId, rva, refreshKey, query, matchIdx, onCo
             </p>}
             {!!(d.vtable_writes?.length || d.virtual_calls?.length || d.resolved_virtual_calls?.length) &&
                 <CppVtableEvidence report={d} assemblyAddresses={assemblyAddresses} onAssembly={onAssembly} />}
+            {!!(d.hash_loops?.length || d.crc_loops?.length || d.murmur_loops?.length) &&
+                <HashLoopEvidence loops={d.hash_loops} checksums={d.crc_loops} murmur={d.murmur_loops}
+                    assemblyAddresses={assemblyAddresses} onAssembly={onAssembly} />}
+            {!!d.memory_loops?.length && <MemoryLoopEvidence loops={d.memory_loops}
+                assemblyAddresses={assemblyAddresses} onAssembly={onAssembly} />}
             {d.irreducible_flow && <IrreducibleFlowEvidence report={d.irreducible_flow} assemblyAddresses={assemblyAddresses} onAssembly={onAssembly} />}
             {d.dispatcher_reduction && (d.dispatcher_reduction.changes.length > 0 || !d.predicate_reduction) &&
                 <DispatcherEvidence report={d.dispatcher_reduction} onAssembly={onAssembly} />}
@@ -2938,6 +2992,78 @@ function DecompilePane({ path, sessionId, rva, refreshKey, query, matchIdx, onCo
 
 const proofPanelClass = "border-b border-[var(--color-al-border)] px-3 py-2 text-[11px] text-[var(--color-al-text-mute)]"
 const proofAddressClass = "mono text-[var(--color-al-accent)] hover:underline"
+
+function MemoryLoopEvidence({ loops, assemblyAddresses, onAssembly }: {
+    loops: MemoryLoop[]; assemblyAddresses: ReadonlySet<number>; onAssembly: (address: number) => void
+}) {
+    const names: Record<MemoryLoop["kind"], string> = {
+        forward_byte_copy: "Forward byte copy",
+        byte_fill: "Byte fill",
+        nul_length: "NUL-terminated length",
+        unsigned_byte_compare: "Unsigned byte comparison",
+    }
+    const address = (va: number) => assemblyAddresses.has(va)
+        ? <button type="button" className={proofAddressClass} onClick={() => onAssembly(va)}>{hex(va)}</button>
+        : <span className="mono">{hex(va)}</span>
+    const trace = (sites: MemoryAccess[]) => sites.map((site, i) =>
+        <Fragment key={`${site.kind}:${site.va}`}>
+            {i > 0 && " → "}{site.kind === "read" ? "Read at " : "Write at "}{address(site.va)}
+        </Fragment>)
+    return <details className={proofPanelClass}>
+        <summary className="cursor-pointer">Memory loops</summary>
+        <ul className="mt-2 space-y-2">
+            {loops.map(loop => <li key={loop.back_edge_va}>
+                {names[loop.kind]}
+                {loop.entry_accesses.length > 0 && <div>Before the loop · {trace(loop.entry_accesses)}</div>}
+                <div>Each iteration · {trace(loop.iteration_accesses)}</div>
+                <div>Guard at {address(loop.guard_va)} · back edge at {address(loop.back_edge_va)}
+                    {loop.mismatch_va !== undefined && <> · mismatch exit at {address(loop.mismatch_va)}</>}</div>
+            </li>)}
+        </ul>
+    </details>
+}
+
+function HashLoopEvidence({ loops, checksums, murmur, assemblyAddresses, onAssembly }: {
+    loops?: HashLoop[]; checksums?: CrcLoop[]; murmur?: MurmurLoop[]
+    assemblyAddresses: ReadonlySet<number>; onAssembly: (address: number) => void
+}) {
+    const names = { fnv1: "FNV-1", fnv1a: "FNV-1a", djb2: "djb2" }
+    const address = (va: number) => assemblyAddresses.has(va)
+        ? <button type="button" className={proofAddressClass} onClick={() => onAssembly(va)}>{hex(va)}</button>
+        : <span className="mono">{hex(va)}</span>
+    const locations = (sites: number[]) => sites.map((va, i) =>
+        <Fragment key={va}>{i > 0 && ", "}{address(va)}</Fragment>)
+    const hashes = loops?.length || murmur?.length
+    return <details className={proofPanelClass}>
+        <summary className="cursor-pointer">
+            {checksums?.length ? (hashes ? "Hash and checksum loops" : "Checksum loops") : "Hash loops"}
+        </summary>
+        <ul className="mt-2 space-y-2">
+            {loops?.map(loop => <li key={loop.back_edge_va}>
+                {names[loop.algorithm]} · {loop.width === "w32" ? 32 : 64} bits
+                <div>Seed {loop.seed.value_hex} at {address(loop.seed.va)} · multiplier {loop.multiplier.value_hex} at {address(loop.multiplier.va)}</div>
+                <div>Byte load at {address(loop.byte_load_va)} · mix at {address(loop.mix_va)} · multiply at {address(loop.multiply_va)} · back edge at {address(loop.back_edge_va)}</div>
+            </li>)}
+            {checksums?.map(loop => <li key={loop.back_edge_va}>
+                {loop.kind === "ieee" ? "CRC-32 (IEEE)" : "CRC-32C (Castagnoli)"} · seed {loop.seed.value_hex} at {address(loop.seed.va)}
+                <div>Reflected polynomial {loop.polynomial_hex} at {locations(loop.polynomial_sites)}</div>
+                {loop.bit_loop
+                    ? <div>Eight bit steps per byte · count set at {address(loop.bit_loop.iterations.va)} · bit back edge at {address(loop.bit_loop.back_edge_va)}</div>
+                    : <div>Eight unrolled bit steps per byte</div>}
+                <div>Byte load at {address(loop.byte_load_va)} · mix at {address(loop.byte_mix_va)} · byte back edge at {address(loop.back_edge_va)} · final complement at {address(loop.final_invert_va)}</div>
+            </li>)}
+            {murmur?.map(loop => <li key={loop.block_back_edge_va}>
+                MurmurHash3 x86-32 · seed {loop.seed.value_hex} at {address(loop.seed.va)}
+                <div>Block loads at {locations(loop.block_load_sites)} · back edge at {address(loop.block_back_edge_va)}</div>
+                <div>Tail selector at {address(loop.tail_selector_va)} · tail loads at {locations(loop.tail_load_sites)} · finalizer at {address(loop.finalizer_va)}</div>
+                <div>Constants {loop.constants.map((constant, i) =>
+                    <Fragment key={`${constant.va}:${constant.value_hex}`}>
+                        {i > 0 && ", "}{constant.value_hex} at {address(constant.va)}
+                    </Fragment>)}</div>
+            </li>)}
+        </ul>
+    </details>
+}
 
 function CppVtableEvidence({ report, assemblyAddresses, onAssembly }: {
     report: Pick<Decompiled, "vtable_writes" | "virtual_calls" | "resolved_virtual_calls">

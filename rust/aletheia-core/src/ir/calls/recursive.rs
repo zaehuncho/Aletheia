@@ -1,7 +1,10 @@
 //! Infer signatures for closed recursive components, then prove their effects.
 
 use super::graph::{LocalFunction, Sites};
-use super::{CallResultWidth, Callee, ReturnObservation, observed_result, recover, summary};
+use super::{
+    CallResultWidth, Callee, ImageMemory, PointerMemory, ReturnObservation, leaf, observed_result,
+    recover, summary,
+};
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::flow::{Layout, Ssa};
 use crate::ir::frame::StackRegion;
@@ -69,9 +72,11 @@ pub(super) fn prove(
             Callee {
                 local: body.local.clone(),
                 observed_result: None,
+                projected_result: None,
                 stack_inputs: Vec::new(),
                 leaf_proof: None,
                 closed_integer_summary: true,
+                reads_incoming_volatile: false,
             },
         );
     }
@@ -185,18 +190,86 @@ fn prove_installed(
             *stored = frame;
         }
         if !changed {
-            for body in bodies {
-                let local = &callees[&body.va].local;
-                if !supports_signature(local)
-                    || !summary::prove(local, &body.layout, &body.ssa, &[], cancel)?
-                {
-                    return Ok(false);
-                }
-            }
-            return Ok(true);
+            return prove_memory_effects(bodies, callees, cancel);
         }
     }
     Ok(false)
+}
+
+fn prove_memory_effects(
+    bodies: &[Body<'_>],
+    callees: &mut BTreeMap<u64, Callee>,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    let imported_calls = BTreeMap::new();
+    // Start with no memory effects. Each round proves the original bodies
+    // against the preceding round, including the binding at each call.
+    // Publish only if every body proves the same contract it assumed.
+    for _ in 0..=4 * bodies.len() {
+        let fixed = |target| {
+            callees
+                .get(&target)
+                .and_then(|callee| callee.leaf_proof.as_ref())
+                .filter(|proof| proof.fixed_pointer_effects)
+                .map(|_| leaf::PointerEffects::Fixed)
+        };
+        let mut next = Vec::with_capacity(bodies.len());
+        for body in bodies {
+            cancel.check()?;
+            let mut local = body.local.clone();
+            local.frame.call_sites = recover(
+                &body.layout,
+                &body.ssa,
+                body.sites,
+                callees,
+                &local.stack_states,
+                &mut local.frame,
+                cancel,
+            )?;
+            if !supports_signature(&local)
+                || local.frame.arguments != callees[&body.va].local.frame.arguments
+            {
+                return Ok(false);
+            }
+            let Some(proof) = summary::proof(
+                &local,
+                (&body.layout, &body.ssa),
+                &[],
+                None,
+                &fixed,
+                &imported_calls,
+                cancel,
+            )?
+            else {
+                return Ok(false);
+            };
+            let has_pointer_memory = proof.memory.reads || proof.memory.writes;
+            if has_pointer_memory && !proof.fixed_pointer_effects {
+                return Ok(false);
+            }
+            let has_memory = has_pointer_memory || proof.image_memory.observed();
+            next.push((local.frame, has_memory.then_some(proof)));
+        }
+        let mut changed = false;
+        for (body, (frame, proof)) in bodies.iter().zip(next) {
+            let stored = callees.get_mut(&body.va).expect("provisional callee");
+            changed |= footprint(stored.leaf_proof.as_ref()) != footprint(proof.as_ref());
+            stored.local.frame = frame;
+            stored.leaf_proof = proof;
+        }
+        if !changed {
+            return Ok(true);
+        }
+    }
+    // A recursive edge that keeps shifting a pointer can keep growing its
+    // required extent. An exhausted proof budget leaves the component open.
+    Ok(false)
+}
+
+fn footprint(
+    proof: Option<&leaf::Proof>,
+) -> Option<([Option<u32>; 4], PointerMemory, ImageMemory)> {
+    proof.map(|proof| (proof.pointer_sizes, proof.memory, proof.image_memory))
 }
 
 fn supports_signature(local: &LocalFunction) -> bool {

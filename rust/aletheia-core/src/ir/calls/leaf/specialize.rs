@@ -85,6 +85,7 @@ pub(in crate::ir::calls) fn specialize(
         function,
         frame: callee.frame.clone(),
         stack_states: callee.stack_states.clone(),
+        image: callee.image.clone(),
     };
     let layout = Layout::new(&callee.function, cancel)?;
     let ssa = Ssa::build(&layout, cancel)?;

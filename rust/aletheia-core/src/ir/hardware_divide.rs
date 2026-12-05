@@ -1,4 +1,4 @@
-//! Prove that a native register-width division cannot raise a divide fault.
+//! Identify register-width dividends and prove when a division cannot fault.
 
 use super::calls::proven_constant;
 use super::flow::{Definition, Layout, Ssa};
@@ -8,16 +8,21 @@ use crate::cancellation::{Cancellation, Cancelled};
 mod nonzero;
 mod stack_guard;
 
-use nonzero::Nonzero;
+pub(crate) use nonzero::Nonzero;
 pub(crate) use stack_guard::Guard as StackGuard;
 
 pub(crate) struct Proofs(Nonzero);
 
 pub(crate) struct Division {
+    pub(crate) operands: Operands,
+    pub(crate) divisor: Divisor,
+}
+
+pub(crate) struct Operands {
     pub(crate) signed: bool,
     pub(crate) low: Register,
     pub(crate) high: Register,
-    pub(crate) divisor: Divisor,
+    pub(crate) location: Location,
     pub(crate) high_half: HighHalf,
 }
 
@@ -35,6 +40,7 @@ pub(crate) enum Divisor {
 pub(crate) enum HighHalf {
     Zero(Source),
     SignExtended(usize),
+    Explicit,
 }
 
 pub(crate) fn is_division(operation: &Operation) -> bool {
@@ -67,23 +73,18 @@ impl Proofs {
     /// same initialized private stack bytes. The guard proves the control edge
     /// and the absence of a write or RSP change between the two reads.
     pub(crate) fn prove_at(&self, layout: &Layout<'_>, ssa: &Ssa, at: usize) -> Option<Division> {
-        let instructions = &layout.function.instructions;
-        let (signed, location) = match instructions[at].operation {
-            Operation::SignedDivide { divisor } => (true, divisor),
-            Operation::UnsignedDivide { divisor } => (false, divisor),
-            _ => return None,
-        };
+        let operands = operands_at(layout, ssa, at)?;
+        let Operands {
+            signed,
+            location,
+            low,
+            ..
+        } = operands;
         let register = match location {
             Location::Register { register } => Some(register),
             Location::Memory { .. } => None,
         };
         let width = location.width();
-        if !matches!(width, Width::W32 | Width::W64)
-            || register.is_some_and(|register| matches!(register.parent, Gpr::Rax | Gpr::Rdx))
-        {
-            return None;
-        }
-        let (low, high) = accumulator_halves(width);
         let divisor = if let Some((bits, source)) =
             register.and_then(|register| proven_constant(layout, ssa, at, register))
         {
@@ -107,33 +108,84 @@ impl Proofs {
             };
             Divisor::Guarded { location, stack }
         };
-        let high_half = if signed {
-            let Definition::Write(extend) = ssa.register(at, high.parent)? else {
-                return None;
-            };
-            if at.checked_sub(extend)? > 8
-                || !layout.straight(extend, at)
-                || instructions[extend].operation != (Operation::SignExtendDividend { width })
-                || ssa.register(at, low.parent)? != ssa.register(extend, low.parent)?
-            {
-                return None;
-            }
-            HighHalf::SignExtended(extend)
-        } else {
-            let (upper_half, source) = proven_constant(layout, ssa, at, high)?;
-            if upper_half != 0 {
-                return None;
-            }
-            HighHalf::Zero(source)
-        };
-        Some(Division {
-            signed,
-            low,
-            high,
-            divisor,
-            high_half,
-        })
+        Some(Division { operands, divisor })
     }
+}
+
+/// A zero high half and a positive register divisor guarantee that unsigned
+/// division completes and that its quotient fits the low half.
+pub(crate) fn unsigned_constant_divisor(
+    layout: &Layout<'_>,
+    ssa: &Ssa,
+    at: usize,
+) -> Option<(Register, u64)> {
+    let operands = operands_at(layout, ssa, at)?;
+    let Location::Register { register } = operands.location else {
+        return None;
+    };
+    if operands.signed {
+        return None;
+    }
+    let (value, _) = proven_constant(layout, ssa, at, register)?;
+    (value != 0).then_some((operands.low, value))
+}
+
+/// The high half adds no information beyond the native-width low half.
+/// The divisor can still be zero or produce an out-of-range quotient.
+pub(crate) fn operands_at(layout: &Layout<'_>, ssa: &Ssa, at: usize) -> Option<Operands> {
+    let operands = checked_operands_at(layout, ssa, at)?;
+    (matches!(operands.location.width(), Width::W32 | Width::W64)
+        && !matches!(operands.high_half, HighHalf::Explicit)
+        && !matches!(operands.location, Location::Register { register }
+            if matches!(register.parent, Gpr::Rax | Gpr::Rdx)))
+    .then_some(operands)
+}
+
+/// A checked C projection can preserve a full unsigned dividend and fault at
+/// runtime. Signed projection still requires the exact sign extension.
+pub(crate) fn checked_operands_at(layout: &Layout<'_>, ssa: &Ssa, at: usize) -> Option<Operands> {
+    let instructions = &layout.function.instructions;
+    let (signed, location) = match instructions[at].operation {
+        Operation::SignedDivide { divisor } => (true, divisor),
+        Operation::UnsignedDivide { divisor } => (false, divisor),
+        _ => return None,
+    };
+    let width = location.width();
+    let (low, high) = accumulator_halves(width);
+    let high_half = if signed {
+        let divisor_observes_high = match location {
+            Location::Register { register } => register.parent == high.parent,
+            Location::Memory { address, .. } => {
+                address.base == Some(high.parent) || address.index == Some(high.parent)
+            }
+        };
+        if divisor_observes_high {
+            return None;
+        }
+        let Definition::Write(extend) = ssa.register(at, high.parent)? else {
+            return None;
+        };
+        if at.checked_sub(extend)? > 8
+            || !layout.straight(extend, at)
+            || instructions[extend].operation != (Operation::SignExtendDividend { width })
+            || (width != Width::W8
+                && ssa.register(at, low.parent)? != ssa.register(extend, low.parent)?)
+        {
+            return None;
+        }
+        HighHalf::SignExtended(extend)
+    } else if let Some((0, source)) = proven_constant(layout, ssa, at, high) {
+        HighHalf::Zero(source)
+    } else {
+        HighHalf::Explicit
+    };
+    Some(Operands {
+        signed,
+        low,
+        high,
+        location,
+        high_half,
+    })
 }
 
 fn signed_dividend_excludes_min(

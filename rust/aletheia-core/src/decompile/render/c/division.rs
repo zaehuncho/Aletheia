@@ -1,4 +1,4 @@
-//! Admit proved quotients and remainders whose other results are dead in C.
+//! Render proved quotient and remainder effects with the native operand widths.
 
 use super::{Builder, Projection, idioms::Display};
 use crate::cancellation::{Cancellation, Cancelled};
@@ -12,7 +12,7 @@ use crate::decompile::idioms::division::{
 use crate::ir::flow::{Layout, Ssa};
 use crate::ir::hardware_divide::{self, Divisor as HardwareDivisor, HighHalf, Proofs, StackGuard};
 use crate::ir::liveness::{self, Liveness, RegSet};
-use crate::ir::{Location, Operation, Register, Value, Width};
+use crate::ir::{AddressWidth, Gpr, Location, Operation, Register, RegisterPart, Value, Width};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -24,10 +24,13 @@ pub(in crate::decompile) struct Divisions {
 struct Fold {
     dividend_at: u64,
     dividend: Register,
-    result: Register,
+    high: Option<Register>,
+    result: Option<Register>,
+    paired_remainder: Option<Register>,
     divisor: Divisor,
     signed: bool,
     remainder: bool,
+    checked: bool,
     proof: &'static str,
     stack_guard: Option<StackGuard>,
     removed: Vec<u64>,
@@ -39,6 +42,7 @@ enum Divisor {
     Constant(i128),
     Register(Register),
     Stack,
+    Memory(Location),
 }
 
 impl Divisions {
@@ -121,21 +125,26 @@ impl Fold {
         if live_after.intersects(RegSet::FLAGS) {
             return None;
         }
-        let hardware_divide::Division {
+        let (operands, divisor_proof) = match proofs.prove_at(layout, ssa, at) {
+            Some(division) => (division.operands, Some(division.divisor)),
+            None => (hardware_divide::checked_operands_at(layout, ssa, at)?, None),
+        };
+        let hardware_divide::Operands {
             signed,
             low,
             high,
-            divisor,
+            location,
             high_half,
-        } = proofs.prove_at(layout, ssa, at)?;
-        let (divisor, divisor_source, stack_guard, proof) = match divisor {
-            HardwareDivisor::Constant { value, source } => (
+        } = operands;
+        let checked = divisor_proof.is_none();
+        let (divisor, divisor_source, stack_guard, proof) = match divisor_proof {
+            Some(HardwareDivisor::Constant { value, source }) => (
                 Divisor::Constant(value),
                 Some(source.va),
                 None,
                 "constant_divisor_and_proved_high_half",
             ),
-            HardwareDivisor::Guarded { location, stack } => (
+            Some(HardwareDivisor::Guarded { location, stack }) => (
                 match location {
                     Location::Register { register } => Divisor::Register(register),
                     Location::Memory { .. } => Divisor::Stack,
@@ -147,16 +156,35 @@ impl Fold {
                     None => "guarded_divisor_and_proved_high_half",
                 },
             ),
+            None => {
+                let divisor = match location {
+                    Location::Register { register } => Divisor::Register(register),
+                    Location::Memory { address, .. }
+                        if address.width == AddressWidth::W64
+                            && address.base == Some(Gpr::Rsp)
+                            && address.index.is_none() =>
+                    {
+                        Divisor::Stack
+                    }
+                    Location::Memory { address, .. } if super::valid_address(address) => {
+                        Divisor::Memory(location)
+                    }
+                    _ => return None,
+                };
+                (divisor, None, None, "checked_divisor_and_proved_high_half")
+            }
         };
         let quotient = live_after.intersects(RegSet::register_write(low));
         let remainder = live_after.intersects(RegSet::register_write(high));
         let result = match (quotient, remainder) {
-            (true, false) => low,
-            (false, true) => high,
+            (true, _) => Some(low),
+            (false, true) => Some(high),
+            (false, false) if checked => None,
             _ => return None,
         };
         let (start, high_source) = match high_half {
             HighHalf::Zero(source) => (at, Some(source.va)),
+            HighHalf::Explicit => (at, None),
             HighHalf::SignExtended(start) => {
                 // C can elide CDQ/CQO only if no effect between it and the
                 // division observes the high half.
@@ -173,16 +201,30 @@ impl Fold {
                 (start, None)
             }
         };
+        let dividend_at = if signed && low.part == RegisterPart::Low8 {
+            // CBW writes AH in the same SSA register that carries AL.
+            start
+        } else {
+            at
+        };
+        let explicit_high = matches!(high_half, HighHalf::Explicit);
         Some((
             start,
             Self {
-                dividend_at: layout.va(at),
+                dividend_at: layout.va(dividend_at),
                 dividend: low,
+                high: explicit_high.then_some(high),
                 result,
+                paired_remainder: (quotient && remainder).then_some(high),
                 divisor,
                 signed,
-                remainder,
-                proof,
+                remainder: remainder && !quotient,
+                checked,
+                proof: if explicit_high {
+                    "checked_double_width_dividend"
+                } else {
+                    proof
+                },
                 stack_guard,
                 removed: (start != at)
                     .then(|| layout.va(start))
@@ -235,11 +277,14 @@ impl Fold {
         Some(Self {
             dividend_at: layout.va(idiom.dividend_at),
             dividend,
-            result,
+            high: None,
+            result: Some(result),
+            paired_remainder: None,
             divisor: Divisor::Constant(idiom.divisor),
             signed: idiom.signed,
             remainder: idiom.remainder,
             proof: idiom.proof,
+            checked: false,
             stack_guard: None,
             removed: idiom
                 .sources
@@ -331,6 +376,18 @@ impl Builder<'_> {
         };
         let dividend = fold.dividend;
         let width = dividend.part.width();
+        let mut operands = Vec::with_capacity(3);
+        let high = if let Some(register) = fold.high {
+            operands.push(ExprKind::Var(self.access(va, register.parent)?.read?));
+            Some(self.value(
+                va,
+                Value::Read {
+                    location: Location::Register { register },
+                },
+            )?)
+        } else {
+            None
+        };
         let binding = self.access(fold.dividend_at, dividend.parent)?.read?;
         let mut value = self.value(
             fold.dividend_at,
@@ -381,7 +438,10 @@ impl Builder<'_> {
                 (divisor, ExprKind::Var(binding))
             }
             Divisor::Stack => {
-                let slot = stack_slot?;
+                let slot = match stack_slot {
+                    Some(slot) => slot,
+                    None => self.stack.private_read(self.layout.index(va)?, width)?,
+                };
                 let divisor = if fold.signed {
                     format!("(int{}_t)({slot})", width.bits())
                 } else {
@@ -397,26 +457,134 @@ impl Builder<'_> {
                     },
                 )
             }
+            Divisor::Memory(location) => {
+                let value = self.value(va, Value::Read { location })?;
+                let divisor = if fold.signed {
+                    format!("(int{}_t)({value})", width.bits())
+                } else {
+                    value
+                };
+                (
+                    divisor,
+                    ExprKind::Intrinsic {
+                        name: "memory_divisor".into(),
+                        args: Vec::new(),
+                        evidence: None,
+                        native: Some(NativeIntrinsic::Annotation),
+                    },
+                )
+            }
         };
         self.references.folded.extend(fold.removed.iter().copied());
         self.references
             .folded
             .extend(fold.operand_origins.into_iter().flatten());
+        operands.insert(0, ExprKind::Var(binding));
+        operands.push(operand);
         self.idiom_displays.push(Display {
             expression: id,
             address: va,
-            rule: match (fold.signed, fold.remainder) {
-                (true, true) => "signed_remainder",
-                (false, true) => "unsigned_remainder",
-                (true, false) => "signed_division",
-                (false, false) => "unsigned_division",
+            rule: match (fold.signed, fold.remainder, fold.paired_remainder.is_some()) {
+                _ if fold.result.is_none() => "checked_division_effect",
+                (true, _, true) => "signed_division_and_remainder",
+                (false, _, true) => "unsigned_division_and_remainder",
+                (true, true, false) => "signed_remainder",
+                (false, true, false) => "unsigned_remainder",
+                (true, false, false) => "signed_division",
+                (false, false, false) => "unsigned_division",
             },
             proof: fold.proof,
             width,
-            operands: vec![ExprKind::Var(binding), operand],
+            operands,
         });
         let operator = if fold.remainder { "%" } else { "/" };
-        self.assign(va, fold.result, format!("{value} {operator} {divisor}"))
+        if fold.checked || fold.paired_remainder.is_some() {
+            let prefix = format!("div_{va:x}");
+            let left = format!("{prefix}_dividend");
+            let right = format!("{prefix}_divisor");
+            let mut operations = vec![format!("{left} = {value}"), format!("{right} = {divisor}")];
+            let upper = format!("{prefix}_high");
+            let explicit_high = if let Some(high) = high {
+                operations.push(format!("{upper} = {high}"));
+                true
+            } else {
+                false
+            };
+            let wide = explicit_high && width == Width::W64;
+            let numerator = if explicit_high && !wide {
+                format!("(((uint64_t){upper} << {}) | {left})", width.bits())
+            } else {
+                left.clone()
+            };
+            let result = |op| {
+                if wide {
+                    let remainder = u32::from(op == "%");
+                    format!("aletheia_x64_udiv128({left}, {upper}, {right}, {remainder}u)")
+                } else {
+                    format!("{numerator} {op} {right}")
+                }
+            };
+            // The quotient can reuse the dividend's register variable.
+            // Snapshot both inputs before either result changes a binding.
+            let mut results = Vec::new();
+            let writes = if width == Width::W8 && fold.paired_remainder.is_some() {
+                // AL and AH share one SSA definition. Commit both bytes at once.
+                let ax = Register {
+                    part: RegisterPart::Low16,
+                    ..dividend
+                };
+                let (quotient, remainder) = (result("/"), result("%"));
+                [
+                    Some((
+                        ax,
+                        format!("(uint8_t)({quotient}) | ((uint16_t)(uint8_t)({remainder}) << 8)"),
+                    )),
+                    None,
+                ]
+            } else {
+                [
+                    fold.result.map(|register| (register, result(operator))),
+                    fold.paired_remainder
+                        .map(|register| (register, result("%"))),
+                ]
+            };
+            self.uses_udiv128 |= wide && fold.result.is_some();
+            for (register, value) in writes.into_iter().flatten() {
+                let statement = self.assign(va, register, value)?;
+                let (destination, _) = self.references.assignment.take()?;
+                self.references.variables.push(destination);
+                results.push(statement.strip_suffix(';')?.to_owned());
+            }
+            if fold.checked {
+                let mut fault = format!("{right} == 0");
+                if fold.signed {
+                    let min = divisor_literal(width, -(1_i128 << (width.bits() - 1)), true);
+                    fault.push_str(&format!(" || ({left} == {min} && {right} == -1)"));
+                } else if explicit_high {
+                    fault.push_str(&format!(" || {upper} >= {right}"));
+                }
+                let success = if results.is_empty() {
+                    "(void)0".into()
+                } else {
+                    format!("(void)({})", results.join(", "))
+                };
+                let overflow = if fold.signed || explicit_high {
+                    format!("{right} != 0")
+                } else {
+                    "0u".into()
+                };
+                operations.push(format!(
+                    "({fault} ? aletheia_x64_divide_error({overflow}) : {success})"
+                ));
+                self.uses_divide_error = true;
+            } else {
+                operations.extend(results);
+            }
+            self.captured_divisions
+                .insert(va, (width, fold.signed, explicit_high));
+            return Some(Some(operations.join(", ") + ";"));
+        }
+        self.assign(va, fold.result?, format!("{value} {operator} {divisor}"))
             .map(Some)
     }
 }
@@ -435,10 +603,7 @@ fn divisor_literal(width: Width, divisor: i128, signed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        disasm,
-        ir::{self, Gpr},
-    };
+    use crate::{disasm, ir};
 
     const VA: u64 = 0x1_4000_1000;
     const QUOTIENT: &[u8] = &[
@@ -813,10 +978,13 @@ mod tests {
     fn hardware_divides_preserve_possible_faults_and_other_outputs() {
         let setup = [0x8b, 0xc1, 0x99, 0xb9, 3, 0, 0, 0]; // mov eax, ecx; cdq; mov ecx, 3
         let divide = [0xf7, 0xf9]; // idiv ecx
+        let both = plan(&setup, &[0xf7, 0xf9, 0x01, 0xd0, 0xc3]); // add eax, edx; ret
+        let (quotient, remainder) = ir::accumulator_halves(Width::W32);
+        assert_eq!(both.ends[&(VA + 8)].result, Some(quotient));
+        assert_eq!(both.ends[&(VA + 8)].paired_remainder, Some(remainder));
         for (divide_offset, end) in [
-            (8, [divide.as_slice(), &[0x01, 0xd0, 0xc3]].concat()), // add eax, edx
             (8, [divide.as_slice(), &[0x0f, 0x92, 0xc0, 0xc3]].concat()), // setb al
-            (10, [&[0x8b, 0xc1], divide.as_slice(), &[0xc3]].concat()), // rewrite the low half
+            (10, [&[0x8b, 0xc1], divide.as_slice(), &[0xc3]].concat()),   // rewrite the low half
         ] {
             let refused = plan(&setup, &end);
             assert!(!refused.represents(VA + divide_offset));
@@ -825,11 +993,16 @@ mod tests {
         let mut unsafe_setup = setup;
         for divisor in [0_i32, -1] {
             unsafe_setup[4..8].copy_from_slice(&divisor.to_le_bytes());
-            assert!(!plan(&unsafe_setup, &[0xf7, 0xf9, 0xc3]).represents(VA + 8));
+            assert!(plan(&unsafe_setup, &[0xf7, 0xf9, 0xc3]).ends[&(VA + 8)].checked);
         }
-        // Treat both RDX:EAX and an unproved divisor as possible fault sources.
-        assert!(!plan(&setup, &[0xf7, 0xf1, 0xc3]).represents(VA + 8));
-        assert!(!plan(&[0x8b, 0xc1, 0x31, 0xd2], &[0xf7, 0xf1, 0xc3]).represents(VA + 4));
+        // With a proved zero high half, only the runtime divisor can fault.
+        let explicit = plan(&setup, &[0xf7, 0xf1, 0xc3]);
+        assert!(explicit.ends[&(VA + 8)].checked);
+        assert_eq!(explicit.ends[&(VA + 8)].high, Some(remainder));
+        assert!(plan(&[0x8b, 0xc1, 0x31, 0xd2], &[0xf7, 0xf1, 0xc3]).ends[&(VA + 4)].checked);
+        let dead = plan(&unsafe_setup, &[0xf7, 0xf9, 0x33, 0xc0, 0xc3]);
+        assert!(dead.ends[&(VA + 8)].checked);
+        assert!(dead.ends[&(VA + 8)].result.is_none());
     }
 
     #[test]
@@ -861,7 +1034,7 @@ mod tests {
         ] {
             let mut changed = gcd;
             changed[byte] = replacement;
-            assert!(!plan(&changed, &[]).represents(VA + 0x15), "{byte:#x}");
+            assert!(plan(&changed, &[]).ends[&(VA + 0x15)].checked, "{byte:#x}");
         }
     }
 
@@ -876,14 +1049,14 @@ mod tests {
             0x41, 0xf7, 0xf0, 0xc3, // div r8d; ret
             0x33, 0xc0, 0xc3, // zero: xor eax, eax; ret
         ];
-        assert!(plan(&guarded, &[]).represents(VA + 11));
+        assert!(!plan(&guarded, &[]).ends[&(VA + 11)].checked);
         let changed = [
             &guarded[..2],
             &[0x41, 0x8b, 0xd1], // mov edx, r9d; flags still describe old EDX
             &guarded[2..],
         ]
         .concat();
-        assert!(!plan(&changed, &[]).represents(VA + 14));
+        assert!(plan(&changed, &[]).ends[&(VA + 14)].checked);
     }
 
     #[test]
@@ -905,10 +1078,10 @@ mod tests {
 
         let mut wide = product;
         wide[5..8].copy_from_slice(&[0x48, 0x89, 0xc8]); // mov rax, rcx
-        assert!(!plan(&wide, &[]).represents(VA + 20));
+        assert!(plan(&wide, &[]).ends[&(VA + 20)].checked);
         let mut unguarded = product;
         unguarded[3] = 0x75;
-        assert!(!plan(&unguarded, &[]).represents(VA + 20));
+        assert!(plan(&unguarded, &[]).ends[&(VA + 20)].checked);
     }
 
     #[test]
@@ -931,17 +1104,22 @@ mod tests {
         for (at, replacement) in [
             (0x08, 1),    // comparison to a value other than zero
             (0x09, 0x75), // the divide can be reached on the zero edge
-            (0x0a, 0x04), // a second edge reaches the divide directly
             (0x12, 0x18), // reload from a different slot
         ] {
             let mut changed = guarded;
             changed[at] = replacement;
-            assert!(!plan(&changed, &[]).represents(VA + 0xf), "{at:#x}");
+            assert!(plan(&changed, &[]).ends[&(VA + 0xf)].checked, "{at:#x}");
         }
+
+        // A direct edge bypasses the instruction that zeroes the high half.
+        let mut unknown_high_half = guarded;
+        unknown_high_half[0x0a] = 0x04;
+        let fallback = &plan(&unknown_high_half, &[]).ends[&(VA + 0xf)];
+        assert!(fallback.checked && fallback.high.is_some() && fallback.stack_guard.is_none());
 
         let mut unknown_store = guarded;
         unknown_store[0x0b..0x0d].copy_from_slice(&[0x89, 0x08]); // mov [rax], ecx
-        assert!(!plan(&unknown_store, &[]).represents(VA + 0xf));
+        assert!(plan(&unknown_store, &[]).ends[&(VA + 0xf)].checked);
     }
 
     #[test]
@@ -966,18 +1144,19 @@ mod tests {
         assert!(matches!(fold.divisor, Divisor::Register(register) if register.parent == Gpr::Rcx));
 
         guarded[0x1a] = 0x10;
-        assert!(!plan(&guarded, &[]).represents(VA + 0x1d));
+        assert!(plan(&guarded, &[]).ends[&(VA + 0x1d)].checked);
     }
 
     #[test]
-    fn hardware_divides_require_complete_operand_proofs_on_every_path() {
-        let cases: &[(&str, &[u8])] = &[
+    fn hardware_divides_only_elide_a_proved_high_half() {
+        let cases: &[(&str, &[u8], Option<bool>)] = &[
             (
                 "sign extension replaced on one path",
                 &[
                     0x8b, 0xc1, 0x99, 0x85, 0xc9, 0x74, 0x02, 0x33, 0xd2, 0xb9, 3, 0, 0, 0, 0xf7,
                     0xf9, 0xc3,
                 ],
+                None,
             ),
             (
                 "zero high half on only one path",
@@ -985,24 +1164,28 @@ mod tests {
                     0x8b, 0xc1, 0x85, 0xc9, 0x74, 0x02, 0x33, 0xd2, 0xb9, 3, 0, 0, 0, 0xf7, 0xf1,
                     0xc3,
                 ],
+                Some(true),
             ),
             (
                 "partial low-half write after sign extension",
                 &[
                     0x8b, 0xc1, 0x99, 0xb0, 3, 0xb9, 3, 0, 0, 0, 0xf7, 0xf9, 0xc3,
                 ],
+                None,
             ),
             (
                 "partial high-half write after sign extension",
                 &[
                     0x8b, 0xc1, 0x99, 0xb2, 0, 0xb9, 3, 0, 0, 0, 0xf7, 0xf9, 0xc3,
                 ],
+                None,
             ),
             (
                 "partial nonzero high-half write after zero",
                 &[
                     0x8b, 0xc1, 0x33, 0xd2, 0xb2, 1, 0xb9, 3, 0, 0, 0, 0xf7, 0xf1, 0xc3,
                 ],
+                Some(true),
             ),
             (
                 "conditional write into the high half",
@@ -1010,6 +1193,7 @@ mod tests {
                     0x8b, 0xc1, 0x33, 0xd2, 0x85, 0xc9, 0x0f, 0x45, 0xd1, 0xb9, 3, 0, 0, 0, 0xf7,
                     0xf1, 0xc3,
                 ],
+                Some(true),
             ),
             (
                 "another instruction reads the sign half",
@@ -1017,30 +1201,30 @@ mod tests {
                     0x8b, 0xc1, 0x99, 0xb9, 3, 0, 0, 0, 0x41, 0x89, 0xd0, 0xf7, 0xf9, 0x44, 0x01,
                     0xc0, 0xc3,
                 ],
+                None,
             ),
             (
                 "sign extension computed before the actual dividend",
                 &[0x99, 0x8b, 0xc1, 0xb9, 3, 0, 0, 0, 0xf7, 0xf9, 0xc3],
-            ),
-            (
-                "negative-one divisor computed by OR",
-                &[
-                    0x8b, 0xc1, 0x99, 0x33, 0xc9, 0x83, 0xc9, 0xff, 0xf7, 0xf9, 0xc3,
-                ],
+                None,
             ),
             (
                 "divisor loaded from memory",
                 &[0x8b, 0xc2, 0x33, 0xd2, 0xf7, 0x31, 0xc3],
+                Some(false),
             ),
             (
-                "zero divisor on one path",
-                &[
-                    0x8b, 0xc1, 0x33, 0xd2, 0xb9, 7, 0, 0, 0, 0x45, 0x85, 0xc0, 0x74, 5, 0xb9, 0,
-                    0, 0, 0, 0xf7, 0xf1, 0xc3,
-                ],
+                "CBW followed by a new AL",
+                &[0x8a, 0xc1, 0x66, 0x98, 0xb0, 3, 0xf6, 0xfa, 0xc3],
+                None,
+            ),
+            (
+                "CBW changes the divisor's effective address",
+                &[0x8a, 0xc1, 0x66, 0x98, 0xf6, 0x38, 0xc3],
+                None,
             ),
         ];
-        for &(case, bytes) in cases {
+        for &(case, bytes, explicit_high) in cases {
             let function = lift(bytes);
             let mut divides = function.instructions.iter().filter(|instruction| {
                 matches!(
@@ -1053,7 +1237,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing divide: {case}"));
             assert!(divides.next().is_none(), "multiple divides: {case}");
             let planned = plan_lifted(&function);
-            assert!(!planned.represents(divide.source.va), "{case}");
+            assert_eq!(
+                planned.ends.get(&divide.source.va).map(|fold| {
+                    assert!(fold.checked, "{case}");
+                    fold.high.is_some()
+                }),
+                explicit_high,
+                "{case}"
+            );
             assert!(planned.removed.is_empty(), "{case}");
         }
     }

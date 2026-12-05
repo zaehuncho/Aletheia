@@ -7,6 +7,8 @@ signed_div8 PROC
     idiv dl
     mov rcx, r8
     mov [rcx], ah
+    ; Declare the promoted C ABI result in EAX even without a PDB.
+    movsx eax, al
     ret
 signed_div8 ENDP
 
@@ -16,6 +18,7 @@ signed_div16 PROC
     cwd
     idiv r10w
     mov [r8], dx
+    movsx eax, ax
     ret
 signed_div16 ENDP
 

@@ -286,7 +286,7 @@ fn dispatch(
                 }),
             );
         }
-        state = state.after(instruction, None, None, false);
+        state = state.after(instruction, None, None, false, false);
     }
     Ok(None)
 }

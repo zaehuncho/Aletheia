@@ -135,8 +135,6 @@ rol_w16_masked PROC
     ret
 rol_w16_masked ENDP
 
-; Negatives: static evidence only. C must refuse; none of these run.
-
 shl_jz PROC
     mov eax, ecx
     mov ecx, edx
@@ -172,6 +170,7 @@ carry:
     ret
 shl_dec_jb ENDP
 
+; ZF reaches the branch from TEST through the rotate.
 rol_jz PROC
     mov eax, ecx
     test edx, edx
@@ -182,6 +181,47 @@ zero:
     mov eax, 1
     ret
 rol_jz ENDP
+
+rol_joined_zf PROC
+    mov eax, ecx
+    test edx, edx
+    jnz right_path
+    cmp ecx, 80h
+    rol eax, 3
+    jmp joined
+right_path:
+    cmp ecx, 7fh
+    ror eax, 5
+joined:
+    jz matched
+    ret
+matched:
+    mov eax, 5
+    ret
+rol_joined_zf ENDP
+
+; JBE observes CF as well as ZF. A preceding TEST cannot supply both
+; after ROL. A masked count of nine also leaves OF undefined.
+rol_jbe PROC
+    mov eax, ecx
+    test edx, edx
+    rol eax, 3
+    jbe matched
+    ret
+matched:
+    mov eax, 5
+    ret
+rol_jbe ENDP
+
+rol_al_9_jo PROC
+    mov rax, rcx
+    rol al, 9
+    jo overflow
+    ret
+overflow:
+    mov eax, 5
+    ret
+rol_al_9_jo ENDP
 
 shl_adc PROC
     mov eax, ecx
@@ -205,6 +245,26 @@ sar_w8 PROC
     ret
 sar_w8 ENDP
 
+ror_ah_cl PROC
+    mov rax, rcx
+    mov ecx, edx
+    ror ah, cl
+    ret
+ror_ah_cl ENDP
+
+rol_ax_cl PROC
+    mov rax, rcx
+    mov ecx, edx
+    rol ax, cl
+    ret
+rol_ax_cl ENDP
+
+rol_cl_cl PROC
+    rol cl, cl
+    mov rax, rcx
+    ret
+rol_cl_cl ENDP
+
 shl_memory PROC
     mov r8, rcx
     mov ecx, edx
@@ -219,17 +279,107 @@ shl_rsp PROC
     ret
 shl_rsp ENDP
 
-; A masked count of 9 reaches the width of AL, so this stays unlifted.
+; The count is nine for flag semantics and one for the byte result.
 rol_al_9 PROC
     mov rax, rcx
     rol al, 9
     ret
 rol_al_9 ENDP
 
+cbw_value PROC
+    mov rax, rcx
+    cbw
+    ret
+cbw_value ENDP
+
+cwd_value PROC
+    mov rax, rcx
+    mov rdx, -1
+    cwd
+    mov rax, rdx
+    ret
+cwd_value ENDP
+
+cdq_value PROC
+    mov rax, rcx
+    mov rdx, -1
+    cdq
+    mov rax, rdx
+    ret
+cdq_value ENDP
+
+cqo_value PROC
+    mov rax, rcx
+    cqo
+    mov rax, rdx
+    ret
+cqo_value ENDP
+
 shlx_v32 PROC
     shlx eax, ecx, edx
     ret
 shlx_v32 ENDP
+
+shlx_v64 PROC
+    shlx rax, rcx, rdx
+    ret
+shlx_v64 ENDP
+
+shrx_v32 PROC
+    mov rax, -1
+    shrx eax, ecx, edx
+    ret
+shrx_v32 ENDP
+
+shrx_v64 PROC
+    shrx rax, rcx, rdx
+    ret
+shrx_v64 ENDP
+
+sarx_v32 PROC
+    sarx eax, ecx, edx
+    ret
+sarx_v32 ENDP
+
+sarx_v64 PROC
+    sarx rax, rcx, rdx
+    ret
+sarx_v64 ENDP
+
+shlx_mem64 PROC
+    shlx rax, qword ptr [rcx], rdx
+    ret
+shlx_mem64 ENDP
+
+shrx_mem32 PROC
+    shrx eax, dword ptr [rcx], edx
+    ret
+shrx_mem32 ENDP
+
+sarx_stack32 PROC
+    mov dword ptr [rsp+8], ecx
+    sarx eax, dword ptr [rsp+8], edx
+    ret
+sarx_stack32 ENDP
+
+shlx_same_reg PROC
+    shlx ecx, ecx, ecx
+    mov rax, rcx
+    ret
+shlx_same_reg ENDP
+
+sarx_preserves_flags PROC
+    cmp r8d, 7
+    sarx rax, rcx, rdx
+    jb bmi2_done
+    je bmi2_equal
+    not rax
+    jmp bmi2_done
+bmi2_equal:
+    mov eax, 7
+bmi2_done:
+    ret
+sarx_preserves_flags ENDP
 
 ; SAL is the /6 alias of SHL and stays unlifted.
 sal_v32 PROC

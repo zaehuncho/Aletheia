@@ -49,37 +49,55 @@ fn machine(rax: u64) -> Machine {
 }
 
 #[test]
-fn bsf_lifts_register_and_memory_forms_at_each_integer_width() {
-    for (bytes, part) in [
-        (&[0x66, 0x0f, 0xbc, 0xc1][..], RegisterPart::Low16),
-        (&[0x0f, 0xbc, 0xc1], RegisterPart::Low32),
-        (&[0x48, 0x0f, 0xbc, 0xc1], RegisterPart::Full64),
-    ] {
-        let code = [bytes, &[0xc3]].concat();
-        let destination = register(Gpr::Rax, part);
-        assert_eq!(
-            first(&code, bytes.len() as u32),
-            Operation::BitScanForward {
-                destination,
-                source: Location::Register {
-                    register: register(Gpr::Rcx, part)
+fn bit_scans_lift_register_and_memory_forms_at_each_integer_width() {
+    for opcode in [0xbc, 0xbd] {
+        for (prefix, part) in [
+            (&[0x66][..], RegisterPart::Low16),
+            (&[][..], RegisterPart::Low32),
+            (&[0x48][..], RegisterPart::Full64),
+        ] {
+            let destination = register(Gpr::Rax, part);
+            let operation = |source| {
+                if opcode == 0xbc {
+                    Operation::BitScanForward {
+                        destination,
+                        source,
+                    }
+                } else {
+                    Operation::BitScanReverse {
+                        destination,
+                        source,
+                    }
                 }
-            }
-        );
-        let mut memory_form = code;
-        memory_form[bytes.len() - 1] = 1;
+            };
+            let length = (prefix.len() + 3) as u32;
+            let code = [prefix, &[0x0f, opcode, 0xc1, 0xc3]].concat();
+            assert_eq!(
+                first(&code, length),
+                operation(Location::Register {
+                    register: register(Gpr::Rcx, part)
+                }),
+            );
+            let code = [prefix, &[0x0f, opcode, 1, 0xc3]].concat();
+            assert_eq!(
+                first(&code, length),
+                operation(Location::Memory {
+                    width: part.width(),
+                    address: Address {
+                        width: AddressWidth::W64,
+                        base: Some(Gpr::Rcx),
+                        index: None,
+                        scale: 1,
+                        displacement: 0,
+                    },
+                }),
+            );
+        }
         assert!(matches!(
-            first(&memory_form, bytes.len() as u32),
-            Operation::BitScanForward {
-                destination: found,
-                source: Location::Memory { width, address: Address { base: Some(Gpr::Rcx), .. } },
-            } if found == destination && width == part.width()
+            first(&[0xf3, 0x48, 0x0f, opcode, 0xc1, 0xc3], 5),
+            Operation::Unknown { .. }
         ));
     }
-    assert!(matches!(
-        first(&[0xf3, 0x48, 0x0f, 0xbc, 0xc1, 0xc3], 5),
-        Operation::Unknown { .. }
-    ));
 }
 
 #[test]
@@ -719,6 +737,11 @@ fn cl_shifts_and_rotates_lift_with_a_typed_count() {
             &[0x66, 0xc1, 0xc0, 0x29][..],
             shift(gpr(Gpr::Rax, Low16), RotateLeft, ShiftCount::Immediate(9)),
         ),
+        // rol al, 9 keeps the masked count of nine for CF/OF semantics.
+        (
+            &[0xc0, 0xc0, 9][..],
+            shift(gpr(Gpr::Rax, Low8), RotateLeft, ShiftCount::Immediate(9)),
+        ),
     ] {
         let mut bytes = code.to_vec();
         bytes.push(0xc3);
@@ -736,16 +759,19 @@ fn cl_shifts_and_rotates_lift_with_a_typed_count() {
             count: ShiftCount::Cl,
         }
     ));
-    // A rotate by a masked count of zero or of at least the width (rol al, 9),
-    // SAL /6, SHLX, SHLD and RCL stay unlifted.
-    for code in [
-        &[0xc1, 0xc0, 32, 0xc3][..],
-        &[0xc0, 0xc0, 9, 0xc3],
-        &[0xd3, 0xf0, 0xc3],
-        &[0xc4, 0xe2, 0x79, 0xf7, 0xc1, 0xc3],
-        &[0x0f, 0xa5, 0xd0, 0xc3],
-        &[0xd3, 0xd0, 0xc3],
-    ] {
+    assert!(matches!(
+        first(&[0xc1, 0x21, 32, 0xc3], 3),
+        Operation::Shift {
+            destination: Location::Memory {
+                width: Width::W32,
+                ..
+            },
+            operator: Left,
+            count: ShiftCount::Immediate(0),
+        }
+    ));
+    // A plain rotate by a masked count of zero and SAL /6 stay unlifted.
+    for code in [&[0xc1, 0xc0, 32, 0xc3][..], &[0xd3, 0xf0, 0xc3]] {
         let function = lift_bytes(code);
         assert!(
             function
@@ -758,6 +784,207 @@ fn cl_shifts_and_rotates_lift_with_a_typed_count() {
             "{code:02x?}: {:?}",
             function.instructions
         );
+    }
+}
+
+#[test]
+fn carry_rotate_and_controls_lift_with_precise_flag_effects() {
+    use crate::ir::liveness::{Flag, RegSet, effects};
+    let carry = RegSet::flag(Flag::Carry);
+    let overflow = RegSet::flag(Flag::Overflow);
+    let rotate = first(&[0xd3, 0xd0, 0xc3], 2);
+    assert_eq!(
+        rotate,
+        Operation::CarryRotate {
+            destination: gpr(Gpr::Rax, RegisterPart::Low32),
+            direction: CarryRotateDirection::Left,
+            count: ShiftCount::Cl,
+        }
+    );
+    let operation_effects = effects(&rotate);
+    assert!(operation_effects.uses.intersects(carry));
+    assert_eq!(
+        operation_effects.defs.intersection(RegSet::FLAGS),
+        carry.union(overflow)
+    );
+    assert!(!operation_effects.kills.has_flags());
+    let zero_turn = first(&[0xc0, 0x19, 9, 0xc3], 3);
+    assert!(matches!(
+        zero_turn,
+        Operation::CarryRotate {
+            destination: Location::Memory {
+                width: Width::W8,
+                ..
+            },
+            direction: CarryRotateDirection::Right,
+            count: ShiftCount::Immediate(9),
+        }
+    ));
+    let operation_effects = effects(&zero_turn);
+    assert!(operation_effects.reads_memory && operation_effects.writes_memory);
+    assert!(!operation_effects.uses.intersects(carry));
+    assert_eq!(operation_effects.defs.intersection(RegSet::FLAGS), overflow);
+    for (byte, expected) in [
+        (0xf8, CarryControl::Clear),
+        (0xf9, CarryControl::Set),
+        (0xf5, CarryControl::Complement),
+    ] {
+        let operation = first(&[byte, 0xc3], 1);
+        assert_eq!(operation, Operation::CarryControl { control: expected });
+        assert_eq!(effects(&operation).defs, carry);
+        assert_eq!(
+            effects(&operation).uses.intersects(carry),
+            expected == CarryControl::Complement
+        );
+    }
+    let json = serde_json::to_string(&rotate).unwrap();
+    assert_eq!(serde_json::from_str::<Operation>(&json).unwrap(), rotate);
+}
+
+#[test]
+fn double_shifts_preserve_operand_width_and_mask_immediates() {
+    let eax = gpr(Gpr::Rax, RegisterPart::Low32);
+    let edx = Register {
+        parent: Gpr::Rdx,
+        part: RegisterPart::Low32,
+    };
+    let variable = first(&[0x0f, 0xa5, 0xd0, 0xc3], 3);
+    assert_eq!(
+        variable,
+        Operation::DoubleShift {
+            destination: eax,
+            source: edx,
+            direction: DoubleShiftDirection::Left,
+            count: ShiftCount::Cl,
+        }
+    );
+    let immediate = first(&[0x66, 0x0f, 0xac, 0xd0, 0x30, 0xc3], 5);
+    assert_eq!(
+        immediate,
+        Operation::DoubleShift {
+            destination: gpr(Gpr::Rax, RegisterPart::Low16),
+            source: Register {
+                part: RegisterPart::Low16,
+                ..edx
+            },
+            direction: DoubleShiftDirection::Right,
+            count: ShiftCount::Immediate(16),
+        }
+    );
+    let memory = first(&[0x48, 0x0f, 0xad, 0x10, 0xc3], 4);
+    assert!(matches!(
+        memory,
+        Operation::DoubleShift {
+            destination: Location::Memory {
+                width: Width::W64,
+                ..
+            },
+            source: Register {
+                parent: Gpr::Rdx,
+                part: RegisterPart::Full64
+            },
+            direction: DoubleShiftDirection::Right,
+            count: ShiftCount::Cl,
+        }
+    ));
+    let effects = crate::ir::liveness::effects(&memory);
+    assert!(effects.reads_memory && effects.writes_memory && effects.defs.has_flags());
+    assert!(!effects.kills.has_flags());
+    let zero = first(&[0x0f, 0xa4, 0xd0, 0x20, 0xc3], 4);
+    assert!(matches!(
+        zero,
+        Operation::DoubleShift {
+            count: ShiftCount::Immediate(0),
+            ..
+        }
+    ));
+    let effects = crate::ir::liveness::effects(&zero);
+    assert!(!effects.uses.contains_gpr(Gpr::Rdx) && !effects.defs.has_flags());
+    let json = serde_json::to_string(&immediate).unwrap();
+    assert_eq!(serde_json::from_str::<Operation>(&json).unwrap(), immediate);
+}
+
+#[test]
+fn bmi2_shifts_use_a_separate_source_and_preserve_flags() {
+    // shlx eax, ecx, eax; shrx rax, rcx, rax; sarx rax, rcx, rax
+    for (prefix, operator, part) in [
+        (0x79, Shift::Left, RegisterPart::Low32),
+        (0xfb, Shift::RightLogical, RegisterPart::Full64),
+        (0xfa, Shift::RightArithmetic, RegisterPart::Full64),
+    ] {
+        let operation = first(&[0xc4, 0xe2, prefix, 0xf7, 0xc1, 0xc3], 5);
+        assert_eq!(
+            operation,
+            Operation::FlaglessShift {
+                destination: Register {
+                    parent: Gpr::Rax,
+                    part
+                },
+                source: gpr(Gpr::Rcx, part),
+                operator,
+                count: Register {
+                    parent: Gpr::Rax,
+                    part: RegisterPart::Low8
+                },
+            }
+        );
+        let effects = crate::ir::liveness::effects(&operation);
+        assert!(!effects.defs.has_flags() && !effects.uses.has_flags());
+        assert!(!effects.reads_memory && !effects.writes_memory);
+        let encoded = serde_json::to_vec(&operation).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Operation>(&encoded).unwrap(),
+            operation
+        );
+    }
+    // sarx rax, qword ptr [rcx], rax
+    let memory = first(&[0xc4, 0xe2, 0xfa, 0xf7, 0x01, 0xc3], 5);
+    let effects = crate::ir::liveness::effects(&memory);
+    assert!(matches!(
+        memory,
+        Operation::FlaglessShift {
+            source: Location::Memory {
+                width: Width::W64,
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(effects.reads_memory && !effects.writes_memory);
+}
+
+#[test]
+fn rorx_masks_every_encoded_count_and_reads_only_the_source() {
+    for (prefix, part) in [(0x7b, RegisterPart::Low32), (0xfb, RegisterPart::Full64)] {
+        let width = part.width();
+        for (operand, reads_memory) in [(0xc1, false), (0x01, true)] {
+            for raw in 0..=255 {
+                let operation = first(&[0xc4, 0xe3, prefix, 0xf0, operand, raw, 0xc3], 6);
+                let Operation::FlaglessRotateRight {
+                    destination,
+                    source,
+                    count,
+                } = operation
+                else {
+                    panic!("expected RORX, got {operation:?}");
+                };
+                assert_eq!(
+                    destination,
+                    Register {
+                        parent: Gpr::Rax,
+                        part
+                    }
+                );
+                assert_eq!(source.width(), width);
+                assert_eq!(count, raw % (width.bits() as u8));
+                let effects = crate::ir::liveness::effects(&operation);
+                assert!(effects.uses.contains_gpr(Gpr::Rcx));
+                assert!(effects.defs.contains_gpr(Gpr::Rax));
+                assert!(!effects.uses.has_flags() && !effects.defs.has_flags());
+                assert_eq!(effects.reads_memory, reads_memory);
+                assert!(!effects.writes_memory);
+            }
+        }
     }
 }
 
@@ -1046,6 +1273,9 @@ fn a_cl_count_is_read_and_its_flags_are_only_possible_writes() {
     let fixed = effects_of(&[0xc1, 0xe0, 3]); // shl eax, 3
     assert!(!fixed.uses.intersects(RegSet::gpr(Gpr::Rcx)));
     assert!(fixed.kills.contains(RegSet::FLAGS));
+    let masked_zero_memory = effects_of(&[0xc1, 0x21, 32]); // shl dword ptr [rcx], 32
+    assert!(masked_zero_memory.reads_memory && masked_zero_memory.writes_memory);
+    assert!(!masked_zero_memory.defs.has_flags());
 
     let rotate = effects_of(&[0xc1, 0xc0, 3]); // rol eax, 3
     assert_eq!(rotate.kills.intersection(RegSet::FLAGS), carry_overflow);

@@ -1,17 +1,19 @@
-//! Verify private Win64 nonvolatile saves made with PUSH and POP.
+//! Verify private Win64 nonvolatile saves made with PUSH, POP, or stack MOVs.
 
 use super::LocalFunction;
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::ir::flow::Layout;
-use crate::ir::frame::{AccessKind, ArgumentAccess, StackRegion, StackSlot, WIN64_HOME_BYTES};
+use crate::ir::frame::{AccessKind, StackRegion, StackSlot, WIN64_HOME_BYTES};
 use crate::ir::liveness::{self, Effects, Liveness, RegSet};
-use crate::ir::{Gpr, Operation, RegisterPart, Width};
+use crate::ir::{
+    Address, AddressWidth, Extend, Gpr, Location, Operation, RegisterPart, Value, Width,
+};
 use std::collections::{BTreeSet, VecDeque};
 
 pub(super) const NONVOLATILE: RegSet =
     RegSet::WIN64_RETURN.difference(RegSet::gpr(Gpr::Rax).union(RegSet::gpr(Gpr::Rsp)));
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Save,
     Restore,
@@ -34,6 +36,7 @@ impl Action {
             && slot.entry_offset == self.offset
             && slot.width == Some(Width::W64)
             && (slot.region == StackRegion::Local
+                || matches!(slot.region, StackRegion::RegisterHome { .. })
                 || slot.region
                     == (StackRegion::SavedRegister {
                         register: self.register,
@@ -83,6 +86,16 @@ impl Plan {
                 offset,
             });
         }
+        for slot in &callee.frame.stack_slots {
+            cancel.check()?;
+            let Some(moves) = fixed_slot_moves(callee, layout, slot, &actions) else {
+                continue;
+            };
+            offsets.insert(slot.entry_offset);
+            for (at, action) in moves {
+                actions[at] = Some(action);
+            }
+        }
         Ok(Some(Self { actions, offsets }))
     }
 
@@ -118,7 +131,7 @@ impl Plan {
         layout: &Layout<'_>,
         live: &Liveness,
         nested_calls: &[Option<Effects>],
-        pointers: &[Option<ArgumentAccess>],
+        pointer_may_alias_frame: impl Fn(usize) -> bool,
         cancel: Cancellation<'_>,
     ) -> Result<bool, Cancelled> {
         let Some(entry) = layout.index(callee.function.entry_va) else {
@@ -152,7 +165,8 @@ impl Plan {
             } else {
                 let active = saved.iter().any(Option::is_some);
                 if active
-                    && (pointers[at].is_some() || matches!(operation, Operation::Return { .. }))
+                    && (pointer_may_alias_frame(at)
+                        || matches!(operation, Operation::Return { .. }))
                 {
                     return Ok(false);
                 }
@@ -186,4 +200,84 @@ impl Plan {
         }
         Ok(true)
     }
+}
+
+fn fixed_slot_moves(
+    callee: &LocalFunction,
+    layout: &Layout<'_>,
+    slot: &StackSlot,
+    actions: &[Option<Action>],
+) -> Option<Vec<(usize, Action)>> {
+    let start = slot.entry_offset;
+    let end = start.checked_add(8)?;
+    if slot.width != Some(Width::W64)
+        || start.rem_euclid(8) != 0
+        || !(end <= 0 || start >= 8 && end <= 8 + WIN64_HOME_BYTES)
+        || slot.accesses.len() < 2
+    {
+        return None;
+    }
+    let moves = slot
+        .accesses
+        .iter()
+        .map(|access| {
+            let at = layout.index(access.source.va)?;
+            let instruction = &callee.function.instructions[at];
+            let rsp = callee.stack_states[at].rsp?;
+            if actions[at].is_some()
+                || instruction.source != access.source
+                || start < rsp
+                || !layout.falls_through(at)
+                || callee.stack_states[at + 1].rsp != Some(rsp)
+            {
+                return None;
+            }
+            let Operation::Move {
+                destination,
+                source: Value::Read { location: source },
+                extend: Extend::None,
+            } = instruction.operation
+            else {
+                return None;
+            };
+            let (kind, memory, operand) = match access.kind {
+                AccessKind::Write => (Kind::Save, destination, source),
+                AccessKind::Read => (Kind::Restore, source, destination),
+                _ => return None,
+            };
+            let (
+                Location::Memory {
+                    address:
+                        Address {
+                            width: AddressWidth::W64,
+                            base: Some(Gpr::Rsp),
+                            index: None,
+                            displacement,
+                            ..
+                        },
+                    width: Width::W64,
+                },
+                Location::Register { register },
+            ) = (memory, operand)
+            else {
+                return None;
+            };
+            let action = Action {
+                kind,
+                register: register.parent,
+                offset: start,
+            };
+            (rsp.checked_add(displacement as i64) == Some(start)
+                && register.part == RegisterPart::Full64
+                && NONVOLATILE.contains_gpr(register.parent)
+                && action.matches_slot(slot, access.kind))
+            .then_some((at, action))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let first = moves.first()?.1;
+    (moves
+        .iter()
+        .all(|(_, action)| action.register == first.register)
+        && moves.iter().any(|(_, action)| action.kind != first.kind))
+    .then_some(moves)
 }

@@ -2184,6 +2184,188 @@ fn c_preview_reads_only_file_backed_image_bytes_in_a_private_frame() {
 }
 
 #[test]
+fn c_preview_projects_only_initialized_read_only_home_call_buffers() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("read-only home call buffers");
+    let executable = binary();
+    for (name, start, initialized, conditional, writes, accepted) in [
+        ("complete", 16, true, false, false, true),
+        ("unwritten_word", 16, false, false, false, false),
+        ("conditional_word", 16, true, true, false, false),
+        ("incoming_boundary", 38, true, false, false, false),
+        ("write_through", 16, true, false, true, false),
+        ("local_write_through", -24, true, false, true, true),
+    ] {
+        let displacement = u8::try_from(56 + start).unwrap();
+        let mut bytes = vec![0x48, 0x83, 0xec, 56]; // sub rsp,56
+        if !writes {
+            bytes.extend([0xc7, 0x44, 0x24, 40, 0x34, 0x12, 0, 0]); // mov dword [rsp+40],0x1234
+        }
+        bytes.extend([0x66, 0xc7, 0x44, 0x24, displacement, 0x0e, 0x33]); // first seed word
+        if conditional {
+            bytes.extend([0x85, 0xc9, 0x74, 7]); // test ecx,ecx; je past the second word
+        }
+        if initialized {
+            bytes.extend([0x66, 0xc7, 0x44, 0x24, displacement + 2, 0x78, 0x56]);
+        }
+        bytes.extend([
+            0x66,
+            0xc7,
+            0x44,
+            0x24,
+            displacement + 4,
+            0xbc,
+            0x9a, // third seed word
+            0x48,
+            0x8d,
+            0x4c,
+            0x24,
+            displacement, // lea rcx,[rsp+seed]
+        ]);
+        append_near_call(&mut bytes, 0x60);
+        if !writes {
+            bytes.extend([0x03, 0x44, 0x24, 40]); // add eax,[rsp+40]
+        }
+        bytes.extend([0x48, 0x83, 0xc4, 56, 0xc3]); // add rsp,56; ret
+        bytes.resize(0x60, 0xcc);
+        if writes {
+            bytes.extend([
+                0xc7, 0x01, 6, 0, 0, 0, // mov dword [rcx],6
+                0x66, 0xc7, 0x41, 4, 7, 0, // mov word [rcx+4],7
+            ]);
+        }
+        bytes.extend([
+            0x8b, 0x01, // mov eax,[rcx]
+            0x0f, 0xb7, 0x51, 4, // movzx edx,word [rcx+4]
+            0x01, 0xd0, 0xc3, // add eax,edx; ret
+        ]);
+
+        let mut pe = PeBuilder::pe32_plus();
+        let text = pe.section(".text", &bytes, CODE);
+        pe.entry(text, 0);
+        let path = workspace.write(&format!("{name}.exe"), &pe.build().bytes);
+        let output = run(
+            &executable,
+            [path.as_os_str(), OsStr::new("--c"), OsStr::new("--ir")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        if writes {
+            let argument = &report["win64_frame"]["call_sites"][0]["arguments"][0];
+            assert_eq!(argument["writes_before_read"], true, "{name}: {argument}");
+            assert_eq!(argument["relocatable_pointer"], true, "{name}: {argument}");
+        }
+        let view = &report["decompiled"];
+        let source = view["source"].as_str().unwrap();
+        assert_eq!(
+            view["dialect"],
+            if accepted { "c" } else { "evidence" },
+            "{name}: {source}"
+        );
+        if name == "complete" {
+            assert!(source.contains("uint8_t local_home_10[6];"), "{source}");
+            assert!(source.contains("uint32_t local_10;"), "{source}");
+            assert!(source.contains("(void *)&local_home_10[0]"), "{source}");
+        }
+    }
+}
+
+#[test]
+fn c_preview_preserves_spills_across_bounded_relocated_copies() {
+    use pe_builder::{CODE, DATA, Import, PeBuilder, RDATA};
+
+    let workspace = Workspace::new("bounded image copy spills");
+    let executable = binary();
+    for (name, flags, offset, accepted) in [
+        ("full_span", DATA, 16, true),
+        ("crosses_section", DATA, 30, false),
+        ("read_only_destination", RDATA, 16, false),
+        ("absolute_destination", DATA, 16, false),
+        ("variable_size", DATA, 16, false),
+        ("unconfined_prior_write", DATA, 16, false),
+    ] {
+        let mut bytes = vec![
+            0x48, 0x89, 0x4c, 0x24, 8, // mov [rsp+8],rcx
+            0x48, 0x83, 0xec, 40, // sub rsp,40
+        ];
+        if name == "unconfined_prior_write" {
+            bytes.extend([0xc6, 0x02, 0]); // mov byte [rdx],0
+        }
+        if name == "variable_size" {
+            bytes.extend([0x41, 0x89, 0xd0]); // mov r8d,edx
+        } else {
+            bytes.extend([0x41, 0xb8, 6, 0, 0, 0]); // mov r8d,6
+        }
+        bytes.extend([0x48, 0x8d, 0x15]); // lea rdx,[rip+source]
+        let source_operand = bytes.len() as u32;
+        bytes.extend([0; 4]);
+        let absolute = name == "absolute_destination";
+        bytes.extend(if absolute {
+            &[0x48, 0xb9][..]
+        } else {
+            &[0x48, 0x8d, 0x0d]
+        });
+        let destination_operand = bytes.len() as u32;
+        bytes.extend([0; 4]);
+        if absolute {
+            bytes.extend([0; 4]);
+        }
+        bytes.extend([0xff, 0x15]); // call qword [rip+IAT]
+        let import_operand = bytes.len() as u32;
+        bytes.extend([0; 4]);
+        bytes.extend([
+            0x48, 0x8b, 0x44, 0x24, 48, // mov rax,[rsp+48]
+            0x48, 0x83, 0xc4, 40, 0xc3, // add rsp,40; ret
+        ]);
+
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        let data = builder.section(".data", &[0; 32], flags);
+        let data_rva = builder.section_rva(data);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        builder.import("VCRUNTIME140.dll", &[Import::named("memcpy")]);
+        let mut pe = builder.build();
+        let entry = pe.layout.entry_rva;
+        let slot = pe.layout.imports[0].slots[0].slot_rva;
+        let patch = |pe: &mut pe_builder::BuiltPe, operand: u32, target: u32| {
+            let rva = entry + operand;
+            let delta = i32::try_from(i64::from(target) - i64::from(rva + 4)).unwrap();
+            pe.patch(rva, &delta.to_le_bytes());
+        };
+        patch(&mut pe, source_operand, data_rva);
+        if absolute {
+            pe.patch(
+                entry + destination_operand,
+                &(IMAGE_BASE + u64::from(data_rva + offset)).to_le_bytes(),
+            );
+        } else {
+            patch(&mut pe, destination_operand, data_rva + offset);
+        }
+        patch(&mut pe, import_operand, slot);
+
+        let file = workspace.write(&format!("{name}.exe"), &pe.bytes);
+        let output = run(&executable, [file.as_os_str(), OsStr::new("--c")]);
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        let view = &report["decompiled"];
+        let source = view["source"].as_str().unwrap();
+        assert_eq!(
+            view["dialect"],
+            if accepted { "c" } else { "evidence" },
+            "{name}: {source}"
+        );
+        if accepted {
+            assert!(
+                source.contains("aletheia_import_vcruntime140__memcpy("),
+                "{source}"
+            );
+            assert!(source.contains("local_home_8"), "{source}");
+        }
+    }
+}
+
+#[test]
 fn c_preview_links_read_only_strings_without_changing_call_arguments() {
     use pe_builder::{CODE, DATA, Import, PeBuilder, RDATA};
 
@@ -2530,6 +2712,375 @@ fn c_preview_requires_private_spills_across_recursive_calls() {
             frame["call_sites"][0]["closed_integer_summary"].as_bool(),
             (spill != 0).then_some(true)
         );
+    }
+}
+
+#[test]
+fn c_preview_checks_recursive_nonvolatile_home_save_paths() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("recursive nonvolatile saves");
+    let executable = binary();
+    for (name, slot, corruption, restore, expected) in [
+        ("conditional_home", 48, false, true, "c"),
+        ("outgoing_home", 0, false, true, "evidence"),
+        ("partial_overwrite", 48, true, true, "evidence"),
+        ("restore_bypassed", 48, false, false, "evidence"),
+    ] {
+        let mut bytes = vec![
+            0x85, 0xc9, 0x74, 0, // test ecx,ecx; je base
+            0x48, 0x83, 0xec, 40, // sub rsp,40
+            0x48, 0x89, 0x5c, 0x24, slot, // mov [rsp+slot],rbx
+            0x89, 0xcb, 0xff, 0xc9, // mov ebx,ecx; dec ecx
+        ];
+        append_near_call(&mut bytes, 0);
+        bytes.extend([0x01, 0xd8]); // add eax,ebx
+        if corruption {
+            bytes.extend([0x89, 0x44, 0x24, slot + 4]); // mov [rsp+slot+4],eax
+        }
+        if restore {
+            bytes.extend([0x48, 0x8b, 0x5c, 0x24, slot]); // mov rbx,[rsp+slot]
+        }
+        bytes.extend([0x48, 0x83, 0xc4, 40, 0xc3]); // add rsp,40; ret
+        bytes[3] = u8::try_from(bytes.len() - 4).unwrap();
+        bytes.extend([0x33, 0xc0, 0xc3]); // base: xor eax,eax; ret
+
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &executable,
+            [fixture.as_os_str(), OsStr::new("--c"), OsStr::new("--ir")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        assert_eq!(
+            report["decompiled"]["dialect"], expected,
+            "{name}: {report}"
+        );
+        assert_eq!(
+            report["win64_frame"]["call_sites"][0]["closed_integer_summary"].as_bool(),
+            (expected == "c").then_some(true),
+            "{name}: {}",
+            report["win64_frame"]
+        );
+    }
+}
+
+#[test]
+fn c_preview_preserves_both_hardware_division_results_and_faults() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("paired division results");
+    for (name, divisor) in [("proved", -7_i32), ("zero", 0), ("overflow", -1)] {
+        let mut bytes = vec![0x8b, 0xc1, 0x99, 0x41, 0xb8]; // mov eax,ecx; cdq; mov r8d,imm
+        bytes.extend(divisor.to_le_bytes());
+        bytes.extend([
+            0x41, 0xf7, 0xf8, // idiv r8d
+            0x8b, 0xca, // mov ecx,edx
+            0x48, 0xc1, 0xe1, 32, // shl rcx,32
+            0x48, 0x09, 0xc8, // or rax,rcx
+            0xc3, // ret
+        ]);
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &binary(),
+            [fixture.as_os_str(), OsStr::new("--ir"), OsStr::new("--c")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        let view = &report["decompiled"];
+        assert_eq!(view["dialect"], "c", "{view}");
+        let source = view["source"].as_str().unwrap();
+        assert!(source.contains("_dividend / div_"), "{source}");
+        assert!(source.contains("_dividend % div_"), "{source}");
+        assert_eq!(source.contains("aletheia_x64_divide_error"), divisor != -7);
+        if divisor != -7 {
+            assert!(source.contains("_divisor == 0 || ("), "{source}");
+            assert!(source.contains("(-2147483647 - 1)"), "{source}");
+            assert!(source.contains("_divisor != 0) : (void)("), "{source}");
+        }
+    }
+}
+
+#[test]
+fn c_preview_keeps_a_divide_fault_when_both_outputs_are_dead() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("divide fault with dead outputs");
+    for (name, divide, expected) in [
+        ("register", &[0x41, 0xf7, 0xf0][..], "c"), // div r8d
+        ("uninitialized", &[0xf7, 0x74, 0x24, 0x10], "evidence"), // div [rsp+16]
+    ] {
+        let mut bytes = vec![
+            0x44, 0x8b, 0xc2, // mov r8d,edx
+            0x8b, 0xc1, // mov eax,ecx
+            0x33, 0xd2, // xor edx,edx
+        ];
+        bytes.extend(divide);
+        bytes.extend([0xb8, 7, 0, 0, 0, 0xc3]); // mov eax,7; ret
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &binary(),
+            [fixture.as_os_str(), OsStr::new("--ir"), OsStr::new("--c")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let view = &json(&output.stdout)["decompiled"];
+        assert_eq!(view["dialect"], expected, "{view}");
+        if expected == "c" {
+            let source = view["source"].as_str().unwrap();
+            assert!(
+                source.contains("_divisor == 0 ? aletheia_x64_divide_error(0u) : (void)0"),
+                "{source}"
+            );
+            assert!(!source.contains("_dividend /") && !source.contains("_dividend %"));
+        }
+    }
+}
+
+#[test]
+fn c_preview_joins_only_fully_initialized_private_stack_fields() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("joined stack fields");
+    let prefix = [
+        0x48, 0x83, 0xec, 24, // sub rsp, 24
+        0x89, 0x0c, 0x24, // mov [rsp], ecx
+    ];
+    let return_pair = [
+        0x48, 0x8b, 0x04, 0x24, // mov rax, [rsp]
+        0x48, 0x83, 0xc4, 24, // add rsp, 24
+        0xc3,
+    ];
+    for (name, stores, expected, shift) in [
+        ("dwords", &[0x89, 0x54, 0x24, 4][..], "c", 32),
+        // mov [rsp+4], dx; mov [rsp+6], r8w
+        (
+            "words",
+            &[0x66, 0x89, 0x54, 0x24, 4, 0x66, 0x44, 0x89, 0x44, 0x24, 6],
+            "c",
+            48,
+        ),
+        ("hole", &[0x89, 0x54, 0x24, 5], "evidence", 0),
+        // test r8d, r8d; je read; mov [rsp+4], edx
+        (
+            "uninitialized_edge",
+            &[0x45, 0x85, 0xc0, 0x74, 4, 0x89, 0x54, 0x24, 4],
+            "evidence",
+            0,
+        ),
+        // mov [rsp+4], edx; mov [rsp+3], dl
+        (
+            "straddled_store",
+            &[0x89, 0x54, 0x24, 4, 0x88, 0x54, 0x24, 3],
+            "evidence",
+            0,
+        ),
+        // lea r9, [rsp]; mov [rsp+4], edx; mov [r9], edx
+        (
+            "aliased_write",
+            &[
+                0x4c, 0x8d, 0x0c, 0x24, 0x89, 0x54, 0x24, 4, 0x41, 0x89, 0x11,
+            ],
+            "evidence",
+            0,
+        ),
+    ] {
+        let bytes = [prefix.as_slice(), stores, &return_pair].concat();
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &binary(),
+            [fixture.as_os_str(), OsStr::new("--ir"), OsStr::new("--c")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        let view = &report["decompiled"];
+        assert_eq!(view["dialect"], expected, "{name}: {view}");
+        if shift != 0 {
+            let source = view["source"].as_str().unwrap();
+            assert!(
+                source.contains(&format!(" << {shift})")),
+                "{name}: {source}"
+            );
+            assert!(!source.contains("load_u64"), "{name}: {source}");
+        }
+    }
+}
+
+#[test]
+fn c_preview_copies_initialized_stack_bytes_in_forward_order() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("repeat byte stack copy");
+    let setup = [
+        0x56, 0x57, // push rsi; push rdi
+        0x48, 0x83, 0xec, 16, // sub rsp,16
+        0x48, 0x89, 0x14, 0x24, // mov [rsp],rdx
+        0x4c, 0x89, 0x44, 0x24, 8, // mov [rsp+8],r8
+        0x48, 0x8d, 0x04, 0x24, // lea rax,[rsp]
+        0x48, 0x89, 0xc6, // mov rsi,rax
+        0x48, 0x89, 0xcf, // mov rdi,rcx
+        0xb9, 16, 0, 0, 0, // mov ecx,16
+        0xf3, 0xa4, // rep movsb
+        0x48, 0x31, 0xc0, // xor rax,rax
+        0x48, 0x83, 0xc4, 16, // add rsp,16
+        0x5f, 0x5e, 0xc3, // pop rdi; pop rsi; ret
+    ];
+    for (name, address, inserted, expected) in [
+        ("abi", 30, &[][..], "c"),
+        ("cld", 30, &[0xfc], "c"),
+        ("home_reload", 30, &[], "c"),
+        ("cld_too_late", 32, &[0xfc], "evidence"),
+        ("backwards", 30, &[0xfd], "evidence"),
+        (
+            "skip_cld",
+            15,
+            &[0x45, 0x85, 0xc9, 0x74, 1, 0xfc],
+            "evidence",
+        ),
+        ("aliased_destination", 25, &[0x48, 0x89, 0xf7], "evidence"), // mov rdi,rsi before count
+        ("escaped_source", 25, &[0x48, 0x89, 0x07], "evidence"),      // mov [rdi],rax
+        ("unknown_count", 30, &[0x44, 0x89, 0xc9], "evidence"),       // mov ecx,r9d
+        ("uninitialized", 30, &[], "evidence"),
+        // Overwrite the default return after observing the advanced RDI.
+        ("live_destination", 35, &[0x48, 0x89, 0xf8], "evidence"),
+    ] {
+        let mut bytes = [&setup[..address], inserted, &setup[address..]].concat();
+        if name == "uninitialized" {
+            bytes[10..15].fill(0x90);
+        }
+        if name == "home_reload" {
+            bytes.splice(22..25, [0x48, 0x8b, 0x7c, 0x24, 40]); // mov rdi,[rsp+40]
+            bytes.splice(0..0, [0x48, 0x89, 0x4c, 0x24, 8]); // mov [rsp+8],rcx
+        }
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &binary(),
+            [fixture.as_os_str(), OsStr::new("--ir"), OsStr::new("--c")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        let view = &report["decompiled"];
+        assert_eq!(view["dialect"], expected, "{name}: {view}");
+        if expected == "c" {
+            let source = view["source"].as_str().unwrap();
+            assert_eq!(source.matches("store_u8(").count(), 17, "{source}");
+            let first = source.find("+ 7ULL").unwrap();
+            let second = source.find("+ 8ULL").unwrap();
+            assert!(first < second, "{source}");
+        }
+    }
+}
+
+#[test]
+fn c_preview_checks_fixed_pointer_effects_across_recursive_calls() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("recursive pointer effects");
+    let executable = binary();
+    for (name, setup, expected) in [
+        ("forwarded", &[0x90; 5][..], "c"),
+        ("advancing", &[0x48, 0x8d, 0x52, 4, 0x90], "evidence"),
+        ("local_frame", &[0x48, 0x8d, 0x54, 0x24, 32], "evidence"),
+    ] {
+        let mut bytes = vec![
+            0x85, 0xc9, 0x74, 0, // test ecx,ecx; je base
+            0x83, 0x3a, 0, 0x74, 0, // cmp dword ptr [rdx],0; je base
+            0x83, 0x2a, 1, // sub dword ptr [rdx],1
+            0x48, 0x83, 0xec, 40, // sub rsp,40
+            0xff, 0xc9, // dec ecx
+        ];
+        bytes.extend_from_slice(setup);
+        append_near_call(&mut bytes, 0);
+        bytes.extend([0x48, 0x83, 0xc4, 40, 0xc3]); // add rsp,40; ret
+        bytes[3] = u8::try_from(bytes.len() - 4).unwrap();
+        bytes[8] = u8::try_from(bytes.len() - 9).unwrap();
+        bytes.extend([0x33, 0xc0, 0xc3]); // base: xor eax,eax; ret
+
+        let mut builder = PeBuilder::pe32_plus();
+        let text = builder.section(".text", &bytes, CODE);
+        builder.image_base(IMAGE_BASE).entry(text, 0);
+        let fixture = workspace.write(&format!("{name}.exe"), &builder.build().bytes);
+        let output = run(
+            &executable,
+            [fixture.as_os_str(), OsStr::new("--c"), OsStr::new("--ir")],
+        );
+        assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+        let report = json(&output.stdout);
+        assert_eq!(
+            report["decompiled"]["dialect"], expected,
+            "{name}: {report}"
+        );
+        let call = &report["win64_frame"]["call_sites"][0];
+        if expected == "c" {
+            assert_eq!(call["closed_integer_summary"], true, "{call}");
+            assert_eq!(call["pointer_memory"]["reads"], true, "{call}");
+            assert_eq!(call["pointer_memory"]["writes"], true, "{call}");
+            let pointer = &call["arguments"][1];
+            assert_eq!(pointer["minimum_object_size"], 4, "{call}");
+            assert!(pointer.get("relocatable_pointer").is_none(), "{call}");
+        } else {
+            assert!(call.get("closed_integer_summary").is_none(), "{call}");
+            assert!(call.get("pointer_memory").is_none(), "{call}");
+        }
+    }
+}
+
+#[test]
+fn c_preview_carries_effects_into_a_recursive_forwarder() {
+    use pe_builder::{CODE, PeBuilder};
+
+    let workspace = Workspace::new("recursive effect forwarding");
+    let mut bytes = vec![
+        0x85, 0xc9, 0x74, 0, // test ecx,ecx; je base
+        0x48, 0x83, 0xec, 40, // sub rsp,40
+    ];
+    append_near_call(&mut bytes, 64);
+    bytes.extend([0x48, 0x83, 0xc4, 40, 0xc3]); // add rsp,40; ret
+    bytes[3] = u8::try_from(bytes.len() - 4).unwrap();
+    bytes.extend([0x33, 0xc0, 0xc3]); // base: xor eax,eax; ret
+    bytes.resize(64, 0xcc);
+    bytes.extend([
+        0x83, 0x02, 1, // add dword ptr [rdx],1
+        0xff, 0xc9, // dec ecx
+        0x48, 0x83, 0xec, 40, // sub rsp,40
+    ]);
+    append_near_call(&mut bytes, 0);
+    bytes.extend([0x48, 0x83, 0xc4, 40, 0xc3]); // add rsp,40; ret
+
+    let mut builder = PeBuilder::pe32_plus();
+    let text = builder.section(".text", &bytes, CODE);
+    builder.image_base(IMAGE_BASE).entry(text, 0);
+    let fixture = workspace.write("mutual.exe", &builder.build().bytes);
+    let output = run(
+        &binary(),
+        [fixture.as_os_str(), OsStr::new("--c"), OsStr::new("--ir")],
+    );
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let report = json(&output.stdout);
+    assert_eq!(report["decompiled"]["dialect"], "c", "{report}");
+    let frame = &report["win64_frame"];
+    for site in [
+        &frame["call_sites"][0],
+        &frame["call_functions"][0]["call_sites"][0],
+    ] {
+        assert_eq!(site["closed_integer_summary"], true, "{site}");
+        assert_eq!(site["pointer_memory"]["reads"], true, "{site}");
+        assert_eq!(site["pointer_memory"]["writes"], true, "{site}");
+        assert_eq!(site["arguments"][1]["minimum_object_size"], 4, "{site}");
     }
 }
 
@@ -2930,12 +3481,18 @@ fn c_preview_preserves_partial_and_path_dependent_call_inputs() {
 }
 
 #[test]
-fn c_preview_carries_the_bound_for_a_local_read_only_loop() {
+fn c_preview_carries_only_proven_extents_for_local_read_only_loops() {
     use pe_builder::{CODE, PeBuilder};
 
     let workspace = Workspace::new("bounded call reads");
     let executable = binary();
-    for (name, mask, expected) in [("bounded", 15, "c"), ("over budget", 31, "evidence")] {
+    // The finite walk proves extents for both smaller masks. The larger
+    // mask exercises cursor recovery without a verified finite extent.
+    for (name, mask, extent) in [
+        ("bounded", 15, 15),
+        ("bounded edge", 31, 31),
+        ("cursor only", 63, 0),
+    ] {
         let mut bytes = vec![0x48, 0x83, 0xec, 40]; // sub rsp,40
         append_near_call(&mut bytes, 0x40);
         bytes.extend([0x48, 0x83, 0xc4, 40, 0xc3]); // add rsp,40; ret
@@ -2968,21 +3525,17 @@ fn c_preview_carries_the_bound_for_a_local_read_only_loop() {
         let view = &report["decompiled"];
         let site = &report["win64_frame"]["call_sites"][0];
         assert_eq!(
-            view["dialect"], expected,
+            view["dialect"], "c",
             "{name}: {}, {site}",
             report["engines"]["decompiler"]
         );
-        if mask == 15 {
-            assert_eq!(site["closed_integer_leaf"], true, "{site}");
-            assert_eq!(site["pointer_memory"]["reads"], true);
-            assert_eq!(site["pointer_memory"]["writes"], false);
-            let pointer = &site["arguments"][1];
-            assert_eq!(pointer["position"], 2, "{site}");
-            assert_eq!(pointer["minimum_object_size"], 15, "{pointer}");
-            assert!(pointer.get("relocatable_pointer").is_none(), "{pointer}");
-        } else {
-            assert!(site.get("closed_integer_leaf").is_none(), "{site}");
-        }
+        assert_eq!(site["closed_integer_leaf"], true, "{site}");
+        assert_eq!(site["pointer_memory"]["reads"], true);
+        assert_eq!(site["pointer_memory"]["writes"], false);
+        let pointer = &site["arguments"][1];
+        assert_eq!(pointer["position"], 2, "{site}");
+        assert_eq!(pointer["minimum_object_size"], extent, "{pointer}");
+        assert!(pointer.get("relocatable_pointer").is_none(), "{pointer}");
     }
 }
 

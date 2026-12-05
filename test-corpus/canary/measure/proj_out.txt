@@ -1,0 +1,41 @@
+24	stack|other
+14	stack|write
+== rows ==
+0x1400017e0 stack 0x140001837 mov [rax+rsi],dl
+0x140001d20 stack 0x140001d62 cmp byte ptr [rcx+r11],0C0h
+0x1400022b0 stack 0x140002324 mov [r8+r9],ax
+0x1400023d0 stack None ?
+0x140002ee0 stack 0x140002f59 mov r11,[rdx+rax+8]
+0x140003390 stack 0x140003420 movzx edx,byte ptr [r14+rcx]
+0x1400038b0 stack None ?
+0x140003f10 stack 0x140003f50 mov rdi,[rdx+r10]
+0x140004120 stack 0x14000419a add rax,rbp
+0x140004670 stack 0x140004711 movzx r9d,byte ptr [r11+r14]
+0x1400049d1 stack None ?
+0x140005b4e stack 0x140005b6a cmp [rcx+rax],r8b
+0x140005bbf stack 0x140005bdf cmp byte ptr [rax+r8],75h
+0x140007802 stack 0x140007832 cmp byte ptr [rax+rcx],45h
+0x14000788f stack 0x1400078be cmp byte ptr [rax+rcx],45h
+0x140008551 stack None ?
+0x14000883c stack 0x14000886b cmp byte ptr [rax+rcx],45h
+0x14000cc00 stack None ?
+0x14000e360 stack 0x14000e590 movzx edi,byte ptr [rdx+rsi]
+0x140010710 stack 0x14001071f ud2 
+0x140010ab0 stack 0x140010b07 mov [rax+rsi],dl
+0x140010c00 stack 0x140010c47 ud2 
+0x140010d60 stack 0x140010d74 ud2 
+0x140010d80 stack None ?
+0x140012828 stack None ?
+0x140012914 stack 0x14001291d or qword ptr [rax],24h
+0x140012aac stack 0x140012acb cmp dword ptr [rcx+rax],4550h
+0x140012b10 stack 0x140012b1a mov rbx,[rcx]
+0x140012b74 stack 0x140012b8e mov rax,[rbx]
+0x140012bb0 stack 0x140012bca mov rax,[rbx]
+0x140012fa0 stack 0x140012fb4 ud2 
+0x140012fc0 stack 0x140013022 ud2 
+0x140013040 stack 0x1400130a7 mov [rsi+rax],rdi
+0x140013520 stack 0x140013585 mov [rsi+8],rax
+0x1400135b0 stack 0x1400135cc mul qword ptr [rbp+58h]
+0x140013b30 stack None ?
+0x140013c31 stack 0x140013c40 ud2 
+0x140013c42 stack None ?

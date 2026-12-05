@@ -58,6 +58,7 @@ fn in_registers(layout: &Layout<'_>) -> Option<(usize, Reader)> {
             load: 4,
             access,
             initial: Some((0, first)),
+            returns_byte_length: true,
         },
     ))
 }
@@ -124,6 +125,7 @@ fn in_slots(layout: &Layout<'_>, states: &[StackState]) -> Option<(usize, Reader
             load: 9,
             access,
             initial: None,
+            returns_byte_length: true,
         },
     ))
 }

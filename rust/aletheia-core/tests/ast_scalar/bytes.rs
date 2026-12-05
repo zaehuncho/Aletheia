@@ -109,11 +109,11 @@ pub const UPPER_AFTER_LOAD: &[u8] = &[
     0xc3, // ret
 ];
 
-/// Upper lanes observed by a full-register store:
-/// `movss xmm0,[rdx]; movups [rcx],xmm0`
-pub const UPPER_BY_VECTOR_STORE: &[u8] = &[
+/// A legacy scalar load clears the rest of XMM but leaves the upper YMM
+/// lanes unchanged and unknown to the C projection.
+pub const UNKNOWN_YMM_BY_VECTOR_STORE: &[u8] = &[
     0xf3, 0x0f, 0x10, 0x02, // movss xmm0, dword ptr [rdx]
-    0x0f, 0x11, 0x01, // movups xmmword ptr [rcx], xmm0
+    0xc5, 0xfe, 0x7f, 0x01, // vmovdqu ymmword ptr [rcx], ymm0
     0x31, 0xc0, // xor eax, eax
     0xc3, // ret
 ];

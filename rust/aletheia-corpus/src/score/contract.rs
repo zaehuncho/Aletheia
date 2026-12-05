@@ -60,12 +60,22 @@ pub struct Prototype {
 pub enum Family {
     /// `load_uN` / `store_uN` (raw pointers and image data by address).
     Memory,
+    /// Exact-width native shifts and rotates on a mapped memory address.
+    MemoryShift,
+    /// Exact-width memory operations through a bounded local vector buffer.
+    VectorMemory,
+    /// Native AVX arithmetic on local vectors and exact MXCSR accesses.
+    VectorFloat,
     /// `aletheia_call_<rva>`: a direct call keyed by image and target RVA.
     DirectCall,
     /// `aletheia_import_<module>__<symbol>`.
     Import,
     /// `aletheia_image_address`: image data by RVA.
     ImageAddress,
+    /// A native Win64 divide exception with the specified cause.
+    DivideError,
+    /// A quotient or remainder from the Win64 double-width unsigned divide.
+    UnsignedWideDivide,
     /// Anything else (indirect calls have no emitted symbol yet).
     Unknown,
 }
@@ -94,6 +104,8 @@ pub struct Contract {
 /// The image-address hook's name; its one accepted prototype is
 /// `uint64_t aletheia_image_address(uint32_t)`.
 pub const IMAGE_ADDRESS: &str = "aletheia_image_address";
+pub const DIVIDE_ERROR: &str = "aletheia_x64_divide_error";
+pub const UDIV128: &str = "aletheia_x64_udiv128";
 
 fn image_address_prototype() -> Prototype {
     Prototype {
@@ -133,12 +145,60 @@ pub fn harness_refusal(
     }) {
         return Some("hook:image_address:signature".to_owned());
     }
+    if contract.hooks.iter().any(|hook| {
+        hook.family == Family::DivideError
+            && (hook.prototype.result != "void" || hook.prototype.parameters != ["uint32_t"])
+    }) {
+        return Some("hook:divide_error:signature".to_owned());
+    }
+    if contract.hooks.iter().any(|hook| {
+        hook.family == Family::UnsignedWideDivide
+            && (hook.prototype.result != "uint64_t"
+                || hook.prototype.parameters != ["uint64_t", "uint64_t", "uint64_t", "uint32_t"])
+    }) {
+        return Some("hook:unsigned_wide_divide:signature".to_owned());
+    }
     if let Some(hook) = contract
         .hooks
         .iter()
         .find(|hook| hook.family == Family::Memory && !memory_prototype_ok(&hook.prototype))
     {
         return Some(format!("hook:memory_signature:{}", hook.prototype.name));
+    }
+    if let Some(hook) = contract.hooks.iter().find(|hook| {
+        hook.family == Family::MemoryShift
+            && !memory_shift_signature(&hook.prototype.name).is_some_and(|(result, expected)| {
+                hook.prototype.result == result
+                    && hook
+                        .prototype
+                        .parameters
+                        .iter()
+                        .map(String::as_str)
+                        .eq(expected.iter().copied())
+            })
+    }) {
+        return Some(format!(
+            "hook:memory_shift_signature:{}",
+            hook.prototype.name
+        ));
+    }
+    if let Some(hook) = contract.hooks.iter().find(|hook| {
+        hook.family == Family::VectorMemory
+            && (hook.prototype.result != "void"
+                || hook.prototype.parameters != ["uint64_t", "void *", "uint32_t"])
+    }) {
+        return Some(format!(
+            "hook:vector_memory_signature:{}",
+            hook.prototype.name
+        ));
+    }
+    if let Some(hook) = contract.hooks.iter().find(|hook| {
+        hook.family == Family::VectorFloat && !vector_float_prototype_ok(&hook.prototype)
+    }) {
+        return Some(format!(
+            "hook:vector_float_signature:{}",
+            hook.prototype.name
+        ));
     }
     if !contract.image_values.is_empty() {
         return Some("image_address_value".to_owned());
@@ -219,8 +279,27 @@ pub fn image_address_calls(source: &str) -> Result<Vec<u64>, String> {
 
 /// The hook family of an extern name, and a direct call's target RVA.
 pub fn family(name: &str) -> (Family, Option<u64>) {
+    if vector_hook_lanes(name).is_some() {
+        return (Family::VectorMemory, None);
+    }
+    if matches!(
+        name,
+        "aletheia_load_mxcsr"
+            | "aletheia_store_mxcsr"
+            | "aletheia_f32_from_bits"
+            | "aletheia_f64_from_bits"
+    ) || float_buffer_arguments(name).is_some()
+        || float_mask_predicates(name).is_some()
+        || f16_narrow_store(name).is_some()
+        || scalar_float_hook(name).is_some()
+    {
+        return (Family::VectorFloat, None);
+    }
     if memory_hook_width(name).is_some() {
         return (Family::Memory, None);
+    }
+    if memory_shift_signature(name).is_some() {
+        return (Family::MemoryShift, None);
     }
     if let Some(hex) = name.strip_prefix("aletheia_call_")
         && !hex.is_empty()
@@ -237,10 +316,264 @@ pub fn family(name: &str) -> (Family, Option<u64>) {
     if name == IMAGE_ADDRESS {
         return (Family::ImageAddress, None);
     }
+    if name == DIVIDE_ERROR {
+        return (Family::DivideError, None);
+    }
+    if name == UDIV128 {
+        return (Family::UnsignedWideDivide, None);
+    }
     (Family::Unknown, None)
 }
 
-/// `Some((is_store, bits))` for `load_uN` and `store_uN`.
+fn memory_shift_signature(name: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match name.strip_prefix("aletheia_mem_")?.split_once("_u")? {
+        ("inc" | "dec", "8" | "16" | "32" | "64") => Some(("void", &["uint64_t"])),
+        ("shl" | "shr" | "sar" | "rol" | "ror", "8" | "16" | "32" | "64") => {
+            Some(("void", &["uint64_t", "uint32_t"]))
+        }
+        ("shld" | "shrd", "16" | "32" | "64") => {
+            Some(("void", &["uint64_t", "uint64_t", "uint32_t"]))
+        }
+        ("adc" | "sbb", "8" | "16" | "32" | "64")
+        | ("shld_flags" | "shrd_flags", "16" | "32" | "64") => {
+            Some(("uint32_t", &["uint64_t", "uint64_t", "uint32_t"]))
+        }
+        ("rcl" | "rcr", "8" | "16" | "32" | "64") => {
+            Some(("uint32_t", &["uint64_t", "uint32_t", "uint32_t"]))
+        }
+        _ => None,
+    }
+}
+
+/// The number of dwords accessed by a vector memory hook.
+pub(super) fn vector_hook_lanes(name: &str) -> Option<u64> {
+    match name {
+        "load_v128" | "store_v128" => Some(4),
+        "load_v256" | "store_v256" => Some(8),
+        _ => None,
+    }
+}
+
+/// The number of local scratch arrays a native float hook takes without an immediate.
+pub(super) fn float_buffer_arguments(name: &str) -> Option<usize> {
+    match name {
+        "aletheia_rcp_ss" | "aletheia_rsqrt_ss" => return Some(3),
+        "aletheia_rcp_ps128" | "aletheia_rsqrt_ps128" => return Some(2),
+        "aletheia_vcvtph2ps128" | "aletheia_vcvtph2ps256" => return Some(2),
+        "aletheia_cvtss2sd" | "aletheia_cvtsd2ss" | "aletheia_vcvtss2sd" | "aletheia_vcvtsd2ss" => {
+            return Some(3);
+        }
+        _ => {}
+    }
+    let name = name.strip_prefix("aletheia_")?;
+    if let Some((operation, shape)) = name
+        .strip_prefix("sse_")
+        .and_then(|name| name.split_once('_'))
+    {
+        return (matches!(shape, "ss" | "sd")
+            && matches!(
+                operation,
+                "add" | "sub" | "mul" | "div" | "min" | "max" | "sqrt"
+            ))
+        .then_some(3);
+    }
+    if is_fused_float_hook(name) {
+        return Some(3);
+    }
+    let conversion = if let Some(vex) = name.strip_prefix('v') {
+        vex.strip_suffix("128")
+            .or_else(|| vex.strip_suffix("256"))
+            .unwrap_or_default()
+    } else {
+        name
+    };
+    if matches!(
+        conversion,
+        "cvtdq2ps"
+            | "cvtdq2pd"
+            | "cvtps2pd"
+            | "cvtpd2ps"
+            | "cvtps2dq"
+            | "cvttps2dq"
+            | "cvtpd2dq"
+            | "cvttpd2dq"
+    ) {
+        return Some(2);
+    }
+    let (operation, shape) = name.strip_prefix("avx_")?.split_once('_')?;
+    let scalar = matches!(shape, "ss" | "sd");
+    if !scalar && !matches!(shape, "ps128" | "pd128" | "ps256" | "pd256") {
+        return None;
+    }
+    match operation {
+        "add" | "sub" | "mul" | "div" | "min" | "max" => Some(3),
+        "sqrt" => Some(if scalar { 3 } else { 2 }),
+        "rcp" | "rsqrt" => match shape {
+            "ss" => Some(3),
+            "ps128" | "ps256" => Some(2),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_fused_float_hook(name: &str) -> bool {
+    let Some(order_at) = name.find(|ch: char| ch.is_ascii_digit()) else {
+        return false;
+    };
+    let (operation, suffix) = name.split_at(order_at);
+    let Some(shape) = suffix
+        .strip_prefix("132")
+        .or_else(|| suffix.strip_prefix("213"))
+        .or_else(|| suffix.strip_prefix("231"))
+    else {
+        return false;
+    };
+    let packed = matches!(shape, "ps128" | "pd128" | "ps256" | "pd256");
+    match operation {
+        "vfmadd" | "vfmsub" | "vfnmadd" | "vfnmsub" => packed || matches!(shape, "ss" | "sd"),
+        "vfmaddsub" | "vfmsubadd" => packed,
+        _ => false,
+    }
+}
+
+/// The number of predicate encodings supported by this comparison helper.
+pub(super) fn float_mask_predicates(name: &str) -> Option<u64> {
+    match name {
+        "aletheia_cmp_mask_ss"
+        | "aletheia_cmp_mask_sd"
+        | "aletheia_cmp_mask_ps128"
+        | "aletheia_cmp_mask_pd128" => Some(8),
+        "aletheia_vcmp_mask_ss"
+        | "aletheia_vcmp_mask_sd"
+        | "aletheia_vcmp_mask_ps128"
+        | "aletheia_vcmp_mask_pd128"
+        | "aletheia_vcmp_mask_ps256"
+        | "aletheia_vcmp_mask_pd256" => Some(32),
+        _ => None,
+    }
+}
+
+/// Whether a narrowing conversion takes a mapped destination address.
+pub(super) fn f16_narrow_store(name: &str) -> Option<bool> {
+    match name {
+        "aletheia_vcvtps2ph128" | "aletheia_vcvtps2ph256" => Some(false),
+        "aletheia_store_f16_128" | "aletheia_store_f16_256" => Some(true),
+        _ => None,
+    }
+}
+
+pub(super) enum ScalarFloatHook {
+    SignedToScalar(&'static str),
+    UnsignedToScalar(&'static str),
+    ScalarToInteger(&'static str),
+    RawBits {
+        input: &'static str,
+        output: &'static str,
+    },
+    Compare,
+}
+
+pub(super) fn scalar_float_hook(name: &str) -> Option<ScalarFloatHook> {
+    use ScalarFloatHook::*;
+    match name {
+        "aletheia_f32_to_bits" => Some(RawBits {
+            input: "float",
+            output: "uint32_t",
+        }),
+        "aletheia_f64_to_bits" => Some(RawBits {
+            input: "double",
+            output: "uint64_t",
+        }),
+        "aletheia_cvtsi32ss" | "aletheia_cvtsi32sd" => Some(SignedToScalar("uint32_t")),
+        "aletheia_cvtsi64ss" | "aletheia_cvtsi64sd" => Some(SignedToScalar("uint64_t")),
+        "aletheia_cvtss2si32"
+        | "aletheia_cvttss2si32"
+        | "aletheia_cvtsd2si32"
+        | "aletheia_cvttsd2si32" => Some(ScalarToInteger("uint32_t")),
+        "aletheia_cvtss2si64"
+        | "aletheia_cvttss2si64"
+        | "aletheia_cvtsd2si64"
+        | "aletheia_cvttsd2si64" => Some(ScalarToInteger("uint64_t")),
+        "aletheia_comiss" | "aletheia_ucomiss" | "aletheia_comisd" | "aletheia_ucomisd" => {
+            Some(Compare)
+        }
+        _ => unsigned_scalar_hook(name),
+    }
+}
+
+fn unsigned_scalar_hook(name: &str) -> Option<ScalarFloatHook> {
+    use ScalarFloatHook::{ScalarToInteger, UnsignedToScalar};
+    let (operation, integer) = name.strip_prefix("aletheia_")?.split_once("_u")?;
+    let (bits, suffix) = integer.split_at_checked(2)?;
+    let integer = match bits {
+        "32" => "uint32_t",
+        "64" => "uint64_t",
+        _ => return None,
+    };
+    let rounded = matches!(suffix, "" | "_rn" | "_rd" | "_ru" | "_rz");
+    match operation {
+        "vcvtusi2ss" if rounded => Some(UnsignedToScalar(integer)),
+        "vcvtusi2sd" if rounded && (bits == "64" || suffix.is_empty()) => {
+            Some(UnsignedToScalar(integer))
+        }
+        "vcvtss2usi" | "vcvtsd2usi" if rounded => Some(ScalarToInteger(integer)),
+        "vcvttss2usi" | "vcvttsd2usi" if matches!(suffix, "" | "_sae") => {
+            Some(ScalarToInteger(integer))
+        }
+        _ => None,
+    }
+}
+
+fn vector_float_prototype_ok(prototype: &Prototype) -> bool {
+    if let Some(hook) = scalar_float_hook(&prototype.name) {
+        return match hook {
+            ScalarFloatHook::SignedToScalar(input) => {
+                prototype.result == "void" && prototype.parameters == ["void *", input]
+            }
+            ScalarFloatHook::UnsignedToScalar(input) => {
+                prototype.result == "void" && prototype.parameters == ["void *", "void *", input]
+            }
+            ScalarFloatHook::ScalarToInteger(output) => {
+                prototype.result == output && prototype.parameters == ["void *"]
+            }
+            ScalarFloatHook::RawBits { input, output } => {
+                prototype.result == output && prototype.parameters == [input]
+            }
+            ScalarFloatHook::Compare => {
+                prototype.result == "uint32_t" && prototype.parameters == ["void *", "void *"]
+            }
+        };
+    }
+    if let Some(store) = f16_narrow_store(&prototype.name) {
+        let destination = if store { "uint64_t" } else { "void *" };
+        return prototype.result == "void"
+            && prototype.parameters == [destination, "void *", "uint32_t"];
+    }
+    match prototype.name.as_str() {
+        "aletheia_f32_from_bits" => {
+            prototype.result == "float" && prototype.parameters == ["uint32_t"]
+        }
+        "aletheia_f64_from_bits" => {
+            prototype.result == "double" && prototype.parameters == ["uint64_t"]
+        }
+        name if float_mask_predicates(name).is_some() => {
+            prototype.result == "void"
+                && prototype.parameters == ["void *", "void *", "void *", "uint32_t"]
+        }
+        name => {
+            prototype.result == "void"
+                && match float_buffer_arguments(name) {
+                    Some(count) => {
+                        prototype.parameters.len() == count
+                            && prototype.parameters.iter().all(|ty| ty == "void *")
+                    }
+                    None => prototype.parameters == ["uint64_t"],
+                }
+        }
+    }
+}
+
 fn memory_hook_width(name: &str) -> Option<(bool, u32)> {
     let (store, bits) = if let Some(bits) = name.strip_prefix("load_u") {
         (false, bits)
@@ -275,6 +608,8 @@ fn known_type(ty: &str) -> bool {
         ty,
         "void"
             | "void *"
+            | "float"
+            | "double"
             | "uint8_t"
             | "uint16_t"
             | "uint32_t"
@@ -463,7 +798,10 @@ fn in_hook_address(tokens: &[Token], index: usize) -> bool {
                     // A grouping or cast parenthesis: keep looking outward.
                     _ => continue,
                 };
-                return memory_hook_width(callee).is_some() && !comma;
+                return (memory_hook_width(callee).is_some()
+                    || vector_hook_lanes(callee).is_some()
+                    || memory_shift_signature(callee).is_some())
+                    && !comma;
             }
             Token::Punct(",") if depth == 0 => comma = true,
             Token::Punct(";" | "{" | "}") => return false,
@@ -477,8 +815,128 @@ fn in_hook_address(tokens: &[Token], index: usize) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn memory_shift_accepts_only_the_runtime_names_and_signature() {
+        let source = "uint32_t func_1000(uint32_t count) {\n\
+            extern void aletheia_mem_sar_u16(uint64_t address, uint32_t count);\n\
+            aletheia_mem_sar_u16(0x180006010ULL, count); return count;\n}";
+        let refusal = |source: &str| {
+            let contract = read(source, 0x180000000, 0x10000).unwrap();
+            harness_refusal(&contract, &BTreeSet::new())
+        };
+        assert_eq!(refusal(source), None);
+        assert_eq!(family("aletheia_mem_rol_u8"), (Family::MemoryShift, None));
+        assert_eq!(family("aletheia_mem_shrd_u16"), (Family::MemoryShift, None));
+        assert_eq!(family("aletheia_mem_shrd_u8"), (Family::Unknown, None));
+        assert_eq!(family("aletheia_mem_shl_u128"), (Family::Unknown, None));
+        assert_eq!(family("aletheia_mem_inc_u64"), (Family::MemoryShift, None));
+        assert_eq!(family("aletheia_mem_dec_u8"), (Family::MemoryShift, None));
+        assert_eq!(family("aletheia_mem_inc_u128"), (Family::Unknown, None));
+        assert_eq!(
+            memory_shift_signature("aletheia_mem_inc_u16"),
+            Some(("void", &["uint64_t"][..]))
+        );
+        assert_eq!(
+            refusal(&source.replace("uint64_t address", "void *address")).as_deref(),
+            Some("hook:memory_shift_signature:aletheia_mem_sar_u16")
+        );
+        assert_eq!(
+            refusal(&source.replace("0x180006010ULL, count", "0, 0x180006010ULL")).as_deref(),
+            Some("image_address_value")
+        );
+        let double = source
+            .replace("sar_u16", "shrd_u16")
+            .replace("uint64_t address,", "uint64_t address, uint64_t source,")
+            .replace("0x180006010ULL, count", "0x180006010ULL, 1ULL, count");
+        assert_eq!(refusal(&double), None);
+        let double_flags = double
+            .replace("shrd_u16", "shrd_flags_u16")
+            .replace("extern void", "extern uint32_t");
+        assert_eq!(refusal(&double_flags), None);
+        let carry = double_flags.replace("shrd_flags_u16", "adc_u16");
+        assert_eq!(refusal(&carry), None);
+        assert_eq!(
+            refusal(&carry.replace("uint32_t count", "uint64_t count")).as_deref(),
+            Some("hook:memory_shift_signature:aletheia_mem_adc_u16")
+        );
+        assert_eq!(family("aletheia_mem_sbb_u64"), (Family::MemoryShift, None));
+        assert_eq!(family("aletheia_mem_adc_u128"), (Family::Unknown, None));
+        assert_eq!(
+            refusal(&double.replace("shrd_u16", "shrd_flags_u16")).as_deref(),
+            Some("hook:memory_shift_signature:aletheia_mem_shrd_flags_u16")
+        );
+        assert_eq!(
+            family("aletheia_mem_shrd_flags_u8"),
+            (Family::Unknown, None)
+        );
+        assert_eq!(
+            refusal(&source.replace("sar_u16", "shrd_u16")).as_deref(),
+            Some("hook:memory_shift_signature:aletheia_mem_shrd_u16")
+        );
+        assert_eq!(
+            refusal(&double.replace("0x180006010ULL, 1ULL", "0ULL, 0x180006010ULL")).as_deref(),
+            Some("image_address_value")
+        );
+        let carry_rotate = source
+            .replace("void aletheia_mem_sar_u16", "uint32_t aletheia_mem_rcr_u16")
+            .replace("aletheia_mem_sar_u16", "aletheia_mem_rcr_u16")
+            .replace("uint32_t count);", "uint32_t count, uint32_t carry);")
+            .replace("0x180006010ULL, count)", "0x180006010ULL, count, 1U)");
+        assert_eq!(refusal(&carry_rotate), None);
+        assert_eq!(
+            refusal(
+                &carry_rotate.replace("uint32_t aletheia_mem_rcr_u16", "void aletheia_mem_rcr_u16")
+            )
+            .as_deref(),
+            Some("hook:memory_shift_signature:aletheia_mem_rcr_u16")
+        );
+    }
+
     const BASE: u64 = 0x1_8000_0000;
     const SIZE: u64 = 0xd000;
+
+    #[test]
+    fn divide_error_accepts_only_the_runtime_prototype() {
+        let source = "uint32_t func_1000(uint32_t arg1) {
+            extern void aletheia_x64_divide_error(uint32_t overflow);
+            (arg1 == 0 ? aletheia_x64_divide_error(0u) : (void)0);
+            return arg1;
+        }";
+        let contract = read(source, 0, 0).unwrap();
+        assert_eq!(contract.hooks[0].family, Family::DivideError);
+        assert_eq!(harness_refusal(&contract, &BTreeSet::new()), None);
+        let wrong = read(
+            &source.replace("uint32_t overflow", "int32_t overflow"),
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            harness_refusal(&wrong, &BTreeSet::new()).as_deref(),
+            Some("hook:divide_error:signature")
+        );
+    }
+
+    #[test]
+    fn unsigned_wide_divide_accepts_only_the_runtime_prototype() {
+        let source = "uint64_t func_1000(uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+            extern uint64_t aletheia_x64_udiv128(uint64_t low, uint64_t high, uint64_t divisor, uint32_t remainder);
+            return aletheia_x64_udiv128(arg1, arg2, arg3, 1u);
+        }";
+        let contract = read(source, 0, 0).unwrap();
+        assert_eq!(contract.hooks[0].family, Family::UnsignedWideDivide);
+        assert_eq!(harness_refusal(&contract, &BTreeSet::new()), None);
+        let wrong = read(
+            &source.replace("uint32_t remainder", "int32_t remainder"),
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            harness_refusal(&wrong, &BTreeSet::new()).as_deref(),
+            Some("hook:unsigned_wide_divide:signature")
+        );
+    }
 
     #[test]
     fn prototypes_read_the_renderer_forms() {
@@ -507,7 +965,11 @@ mod tests {
             Vec::<String>::new()
         );
         assert!(prototype("struct s func_1(void)").is_none());
-        assert!(prototype("uint32_t f(double x)").is_none());
+        assert_eq!(
+            prototype("uint32_t f(double x)").unwrap().parameters,
+            ["double"]
+        );
+        assert!(prototype("uint32_t f(double *x)").is_none());
         assert!(prototype("uint32_t f(uint32_t").is_none());
     }
 

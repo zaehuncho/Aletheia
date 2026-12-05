@@ -1462,6 +1462,8 @@ pub(crate) fn read_table<'a>(
         || section.writable
         || table_rva < section.vaddr
         || rva_end > u64::from(section.vaddr) + u64::from(section.raw_size)
+        || input.pe.machine == 0x8664
+            && pe::has_writable_image_page(input.pe, u64::from(table_rva), rva_end)
     {
         return None;
     }

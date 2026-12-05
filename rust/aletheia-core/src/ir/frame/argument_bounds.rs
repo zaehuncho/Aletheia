@@ -37,7 +37,7 @@ enum Index {
 }
 
 impl Index {
-    fn read(location: Location, state: State) -> Option<Self> {
+    fn read(location: Location, stack_slot: impl FnOnce(Address) -> Option<i64>) -> Option<Self> {
         match location {
             Location::Register {
                 register:
@@ -49,7 +49,7 @@ impl Index {
             Location::Memory {
                 address,
                 width: Width::W64,
-            } => stack_qword(state, address).map(Self::Stack),
+            } => stack_slot(address).map(Self::Stack),
             _ => None,
         }
     }
@@ -64,6 +64,42 @@ pub(super) fn prove(
     before: &[Option<State>],
     evidence: IndexEvidence,
 ) -> Option<IndexBound> {
+    let guard = comparison(layout, evidence, |at, address| {
+        stack_qword(before[at]?, address)
+    })?;
+    let state = before[guard.compare]?;
+    let compare = layout.function.instructions[guard.compare].source;
+    let argument = state
+        .origins
+        .entry_argument(guard.limit, compare, |address| stack_qword(state, address))?;
+    Some(IndexBound {
+        argument,
+        compare,
+        branch: layout.function.instructions[guard.branch].source,
+    })
+}
+
+struct Guard {
+    compare: usize,
+    branch: usize,
+    limit: Value,
+}
+
+/// Recover the full-width limit for an indexed read on the strict unsigned
+/// edge. This variant requires the index to reach the guard in a register.
+pub(crate) fn register_guard_limit(
+    layout: &Layout<'_>,
+    evidence: IndexEvidence,
+) -> Option<(usize, Value)> {
+    let guard = comparison(layout, evidence, |_, _| None)?;
+    Some((guard.compare, guard.limit))
+}
+
+fn comparison(
+    layout: &Layout<'_>,
+    evidence: IndexEvidence,
+    stack_slot: impl Fn(usize, Address) -> Option<i64>,
+) -> Option<Guard> {
     const MAX_PREDECESSORS: usize = 16;
     let instructions = &layout.function.instructions;
     let mut at = layout.index(evidence.source.va)?;
@@ -79,7 +115,7 @@ pub(super) fn prove(
             return None;
         }
         if matches!(instructions[previous].operation, Operation::Branch { .. }) {
-            return guard(layout, before, previous, at, index);
+            return guard(layout, previous, at, index, stack_slot);
         }
         let operation = &instructions[previous].operation;
         let effects = liveness::effects(operation);
@@ -109,7 +145,7 @@ pub(super) fn prove(
             else {
                 return None;
             };
-            index = Index::read(location, before[previous]?)?;
+            index = Index::read(location, |address| stack_slot(previous, address))?;
         }
         at = previous;
     }
@@ -118,11 +154,11 @@ pub(super) fn prove(
 
 fn guard(
     layout: &Layout<'_>,
-    before: &[Option<State>],
     branch: usize,
     accepted: usize,
     index: Index,
-) -> Option<IndexBound> {
+    stack_slot: impl Fn(usize, Address) -> Option<i64>,
+) -> Option<Guard> {
     let instructions = &layout.function.instructions;
     let compare = branch.checked_sub(1)?;
     if !layout.falls_through(compare) || !layout.has_incoming(branch, &[compare]) {
@@ -157,17 +193,14 @@ fn guard(
     let Value::Read { location } = tested else {
         return None;
     };
-    let state = before[compare]?;
-    if Index::read(location, state)? != index || limit.width() != Width::W64 {
+    if Index::read(location, |address| stack_slot(compare, address))? != index
+        || limit.width() != Width::W64
+    {
         return None;
     }
-    let compare = instructions[compare].source;
-    let argument = state
-        .origins
-        .entry_argument(limit, compare, |address| stack_qword(state, address))?;
-    Some(IndexBound {
-        argument,
+    Some(Guard {
         compare,
-        branch: instructions[branch].source,
+        branch,
+        limit,
     })
 }

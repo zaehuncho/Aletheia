@@ -1,6 +1,7 @@
 //! Wire-compatible decoders for backend annotations and pseudocode.
 
 use super::{Error, check_identity, from_json, label, text};
+use crate::pe::PeInfo;
 use crate::project::{self, SampleChecks, SignatureParameter};
 use serde::{Deserialize, Serialize};
 
@@ -143,6 +144,8 @@ pub struct DecompilationReport {
     pub source: String,
     pub source_locations: Vec<SourceLocation>,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_boundary: Option<TailBoundary>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -150,6 +153,79 @@ pub struct DecompilationReport {
 pub struct SourceLocation {
     pub line: usize,
     pub rva: u32,
+}
+
+/// A Ghidra render that preserves an independently recognized tail boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailBoundary {
+    pub target_rva: u32,
+    pub jump_bytes: Vec<u8>,
+}
+
+impl TailBoundary {
+    fn describes_jump(&self, entry: u32) -> bool {
+        let displacement = match self.jump_bytes.as_slice() {
+            [0xeb, offset] => i64::from(*offset as i8),
+            [0xe9, a, b, c, d] => i64::from(i32::from_le_bytes([*a, *b, *c, *d])),
+            _ => return false,
+        };
+        let Some(end) = entry.checked_add(self.jump_bytes.len() as u32) else {
+            return false;
+        };
+        entry != 0
+            && self.target_rva != 0
+            && !(entry..end).contains(&self.target_rva)
+            && i64::from(end) + displacement == i64::from(self.target_rva)
+    }
+
+    pub fn matches_report(
+        &self,
+        backend: &str,
+        machine: u16,
+        entry: u32,
+        mut anchors: impl Iterator<Item = u32>,
+    ) -> bool {
+        backend == "ghidra"
+            && machine == 0x8664
+            && self.describes_jump(entry)
+            && anchors.next() == Some(entry)
+            && anchors.all(|rva| rva == entry)
+    }
+
+    /// Check every encoded byte and the branch target against the actual PE.
+    pub fn matches_image(&self, entry: u32, image: &PeInfo, raw: &[u8]) -> bool {
+        fn code_byte(image: &PeInfo, raw: &[u8], rva: u32) -> Option<u8> {
+            if rva < image.size_of_headers {
+                return None;
+            }
+            let mut sections = image
+                .sections
+                .iter()
+                .filter(|section| section.contains_rva(rva));
+            let section = sections.next()?;
+            let delta = rva - section.vaddr;
+            if sections.next().is_some()
+                || !section.executable
+                || section.raw_ptr == 0
+                || delta >= section.raw_size
+            {
+                return None;
+            }
+            raw.get(section.raw_ptr.checked_add(delta)? as usize)
+                .copied()
+        }
+
+        image.ok
+            && image.machine == 0x8664
+            && self.describes_jump(entry)
+            && code_byte(image, raw, self.target_rva).is_some()
+            && self
+                .jump_bytes
+                .iter()
+                .enumerate()
+                .all(|(index, &byte)| code_byte(image, raw, entry + index as u32) == Some(byte))
+    }
 }
 
 impl DecompilationReport {
@@ -206,6 +282,16 @@ impl DecompilationReport {
         {
             return Err(Error::Invalid("backend pseudocode source locations"));
         }
+        if report.tail_boundary.as_ref().is_some_and(|boundary| {
+            !boundary.matches_report(
+                &report.backend,
+                report.pe_machine,
+                report.entry_rva,
+                report.source_locations.iter().map(|location| location.rva),
+            )
+        }) {
+            return Err(Error::Invalid("backend pseudocode tail boundary"));
+        }
         Ok(report)
     }
 
@@ -213,7 +299,72 @@ impl DecompilationReport {
         SampleChecks::annotation_addresses(
             std::iter::once(self.entry_rva)
                 .chain(self.source_locations.iter().map(|location| location.rva))
+                .chain(
+                    self.tail_boundary
+                        .as_ref()
+                        .map(|boundary| boundary.target_rva),
+                )
                 .collect(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tail_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn direct_tail_boundary_requires_wrapper_anchors_and_exact_executable_bytes() {
+        let entry = 0x1010;
+        let target = 0x1000;
+        let boundary = TailBoundary {
+            target_rva: target,
+            jump_bytes: vec![0xe9, 0xeb, 0xff, 0xff, 0xff],
+        };
+        let mut image = crate::pe::parse_bytes(&[]);
+        image.ok = true;
+        image.machine = 0x8664;
+        image.size_of_headers = 8;
+        image.sections.push(crate::pe::Section {
+            name: ".text".into(),
+            vaddr: target,
+            vsize: 32,
+            raw_ptr: 8,
+            raw_size: 32,
+            entropy: 0.0,
+            readable: true,
+            writable: false,
+            executable: true,
+        });
+        let mut raw = [0x90; 40];
+        raw[24..29].copy_from_slice(&boundary.jump_bytes);
+        assert!(boundary.matches_report("ghidra", 0x8664, entry, [entry, entry].into_iter()));
+        assert!(boundary.matches_image(entry, &image, &raw));
+        assert!(!boundary.matches_report("ghidra", 0x8664, entry, [target].into_iter()));
+        assert!(!boundary.matches_report("ghidra", 0x8664, entry, std::iter::empty()));
+
+        let mut incorrect_target = boundary.clone();
+        incorrect_target.target_rva += 1;
+        assert!(!incorrect_target.matches_image(entry, &image, &raw));
+        raw[24] = 0xe8;
+        assert!(!boundary.matches_image(entry, &image, &raw));
+        raw[24] = 0xe9;
+        image.sections.push(image.sections[0].clone());
+        assert!(!boundary.matches_image(entry, &image, &raw));
+
+        assert!(
+            TailBoundary {
+                target_rva: target,
+                jump_bytes: vec![0xeb, 0xee]
+            }
+            .matches_report("ghidra", 0x8664, entry, [entry].into_iter())
+        );
+        assert!(
+            !TailBoundary {
+                target_rva: entry + 1,
+                jump_bytes: vec![0xeb, 0xff]
+            }
+            .matches_report("ghidra", 0x8664, entry, [entry].into_iter())
+        );
     }
 }

@@ -264,16 +264,20 @@ impl<'a> Printer<'a> {
 }
 
 fn integer(ty: TypeRef, bytes: u8, sign: Sign) -> Result<&'static str, PrintError> {
+    integer_spelling(bytes, sign).ok_or(PrintError::Scalar(ty, bytes))
+}
+
+pub(crate) fn integer_spelling(bytes: u8, sign: Sign) -> Option<&'static str> {
     match (bytes, sign == Sign::Signed) {
-        (1, true) => Ok("int8_t"),
-        (2, true) => Ok("int16_t"),
-        (4, true) => Ok("int32_t"),
-        (8, true) => Ok("int64_t"),
-        (1, false) => Ok("uint8_t"),
-        (2, false) => Ok("uint16_t"),
-        (4, false) => Ok("uint32_t"),
-        (8, false) => Ok("uint64_t"),
-        _ => Err(PrintError::Scalar(ty, bytes)),
+        (1, true) => Some("int8_t"),
+        (2, true) => Some("int16_t"),
+        (4, true) => Some("int32_t"),
+        (8, true) => Some("int64_t"),
+        (1, false) => Some("uint8_t"),
+        (2, false) => Some("uint16_t"),
+        (4, false) => Some("uint32_t"),
+        (8, false) => Some("uint64_t"),
+        _ => None,
     }
 }
 

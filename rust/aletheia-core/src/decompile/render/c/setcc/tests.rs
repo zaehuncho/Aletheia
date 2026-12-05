@@ -337,12 +337,15 @@ fn unsupported_flags_fall_back_with_a_named_reason() {
 }
 
 #[test]
-fn floating_point_flags_and_carry_masks_stay_in_evidence() {
+fn native_scalar_flags_and_integer_carry_masks() {
     assert_eq!(plans(bytes::FLOAT_ORDERED), [Err(Reason::FloatingPoint)]);
-    assert_evidence(bytes::FLOAT_ORDERED);
-    // IR v1 does not lift sbb, so the function never reaches this module.
+    let (_, scalar) = render(bytes::FLOAT_ORDERED, Renderer::C);
+    assert_eq!(scalar.dialect, Some(Dialect::C), "{}", scalar.source);
+    assert!(scalar.source.contains("aletheia_ucomiss("));
+    assert!(scalar.source.contains("(scalar_compare_flags & 2u) == 0u"));
+    // This mask uses the carry chain without a SETcc or CMOVcc.
     assert!(plans(bytes::SBB_MASK).is_empty());
-    assert_evidence(bytes::SBB_MASK);
+    assert_c(bytes::SBB_MASK, seeded_machine);
 }
 
 #[test]

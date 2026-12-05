@@ -1308,6 +1308,28 @@ pub(super) fn join_regions(
     Ok(joined || conditional || backward || cases || nested)
 }
 
+pub(super) fn finish_c_tail_conditionals(
+    ast: &mut FunctionAst,
+    layout: &Layout<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    if ast.metrics.gotos == 0
+        || ast.metrics.unresolved_transfers != 0
+        || layout.overlapping
+        || layout.function.seh.is_some()
+        || layout.function.cxx_eh.is_some()
+    {
+        return Ok(false);
+    }
+    // The raw CFG has an external edge at the typed tail jump. The
+    // lowered C tree already represents that edge as a terminal return.
+    if join_region::enclose_conditional_arms(ast, layout, cancel)? {
+        clean_labels(ast, cancel)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(super) fn finish_evidence_structure(
     ast: &mut FunctionAst,
     layout: &Layout<'_>,

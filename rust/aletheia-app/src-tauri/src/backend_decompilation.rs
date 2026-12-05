@@ -1,6 +1,7 @@
 use crate::job_cancellation::JobCancellation;
 use crate::project::SampleChecks;
 use crate::workspace::Session;
+use aletheia_core::interop::backend::TailBoundary;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_REPORT_BYTES: u64 = 2 * 1024 * 1024;
@@ -21,6 +22,8 @@ pub(crate) struct Report {
     source: String,
     source_locations: Vec<SourceLocation>,
     warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail_boundary: Option<TailBoundary>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -57,6 +60,12 @@ impl Report {
         let report = Self::decode(bytes, &session.sample_sha256, pe.machine, rva)?;
         let addresses = std::iter::once(report.entry_rva)
             .chain(report.source_locations.iter().map(|location| location.rva))
+            .chain(
+                report
+                    .tail_boundary
+                    .as_ref()
+                    .map(|boundary| boundary.target_rva),
+            )
             .collect();
         session
             .snapshot
@@ -111,6 +120,16 @@ impl Report {
         {
             return Err("Invalid backend pseudocode source locations.".into());
         }
+        if report.tail_boundary.as_ref().is_some_and(|boundary| {
+            !boundary.matches_report(
+                &report.backend,
+                report.pe_machine,
+                report.entry_rva,
+                report.source_locations.iter().map(|location| location.rva),
+            )
+        }) {
+            return Err("Invalid backend pseudocode tail boundary.".into());
+        }
         Ok(report)
     }
 }
@@ -146,5 +165,27 @@ mod tests {
         fixture["source_locations"][0]["line"] = json!(1);
         fixture["source"] = json!("test\u{007f}\ncode");
         assert!(check(&fixture).is_err());
+    }
+
+    #[test]
+    fn accepts_direct_tail_metadata_with_wrapper_locations() {
+        let hash = "3".repeat(64);
+        let mut fixture = json!({
+            "format": "aletheia-backend-decompilation", "schema_version": 1,
+            "backend": "ghidra", "backend_version": "12.2", "sample_sha256": hash,
+            "pe_machine": 0x8664, "entry_rva": 0x1010, "name": "Wrapper",
+            "source": "return Target();", "warnings": [],
+            "source_locations": [{"line":1,"rva":0x1010}],
+            "tail_boundary": {"target_rva":0x1000,"jump_bytes":[235,238]},
+        });
+        let decode = |fixture: &serde_json::Value| {
+            Report::decode(&serde_json::to_vec(fixture).unwrap(), &hash, 0x8664, 0x1010)
+        };
+        assert_eq!(
+            decode(&fixture).unwrap().tail_boundary.unwrap().target_rva,
+            0x1000
+        );
+        fixture["source_locations"][0]["rva"] = json!(0x1000);
+        assert!(decode(&fixture).is_err());
     }
 }

@@ -3,18 +3,26 @@
 mod aggregate;
 mod argument_bounds;
 mod argument_ranges;
+mod call_cursor;
+pub(crate) mod captured_reads;
+mod copy_loops;
+mod fill_loops;
+mod length_cursor;
 mod nullable_receiver;
 mod stack_probe;
 
 use super::*;
 use crate::cancellation::{Cancellation, Cancelled};
 use crate::pe::unwind;
-pub(crate) use aggregate::ArgumentAccess;
+pub(crate) use aggregate::{ArgumentAccess, ArgumentMemoryAccess};
 pub use aggregate::{
     ArgumentLayout, FieldAccess, IndexBound, IndexEvidence, IndexedAccess, IndexedArgument,
     PointerLayout, PointerLoad, Region as LayoutRegion, RegionEvidence, StackLayout,
 };
-use aggregate::{IndexProofs, IndexResolver};
+use aggregate::{IndexProofs, IndexResolver, PrivateWriteBounds};
+pub(crate) mod initialization;
+pub(crate) mod private_address;
+pub(crate) use copy_loops::{byte_copy_accesses, mapped_byte_copy_accesses};
 use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const ARG_REGS: [Gpr; 4] = [Gpr::Rcx, Gpr::Rdx, Gpr::R8, Gpr::R9];
@@ -24,7 +32,7 @@ const XMM0_UNOBSERVED: u8 = 1;
 const XMM0_WRITTEN_32: u8 = 2;
 const XMM0_WRITTEN_64: u8 = 4;
 pub(crate) const WIN64_HOME_BYTES: i64 = 32;
-pub(super) const VOLATILE_REGS: [Gpr; 7] = [
+pub(crate) const VOLATILE_REGS: [Gpr; 7] = [
     Gpr::Rax,
     Gpr::Rcx,
     Gpr::Rdx,
@@ -207,7 +215,7 @@ pub struct StackAccess {
     pub kind: AccessKind,
 }
 
-/// A scalar indexed access proved to stay inside the active private frame.
+/// A scalar indexed access or address computation inside the active private frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexedStackAccess {
     pub source: Source,
@@ -216,7 +224,8 @@ pub struct IndexedStackAccess {
     pub kind: AccessKind,
     /// Inclusive entry-RSP-relative lower bound.
     pub entry_start: i64,
-    /// Exclusive entry-RSP-relative upper bound, including operand width.
+    /// Exclusive entry-RSP-relative upper bound. For an address computation,
+    /// this is the last possible byte address plus one.
     pub entry_end: i64,
 }
 
@@ -306,6 +315,16 @@ enum StackAlias {
     Unrelated,
     Possible,
     Exact(i64),
+    Indexed(IndexedAddress),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct IndexedAddress {
+    // The register value was sampled here, even if the register changes before use.
+    at: u64,
+    index: Gpr,
+    scale: u8,
+    base_offset: i64,
 }
 
 impl StackAlias {
@@ -319,6 +338,13 @@ impl StackAlias {
     fn shift(self, offset: impl FnOnce(i64) -> Option<i64>) -> Self {
         match self {
             Self::Exact(base) => offset(base).map_or(Self::Possible, Self::Exact),
+            Self::Indexed(mut address) => match offset(address.base_offset) {
+                Some(base_offset) => {
+                    address.base_offset = base_offset;
+                    Self::Indexed(address)
+                }
+                None => Self::Possible,
+            },
             other => other,
         }
     }
@@ -332,11 +358,7 @@ impl StackAlias {
 
     /// The alias of a value that is one of two inputs.
     fn join(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Unrelated, Self::Unrelated) => Self::Unrelated,
-            (Self::Exact(left), Self::Exact(right)) if left == right => self,
-            _ => Self::Possible,
-        }
+        if self == other { self } else { Self::Possible }
     }
 }
 
@@ -357,6 +379,9 @@ impl State {
     fn entry() -> Self {
         let mut stack_alias = [StackAlias::Unrelated; 16];
         stack_alias[Gpr::Rsp as usize] = StackAlias::Exact(0);
+        // The incoming nonvolatile RBP may hold the caller's frame base.
+        // Full definitions in this function replace that provenance.
+        stack_alias[Gpr::Rbp as usize] = StackAlias::Possible;
         let mut xmm_input = [[None; 2]; Xmm::ALL.len()];
         for (input, register) in xmm_input.iter_mut().zip(Xmm::ALL).take(ARG_REGS.len()) {
             *input = [Some(register); 2];
@@ -423,6 +448,28 @@ impl State {
 
     fn effective_stack(self, address: Address) -> Option<i64> {
         self.stack_address(address).offset()
+    }
+
+    fn indexed_stack(self, at: u64, address: Address) -> Option<IndexedAddress> {
+        if let StackAlias::Indexed(origin) = self.stack_address(address) {
+            return Some(origin);
+        }
+        let index = address.index?;
+        if address.width != AddressWidth::W64
+            || !matches!(address.scale, 1 | 2 | 4 | 8)
+            || self.stack_alias[index as usize] != StackAlias::Unrelated
+        {
+            return None;
+        }
+        let base_offset = self
+            .alias(address.base?)?
+            .checked_add(address.displacement as i64)?;
+        Some(IndexedAddress {
+            at,
+            index,
+            scale: address.scale,
+            base_offset,
+        })
     }
 
     fn write_register(&mut self, register: Register, value: StackAlias) {
@@ -532,6 +579,7 @@ impl State {
         call_result: Option<ScalarWidth>,
         index_proofs: Option<IndexProofs<'_>>,
         preserve_argument_spills: bool,
+        defined_bit_scan: bool,
     ) -> Self {
         let operation = &instruction.operation;
         self.origins = self.origins.after(
@@ -814,6 +862,15 @@ impl State {
                         },
                         _,
                     ) => self.stack_alias[source.parent as usize].weaken(),
+                    (
+                        Value::Read {
+                            location: Location::Memory { .. },
+                        },
+                        _,
+                    ) if register.parent == Gpr::Rbp => {
+                        // A memory reload may restore the incoming frame base.
+                        StackAlias::Possible
+                    }
                     _ => StackAlias::Unrelated,
                 };
                 if source
@@ -835,7 +892,12 @@ impl State {
             Operation::Address {
                 destination,
                 address,
-            } => self.write_register(destination, self.stack_address(address)),
+            } => {
+                let alias = self
+                    .indexed_stack(instruction.source.va, address)
+                    .map_or_else(|| self.stack_address(address), StackAlias::Indexed);
+                self.write_register(destination, alias);
+            }
             Operation::ConditionalMove {
                 destination,
                 source,
@@ -855,7 +917,14 @@ impl State {
                     self.may_incoming[index] |= may_incoming[index] & part_mask(destination.part);
                 }
             }
-            Operation::BitScanForward { destination, .. } => {
+            Operation::BitScanForward { destination, .. }
+            | Operation::BitScanReverse { destination, .. }
+                if defined_bit_scan =>
+            {
+                self.write_register(destination, StackAlias::Unrelated);
+            }
+            Operation::BitScanForward { destination, .. }
+            | Operation::BitScanReverse { destination, .. } => {
                 let may_incoming = self.may_incoming;
                 self.write_register(destination, StackAlias::Possible);
                 if let Some(index) = arg_index(destination.parent) {
@@ -912,7 +981,8 @@ impl State {
                 };
                 self.write_register(register, alias);
             }
-            Operation::BitSet { destination, bit } => {
+            Operation::BitComplement { destination, bit }
+            | Operation::BitSet { destination, bit } => {
                 let index = match bit {
                     Value::Immediate { .. } => StackAlias::Unrelated,
                     Value::Read {
@@ -931,10 +1001,6 @@ impl State {
                 destination: register,
                 ..
             }
-            | Operation::BitComplement {
-                destination: register,
-                ..
-            }
             | Operation::BitReset {
                 destination: register,
                 ..
@@ -949,11 +1015,90 @@ impl State {
                 register,
                 self.stack_alias[register.parent as usize].weaken(),
             ),
+            Operation::FlaglessShift {
+                destination,
+                source,
+                count,
+                ..
+            } => {
+                let alias = match source {
+                    Location::Register { register } => self.stack_alias[register.parent as usize],
+                    Location::Memory { .. } => StackAlias::Possible,
+                };
+                self.write_register(
+                    destination,
+                    alias.join(self.stack_alias[count.parent as usize]).weaken(),
+                );
+            }
+            Operation::FlaglessRotateRight {
+                destination,
+                source,
+                count,
+            } => {
+                let alias = match source {
+                    Location::Register { register }
+                        if count == 0 && register.part == RegisterPart::Full64 =>
+                    {
+                        self.stack_alias[register.parent as usize]
+                    }
+                    Location::Register { register } => {
+                        self.stack_alias[register.parent as usize].weaken()
+                    }
+                    Location::Memory { .. } => StackAlias::Possible,
+                };
+                self.write_register(destination, alias);
+            }
+            Operation::CarryRotate {
+                destination: Location::Register { register },
+                count,
+                ..
+            } => {
+                // CF can carry a bit extracted from an address. The frame
+                // analysis does not track provenance through flag values.
+                let alias = if count.immediate().is_some_and(|count| {
+                    ShiftCount::carry_rotation_distance(register.part.width(), count) == 0
+                }) {
+                    self.stack_alias[register.parent as usize].weaken()
+                } else {
+                    StackAlias::Possible
+                };
+                self.write_register(register, alias);
+            }
+            Operation::DoubleShift {
+                destination: Location::Register { register },
+                source,
+                count,
+                ..
+            } => {
+                let mut alias = self.stack_alias[register.parent as usize];
+                if count != ShiftCount::Immediate(0) {
+                    alias = alias.join(self.stack_alias[source.parent as usize]);
+                }
+                if count == ShiftCount::Cl {
+                    alias = alias.join(self.stack_alias[Gpr::Rcx as usize]);
+                }
+                self.write_register(register, alias.weaken());
+            }
             Operation::WideMultiply { factor, .. } => {
                 let (low, high) = accumulator_halves(factor.width());
                 let unrelated = self.stack_alias[low.parent as usize] == StackAlias::Unrelated
                     && matches!(factor, Location::Register { register }
                         if self.stack_alias[register.parent as usize] == StackAlias::Unrelated);
+                let alias = if unrelated {
+                    StackAlias::Unrelated
+                } else {
+                    StackAlias::Possible
+                };
+                self.write_register(low, alias);
+                self.write_register(high, alias);
+            }
+            Operation::UnsignedDivide {
+                divisor: Location::Register { register: divisor },
+            } if matches!(divisor.part, RegisterPart::Low32 | RegisterPart::Full64) => {
+                let (low, high) = accumulator_halves(divisor.part.width());
+                let unrelated = [low, high, divisor].into_iter().all(|register| {
+                    self.stack_alias[register.parent as usize] == StackAlias::Unrelated
+                });
                 let alias = if unrelated {
                     StackAlias::Unrelated
                 } else {
@@ -981,7 +1126,12 @@ impl State {
             Operation::Pop { destination } => {
                 let rsp = &mut self.stack_alias[Gpr::Rsp as usize];
                 *rsp = rsp.shift(|rsp| rsp.checked_add(8));
-                self.write_register(destination, StackAlias::Unrelated);
+                let alias = if destination.parent == Gpr::Rbp {
+                    StackAlias::Possible
+                } else {
+                    StackAlias::Unrelated
+                };
+                self.write_register(destination, alias);
             }
             Operation::Call { .. } => {
                 for register in VOLATILE_REGS {
@@ -1009,7 +1159,7 @@ impl State {
 pub(super) fn xmm_low_inputs(instruction: &Instruction) -> [[Option<Xmm>; 2]; Xmm::ALL.len()] {
     let mut state = State::entry();
     state.xmm_input = Xmm::ALL.map(|register| [Some(register); 2]);
-    let mut inputs = state.after(instruction, None, None, false).xmm_input;
+    let mut inputs = state.after(instruction, None, None, false, false).xmm_input;
     if let Operation::ScalarMove {
         destination: ScalarLocation::Xmm {
             register: destination,
@@ -1062,6 +1212,13 @@ fn follow(
     cancel: Cancellation<'_>,
 ) -> Result<Flow, Cancelled> {
     let instructions = &function.instructions;
+    let nonzero_scans = if hardware_divide::Nonzero::has_register_scan(function) {
+        let layout = flow::Layout::new(function, cancel)?;
+        let ssa = flow::Ssa::build_with_opaque_calls(&layout, cancel)?;
+        hardware_divide::Nonzero::collect(&layout, &ssa, cancel)?
+    } else {
+        hardware_divide::Nonzero::default()
+    };
     let mut flow = Flow {
         before: vec![None; instructions.len()],
         missing_edge: false,
@@ -1100,6 +1257,7 @@ fn follow(
                 call_result(instruction.source.va),
                 index_proofs,
                 preserves_spills,
+                nonzero_scans.proves_scan(index, &instruction.operation),
             );
         for target in targets.addresses() {
             let Ok(target) = find(target) else {
@@ -1401,22 +1559,438 @@ fn scalar_result_width(writes: u8) -> Option<ScalarWidth> {
 pub(crate) fn closed_call_argument_accesses(
     function: &Function,
     maximum_object_bytes: Option<u32>,
-    resolve_index: Option<IndexResolver<'_>>,
-    guarded_layout: Option<&flow::Layout<'_>>,
+    resolve_index: IndexResolver<'_>,
     include_indirect_reads: bool,
     preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
     cancel: Cancellation<'_>,
 ) -> Result<Vec<ArgumentAccess>, Cancelled> {
+    let (fields, _) = collect_argument_accesses(
+        function,
+        ArgumentAccessPolicy {
+            maximum_object_bytes,
+            resolve_index: Some(resolve_index),
+            guarded_layout: None,
+            include_indirect_reads,
+            preserve_argument_spills,
+            call_boundary: None,
+            varying_offsets: false,
+            approved_indexed: &[],
+            private_writes: None,
+        },
+        cancel,
+    )?;
+    Ok(fields)
+}
+
+/// Identify exact entry addresses passed to cursor callees. This proves
+/// pointer identity without making a claim about an accessible span. A1
+/// applies to every byte accessed by the callee, including loop iterations.
+pub(crate) fn closed_call_cursor_roots(
+    function: &Function,
+    ssa: &flow::Ssa,
+    accesses: &[(usize, Gpr)],
+    lengths: &BTreeMap<u64, Gpr>,
+    preserves_spills: &dyn Fn(u64) -> bool,
+    cancel: Cancellation<'_>,
+) -> Result<Option<[bool; 4]>, Cancelled> {
+    let mut roots = [false; 4];
+    if accesses.is_empty() {
+        return Ok(Some(roots));
+    }
+    let flow = follow(
+        function,
+        State::entry(),
+        |_| None,
+        None,
+        Some(preserves_spills),
+        cancel,
+    )?;
+    if flow.missing_edge || flow.budget_exhausted {
+        return Ok(None);
+    }
+    let entry_argument = |at: usize, register| {
+        let operand = Value::Read {
+            location: Location::Register {
+                register: Register {
+                    parent: register,
+                    part: RegisterPart::Full64,
+                },
+            },
+        };
+        flow.before[at].and_then(|state| {
+            state
+                .origins
+                .entry_argument(operand, function.instructions[at].source, |_| None)
+        })
+    };
+    for &(at, register) in accesses {
+        cancel.check()?;
+        let Some(position) = entry_argument(at, register).or_else(|| {
+            if lengths.is_empty() {
+                return None;
+            }
+            length_cursor::root(
+                function,
+                ssa,
+                (at, register),
+                lengths,
+                &entry_argument,
+                preserves_spills,
+            )
+        }) else {
+            return Ok(None);
+        };
+        roots[usize::from(position - 1)] = true;
+    }
+    Ok(Some(roots))
+}
+
+/// Bound nested accesses within this function's entry objects. The caller
+/// supplies a proof for every call that can preserve private argument spills.
+pub(crate) fn closed_call_pointer_sizes(
+    function: &Function,
+    accesses: &[(usize, Gpr, u32)],
+    resolve_index: IndexResolver<'_>,
+    preserves_spills: &dyn Fn(u64) -> bool,
+    cancel: Cancellation<'_>,
+) -> Result<Option<[Option<u32>; 4]>, Cancelled> {
+    if accesses.is_empty() {
+        return Ok(Some([None; 4]));
+    }
+    // The enclosing proof checks each write, including nested effects, before
+    // relying on the separation of entry objects from this activation.
+    let mut entry = State::entry();
+    entry.origins.assume_disjoint_argument_writes(None);
+    let flow = follow(
+        function,
+        entry,
+        |_| None,
+        Some(IndexProofs {
+            constants: Some(resolve_index),
+            ranges: None,
+            private_writes: None,
+        }),
+        Some(preserves_spills),
+        cancel,
+    )?;
+    if flow.missing_edge || flow.budget_exhausted {
+        return Ok(None);
+    }
+    let fixed = fixed_call_pointer_sizes(
+        function,
+        &flow,
+        accesses,
+        resolve_index,
+        preserves_spills,
+        cancel,
+    )?;
+    if fixed.is_some()
+        || !function.instructions.iter().any(|instruction| {
+            let target = match instruction.operation {
+                Operation::Branch { target_va, .. } => target_va,
+                Operation::Jump {
+                    target: Target::Direct { va },
+                } => va,
+                _ => return false,
+            };
+            target <= instruction.source.va
+        })
+    {
+        return Ok(fixed);
+    }
+    call_cursor::prove(function, &flow, accesses, preserves_spills, cancel)
+}
+
+fn fixed_call_pointer_sizes(
+    function: &Function,
+    flow: &Flow,
+    accesses: &[(usize, Gpr, u32)],
+    resolve_index: IndexResolver<'_>,
+    preserves_spills: &dyn Fn(u64) -> bool,
+    cancel: Cancellation<'_>,
+) -> Result<Option<[Option<u32>; 4]>, Cancelled> {
+    let mut sizes = [None; 4];
+    let mut indexed = Vec::new();
+    let mut requests = Vec::new();
+    for &(at, register, bytes) in accesses {
+        cancel.check()?;
+        let Some(state) = flow.before.get(at).copied().flatten() else {
+            return Ok(None);
+        };
+        let Some((position, offset, index)) = state.origins.direct_argument_origin(
+            Address {
+                width: AddressWidth::W64,
+                base: Some(register),
+                index: None,
+                scale: 1,
+                displacement: 0,
+            },
+            function.instructions[at].source,
+        ) else {
+            return Ok(None);
+        };
+        let bound = &mut sizes[usize::from(position - 1)];
+        let Some(index) = index else {
+            if !extend_pointer_size(bound, i128::from(offset), i128::from(offset), bytes) {
+                return Ok(None);
+            }
+            continue;
+        };
+        if let Some(value) = resolve_index(index) {
+            let start = i128::from(offset) + i128::from(value as i64) * i128::from(index.stride);
+            if !extend_pointer_size(bound, start, start, bytes) {
+                return Ok(None);
+            }
+            continue;
+        }
+        let Ok(at) = function
+            .instructions
+            .binary_search_by_key(&index.source.va, |i| i.source.va)
+        else {
+            return Ok(None);
+        };
+        if function.instructions[at].source != index.source {
+            return Ok(None);
+        }
+        requests.push((at, index.register));
+        indexed.push((position, offset, index.stride, bytes));
+    }
+    if !requests.is_empty() {
+        let ranges =
+            selfcheck::prove_index_ranges(function, &requests, Some(preserves_spills), cancel)?;
+        for ((position, offset, scale, bytes), range) in indexed.into_iter().zip(ranges) {
+            cancel.check()?;
+            let Some((min, max)) = range else {
+                return Ok(None);
+            };
+            if max > i64::MAX as u64 {
+                return Ok(None);
+            }
+            let relative = |index| i128::from(offset) + i128::from(index) * i128::from(scale);
+            if !extend_pointer_size(
+                &mut sizes[usize::from(position - 1)],
+                relative(min),
+                relative(max),
+                bytes,
+            ) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(sizes))
+}
+
+fn extend_pointer_size(bound: &mut Option<u32>, start: i128, last: i128, bytes: u32) -> bool {
+    let Ok(end) = u32::try_from(last + i128::from(bytes)) else {
+        return false;
+    };
+    if start < 0 {
+        return false;
+    }
+    *bound = Some(bound.unwrap_or(0).max(end));
+    true
+}
+
+/// End of the outgoing stack area for a proved returning call. The
+/// enclosing projection checks all writes outside that area.
+pub(crate) type CallSpillBoundary<'a> = &'a dyn Fn(u64) -> Option<i64>;
+
+/// Prove the input identities and range of a saved unsigned count. The
+/// caller checks the matching reloads and all non-frame memory effects
+/// before using this fact to promote stack slots.
+pub(crate) fn guarded_entry_partition(
+    layout: &flow::Layout<'_>,
+    subtraction: (usize, Gpr, Gpr),
+    addition: (usize, Gpr),
+    call_boundary: CallSpillBoundary<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<bool, Cancelled> {
+    let flow = follow(
+        layout.function,
+        State::entry(),
+        |_| None,
+        None,
+        None,
+        cancel,
+    )?;
+    if flow.missing_edge || flow.budget_exhausted {
+        return Ok(false);
+    }
+    argument_ranges::prove_entry_partition(
+        layout,
+        &flow.before,
+        subtraction,
+        addition,
+        call_boundary,
+        cancel,
+    )
+}
+
+/// C keeps the original operand, so an argument cursor can remain usable
+/// without the exact field offset required by layout and call summaries.
+pub(crate) fn c_argument_accesses(
+    function: &Function,
+    resolve_index: IndexResolver<'_>,
+    guarded_layout: Option<&flow::Layout<'_>>,
+    include_indirect_reads: bool,
+    preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    call_boundary: CallSpillBoundary<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<Vec<ArgumentMemoryAccess>, Cancelled> {
+    let (fields, mut cursors) = collect_argument_accesses(
+        function,
+        ArgumentAccessPolicy {
+            maximum_object_bytes: None,
+            resolve_index: Some(resolve_index),
+            guarded_layout,
+            include_indirect_reads,
+            preserve_argument_spills,
+            call_boundary: guarded_layout.map(|_| call_boundary),
+            // The renderer supplies this layout for a private frame with
+            // no calls or a preservation proof for each returning call.
+            varying_offsets: true,
+            approved_indexed: &[],
+            private_writes: None,
+        },
+        cancel,
+    )?;
+    cursors.extend(
+        fields
+            .into_iter()
+            .map(|access| ArgumentMemoryAccess::from(access.field)),
+    );
+    Ok(cursors)
+}
+
+/// Direct input reads for a leaf whose C projection has already proved every
+/// indexed stack operand and confined all materialized stack addresses.
+pub(crate) fn c_buffer_argument_reads(
+    layout: &flow::Layout<'_>,
+    approved_indexed: &[IndexedStackAccess],
+    resolve_index: IndexResolver<'_>,
+    private_writes: PrivateWriteBounds<'_>,
+    preserve_argument_spills: &dyn Fn(u64) -> bool,
+    cancel: Cancellation<'_>,
+) -> Result<Vec<ArgumentMemoryAccess>, Cancelled> {
+    let (fields, mut cursors) = guarded_buffer_argument_accesses(
+        layout,
+        approved_indexed,
+        resolve_index,
+        private_writes,
+        preserve_argument_spills,
+        cancel,
+    )?;
+    cursors.extend(
+        fields
+            .into_iter()
+            .map(|access| ArgumentMemoryAccess::from(access.field)),
+    );
+    cursors.retain(|access| access.kind == AccessKind::Read);
+    Ok(cursors)
+}
+
+/// Collect external accesses after the consumer verifies every private buffer
+/// operand and confines its address uses and writes.
+pub(crate) fn guarded_buffer_argument_accesses(
+    layout: &flow::Layout<'_>,
+    approved_indexed: &[IndexedStackAccess],
+    resolve_index: IndexResolver<'_>,
+    private_writes: PrivateWriteBounds<'_>,
+    preserve_argument_spills: &dyn Fn(u64) -> bool,
+    cancel: Cancellation<'_>,
+) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
+    collect_argument_accesses(
+        layout.function,
+        ArgumentAccessPolicy {
+            maximum_object_bytes: None,
+            resolve_index: Some(resolve_index),
+            guarded_layout: Some(layout),
+            include_indirect_reads: false,
+            preserve_argument_spills: Some(preserve_argument_spills),
+            call_boundary: None,
+            varying_offsets: true,
+            approved_indexed,
+            private_writes: Some(private_writes),
+        },
+        cancel,
+    )
+}
+
+/// Interprocedural use of the guarded frame walk for direct argument accesses.
+/// Conventional Win64 frame separation keeps input-derived addresses outside
+/// the activation's private slots (A1).
+/// The caller verifies every memory operand and constrains which cursor
+/// writes are admissible. Only the fixed accesses supply finite sizes.
+pub(crate) fn closed_leaf_argument_accesses(
+    layout: &flow::Layout<'_>,
+    maximum_object_bytes: Option<u32>,
+    resolve_index: IndexResolver<'_>,
+    preserve_argument_spills: Option<&dyn Fn(u64) -> bool>,
+    cancel: Cancellation<'_>,
+) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
+    collect_argument_accesses(
+        layout.function,
+        ArgumentAccessPolicy {
+            maximum_object_bytes,
+            resolve_index: Some(resolve_index),
+            guarded_layout: Some(layout),
+            include_indirect_reads: false,
+            preserve_argument_spills,
+            call_boundary: None,
+            varying_offsets: true,
+            approved_indexed: &[],
+            private_writes: None,
+        },
+        cancel,
+    )
+}
+
+struct ArgumentAccessPolicy<'a> {
+    maximum_object_bytes: Option<u32>,
+    resolve_index: Option<IndexResolver<'a>>,
+    guarded_layout: Option<&'a flow::Layout<'a>>,
+    include_indirect_reads: bool,
+    preserve_argument_spills: Option<&'a dyn Fn(u64) -> bool>,
+    call_boundary: Option<CallSpillBoundary<'a>>,
+    varying_offsets: bool,
+    approved_indexed: &'a [IndexedStackAccess],
+    private_writes: Option<PrivateWriteBounds<'a>>,
+}
+
+fn collect_argument_accesses(
+    function: &Function,
+    policy: ArgumentAccessPolicy<'_>,
+    cancel: Cancellation<'_>,
+) -> Result<(Vec<ArgumentAccess>, Vec<ArgumentMemoryAccess>), Cancelled> {
+    let ArgumentAccessPolicy {
+        maximum_object_bytes,
+        resolve_index,
+        guarded_layout,
+        include_indirect_reads,
+        preserve_argument_spills,
+        call_boundary,
+        varying_offsets,
+        approved_indexed,
+        private_writes,
+    } = policy;
     let mut entry = State::entry();
     entry
         .origins
         .assume_disjoint_argument_writes(maximum_object_bytes);
     let guarded_layout = guarded_layout
         .filter(|layout| std::ptr::eq(layout.function, function) && !layout.overlapping);
-    let constants = guarded_layout.and(resolve_index);
+    if varying_offsets && guarded_layout.is_some() {
+        entry.origins.allow_varying_offsets();
+    }
+    let constants = if varying_offsets {
+        guarded_layout.and(resolve_index)
+    } else {
+        resolve_index
+    };
     let fixed_proofs = IndexProofs {
         constants,
         ranges: None,
+        private_writes,
     };
     let mut flow = follow(
         function,
@@ -1427,10 +2001,16 @@ pub(crate) fn closed_call_argument_accesses(
         cancel,
     )?;
     if flow.missing_edge || flow.budget_exhausted {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let ranges = if let Some(layout) = guarded_layout {
-        argument_ranges::Ranges::recover(layout, &flow.before, cancel)?
+        argument_ranges::Ranges::recover(
+            layout,
+            &flow.before,
+            call_boundary,
+            private_writes,
+            cancel,
+        )?
     } else {
         argument_ranges::Ranges::default()
     };
@@ -1438,6 +2018,7 @@ pub(crate) fn closed_call_argument_accesses(
         let index_proofs = IndexProofs {
             constants,
             ranges: Some(&ranges),
+            private_writes,
         };
         flow = follow(
             function,
@@ -1448,7 +2029,7 @@ pub(crate) fn closed_call_argument_accesses(
             cancel,
         )?;
         if flow.missing_edge || flow.budget_exhausted {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
     }
     let mut evidence = Evidence::default();
@@ -1459,21 +2040,43 @@ pub(crate) fn closed_call_argument_accesses(
             evidence.collect(state, instruction);
         }
     }
-    if evidence.unresolved_stack_operand || !evidence.pending_indexed_stack.is_empty() {
-        return Ok(Vec::new());
+    if evidence.unresolved_stack_operand
+        || evidence.pending_indexed_stack.iter().any(|pending| {
+            !approved_indexed.iter().any(|approved| {
+                approved.source == pending.source
+                    && approved.address == pending.address
+                    && approved.width == pending.width
+                    && approved.kind == pending.kind
+            })
+        })
+    {
+        return Ok((Vec::new(), Vec::new()));
     }
     let prove_bound = |index| {
         let layout = guarded_layout?;
         argument_bounds::prove(layout, &flow.before, index)
     };
-    evidence.objects.argument_accesses(
+    let (fields, mut cursors) = evidence.objects.argument_accesses(
         maximum_object_bytes,
         resolve_index,
         prove_bound,
         &ranges,
         include_indirect_reads,
         cancel,
-    )
+    )?;
+    if varying_offsets && let Some(layout) = guarded_layout {
+        for access in fill_loops::accesses(layout, &flow.before, cancel)? {
+            if !cursors.iter().any(|known| {
+                known.source == access.source
+                    && known.address == access.address
+                    && known.width == access.width
+                    && known.kind == access.kind
+            }) {
+                cursors.push(access);
+            }
+        }
+    }
+    Ok((fields, cursors))
 }
 
 #[derive(Default)]
@@ -1494,9 +2097,8 @@ struct PendingStackAccess {
     address: Address,
     width: Width,
     kind: AccessKind,
-    index: Gpr,
     rsp: i64,
-    base_offset: i64,
+    calculation: IndexedAddress,
 }
 
 impl Evidence {
@@ -1516,6 +2118,7 @@ impl Evidence {
     fn prove_indexed_stack(
         &mut self,
         function: &Function,
+        stack_states: &[StackState],
         cancel: Cancellation<'_>,
     ) -> Result<Vec<IndexedStackAccess>, Cancelled> {
         let pending = std::mem::take(&mut self.pending_indexed_stack);
@@ -1527,16 +2130,24 @@ impl Evidence {
             .map(|access| {
                 let at = function
                     .instructions
-                    .binary_search_by_key(&access.source.va, |instruction| instruction.source.va)
+                    .binary_search_by_key(&access.calculation.at, |instruction| {
+                        instruction.source.va
+                    })
                     .ok()?;
-                Some((at, access.index))
+                Some((at, access.calculation.index))
             })
             .collect();
         let Some(requests) = requests else {
             self.unresolved_stack_operand = true;
             return Ok(Vec::new());
         };
-        let ranges = selfcheck::prove_index_ranges(function, &requests, cancel)?;
+        let ranges = selfcheck::prove_stack_index_ranges(
+            function,
+            &requests,
+            stack_states,
+            &self.slots,
+            cancel,
+        )?;
         let mut proved = Vec::new();
         for (access, range) in pending.into_iter().zip(ranges) {
             cancel.check()?;
@@ -1544,9 +2155,8 @@ impl Evidence {
                 self.unresolved_stack_operand = true;
                 continue;
             };
-            let base =
-                i128::from(access.base_offset) + i128::from(access.address.displacement as i64);
-            let scale = i128::from(access.address.scale);
+            let base = i128::from(access.calculation.base_offset);
+            let scale = i128::from(access.calculation.scale);
             let start = base + i128::from(minimum) * scale;
             let end = base + i128::from(maximum) * scale + i128::from(access.width.bits() / 8);
             if start < i128::from(access.rsp) || end > 0 {
@@ -1695,18 +2305,19 @@ impl Evidence {
             .into_iter()
             .chain(address.index)
             .any(|register| {
-                matches!(register, Gpr::Rsp | Gpr::Rbp)
+                register == Gpr::Rsp
                     || state.stack_alias[register as usize] != StackAlias::Unrelated
             })
         {
+            let scalar_width = match width {
+                AccessWidth::Scalar(width) => Some(width),
+                AccessWidth::AddressOnly => Some(Width::W8),
+                AccessWidth::Packed(_) => None,
+            };
             const MAX_INDEXED_STACK_ACCESSES: usize = 256;
             if self.pending_indexed_stack.len() < MAX_INDEXED_STACK_ACCESSES
-                && let AccessWidth::Scalar(width) = width
-                && kind != AccessKind::Address
-                && address.width == AddressWidth::W64
-                && matches!(address.scale, 1 | 2 | 4 | 8)
-                && let Some(index) = address.index
-                && let Some(base_offset) = address.base.and_then(|base| state.alias(base))
+                && let Some(width) = scalar_width
+                && let Some(calculation) = state.indexed_stack(source.va, address)
                 && let Some(rsp) = state.alias(Gpr::Rsp)
             {
                 self.pending_indexed_stack.push(PendingStackAccess {
@@ -1714,9 +2325,8 @@ impl Evidence {
                     address,
                     width,
                     kind,
-                    index,
                     rsp,
-                    base_offset,
+                    calculation,
                 });
             } else {
                 self.unresolved_stack_operand = true;
@@ -2289,17 +2899,44 @@ impl Evidence {
                 self.register_read(state, source, destination);
                 self.value(state, source, bit);
             }
-            Operation::BitScanForward { source: read, .. } => {
+            Operation::BitScanForward { source: read, .. }
+            | Operation::BitScanReverse { source: read, .. }
+            | Operation::FlaglessRotateRight { source: read, .. } => {
                 self.location(state, source, read, AccessKind::Read);
             }
             Operation::BitNot { destination, .. } => self.register_read(state, source, destination),
             Operation::Shift {
+                destination, count, ..
+            }
+            | Operation::CarryRotate {
                 destination, count, ..
             } => {
                 if count == ShiftCount::Cl {
                     self.register_read(state, source, ShiftCount::REGISTER);
                 }
                 self.location(state, source, destination, AccessKind::ReadWrite)
+            }
+            Operation::FlaglessShift {
+                source: operand,
+                count,
+                ..
+            } => {
+                self.register_read(state, source, count);
+                self.location(state, source, operand, AccessKind::Read);
+            }
+            Operation::DoubleShift {
+                destination,
+                source: operand,
+                count,
+                ..
+            } => {
+                if count != ShiftCount::Immediate(0) {
+                    self.register_read(state, source, operand);
+                }
+                if count == ShiftCount::Cl {
+                    self.register_read(state, source, ShiftCount::REGISTER);
+                }
+                self.location(state, source, destination, AccessKind::ReadWrite);
             }
             Operation::Negate { destination } => {
                 self.location(state, source, destination, AccessKind::ReadWrite)
@@ -2322,7 +2959,7 @@ impl Evidence {
                 self.reserve_stack(slot, 8);
                 if let Some(rsp) = slot {
                     self.stack(
-                        state.after(instruction, None, None, false),
+                        state.after(instruction, None, None, false, false),
                         source,
                         rsp,
                         AccessWidth::Scalar(Width::W64),
@@ -2401,22 +3038,24 @@ pub(crate) fn recover(
 ) -> Result<(Analysis, Vec<StackState>), Cancelled> {
     cancel.check()?;
     let flow = follow(function, State::entry(), |_| None, None, None, cancel)?;
-    let (unwind, saved_registers) = match metadata {
+    let (unwind, saves) = match metadata {
         Ok(Some(info)) => match compare_prologue(function, &info) {
             Ok(saves) => (UnwindReport::Matched { info }, saves),
-            Err(PrologueError::Incomplete(reason)) => {
-                (UnwindReport::Incomplete { info, reason }, BTreeMap::new())
-            }
-            Err(PrologueError::Conflict(reason)) => {
-                (UnwindReport::Conflict { info, reason }, BTreeMap::new())
-            }
+            Err(PrologueError::Incomplete(reason)) => (
+                UnwindReport::Incomplete { info, reason },
+                PrologueSaves::default(),
+            ),
+            Err(PrologueError::Conflict(reason)) => (
+                UnwindReport::Conflict { info, reason },
+                PrologueSaves::default(),
+            ),
         },
-        Ok(None) => (UnwindReport::NoRecord, BTreeMap::new()),
+        Ok(None) => (UnwindReport::NoRecord, PrologueSaves::default()),
         Err(error) => (
             UnwindReport::Unavailable {
                 reason: error.to_string(),
             },
-            BTreeMap::new(),
+            PrologueSaves::default(),
         ),
     };
     let frame_register = unwind.stack_base_register();
@@ -2431,6 +3070,8 @@ pub(crate) fn recover(
                 | Operation::Update { destination, .. }
                 | Operation::CarryArithmetic { destination, .. }
                 | Operation::Shift { destination, .. }
+                | Operation::DoubleShift { destination, .. }
+                | Operation::CarryRotate { destination, .. }
                 | Operation::SetCondition { destination, .. } => {
                     matches!(destination, Location::Memory { address, .. }
                         if state.effective_stack(address).is_none())
@@ -2485,12 +3126,15 @@ pub(crate) fn recover(
         evidence.unresolved_stack_operand |= !evidence.pending_indexed_stack.is_empty();
         Vec::new()
     } else {
-        evidence.prove_indexed_stack(function, cancel)?
+        evidence.prove_indexed_stack(function, &stack_states, cancel)?
     };
     if evidence.unresolved_stack_operand {
         warnings.push("Some stack-related addresses could not be normalized to entry RSP.".into());
     }
-    for (offset, register) in saved_registers {
+    for &offset in saves.vector.keys() {
+        evidence.reserve_stack(Some(offset), 16);
+    }
+    for (offset, register) in saves.integer {
         evidence.reserve_stack(Some(offset), 8);
         if let Some(slot) = evidence.slots.get_mut(&(offset, 64)) {
             slot.region = StackRegion::SavedRegister { register };
@@ -2560,10 +3204,136 @@ enum PrologueError {
     Conflict(String),
 }
 
+#[derive(Default)]
+struct PrologueSaves {
+    integer: BTreeMap<i64, Gpr>,
+    vector: BTreeMap<i64, u8>,
+}
+
+type PrologueTrace<'a> = BTreeMap<u8, (&'a Instruction, State, State)>;
+
+fn integer_save(operation: &Operation) -> Option<(Address, Gpr)> {
+    let Operation::Move {
+        destination:
+            Location::Memory {
+                address,
+                width: Width::W64,
+            },
+        source:
+            Value::Read {
+                location:
+                    Location::Register {
+                        register:
+                            Register {
+                                parent,
+                                part: RegisterPart::Full64,
+                            },
+                    },
+            },
+        extend: Extend::None,
+    } = *operation
+    else {
+        return None;
+    };
+    Some((address, parent))
+}
+
+/// Some MSVC prologues record their initial home-space spills at the last
+/// allocation boundary. At earlier PCs the saved registers still contain their
+/// entry values. Once that boundary is reached, the distinct spills are intact.
+fn grouped_entry_saves(
+    info: &unwind::Info,
+    trace: &PrologueTrace<'_>,
+    final_rsp: i64,
+) -> Option<BTreeMap<i64, Gpr>> {
+    use unwind::Operation as U;
+
+    let marker = info.prologue_size;
+    let (pushes, group) = info.actions.split_at(
+        info.actions
+            .partition_point(|action| action.end_offset < marker),
+    );
+    let (allocation, delayed_saves) = group.split_first()?;
+    let U::Allocate { bytes } = allocation.operation else {
+        return None;
+    };
+    if info.frame.is_some()
+        || allocation.end_offset != marker
+        || delayed_saves.is_empty()
+        || immediate_rsp_adjustment(&trace.get(&marker)?.0.operation) != Some(-i64::from(bytes))
+    {
+        return None;
+    }
+
+    let mut saves = BTreeMap::new();
+    let mut pushes = pushes.iter();
+    let mut registers = 0u16;
+    for (&end_offset, &(instruction, before, after)) in trace.range(..marker) {
+        let (slot, register) = match instruction.operation {
+            Operation::Nop => continue,
+            Operation::Push { source } if source.part == RegisterPart::Full64 => {
+                let action = pushes.next()?;
+                let U::Push { register } = action.operation else {
+                    return None;
+                };
+                if action.end_offset != end_offset
+                    || ENCODED_REGS[register as usize] != source.parent
+                {
+                    return None;
+                }
+                let slot = after.alias(Gpr::Rsp)?;
+                if before.alias(Gpr::Rsp)?.checked_sub(8)? != slot {
+                    return None;
+                }
+                (slot, source.parent)
+            }
+            _ => {
+                let (address, register) = integer_save(&instruction.operation)?;
+                let slot = address.displacement as i64;
+                if before.alias(Gpr::Rsp) != Some(0)
+                    || address.base != Some(Gpr::Rsp)
+                    || address.index.is_some()
+                    || address.width != AddressWidth::W64
+                    || !(8..=WIN64_HOME_BYTES).contains(&slot)
+                    || slot % 8 != 0
+                {
+                    return None;
+                }
+                (slot, register)
+            }
+        };
+        let bit = 1u16 << register as u8;
+        if register == Gpr::Rsp || registers & bit != 0 || saves.insert(slot, register).is_some() {
+            return None;
+        }
+        registers |= bit;
+    }
+    let mut home_saves = saves.split_off(&8);
+    if pushes.next().is_some() || home_saves.len() != delayed_saves.len() {
+        return None;
+    }
+    for action in delayed_saves {
+        let U::SaveInteger {
+            register,
+            frame_offset,
+        } = action.operation
+        else {
+            return None;
+        };
+        let slot = final_rsp.checked_add(i64::from(frame_offset))?;
+        let register = ENCODED_REGS[register as usize];
+        if action.end_offset != marker || home_saves.remove(&slot) != Some(register) {
+            return None;
+        }
+        saves.insert(slot, register);
+    }
+    Some(saves)
+}
+
 fn compare_prologue(
     function: &Function,
     info: &unwind::Info,
-) -> Result<BTreeMap<i64, Gpr>, PrologueError> {
+) -> Result<PrologueSaves, PrologueError> {
     use unwind::Operation as U;
 
     let incomplete = || {
@@ -2576,14 +3346,13 @@ fn compare_prologue(
             "Unwind and decoded prologue disagree at offset {offset:#x}: {reason}."
         ))
     };
-    if info.actions.iter().any(|action| {
-        matches!(
-            action.operation,
-            U::SaveVector { .. } | U::MachineFrame { .. }
-        )
-    }) {
+    if info
+        .actions
+        .iter()
+        .any(|action| matches!(action.operation, U::MachineFrame { .. }))
+    {
         return Err(PrologueError::Incomplete(
-            "The integer IR cannot verify vector saves or machine frames.".into(),
+            "The IR cannot verify machine frames.".into(),
         ));
     }
 
@@ -2620,7 +3389,7 @@ fn compare_prologue(
             ));
         }
         let offset = (cursor - function.entry_va) as u8;
-        let after = state.after(instruction, None, None, false);
+        let after = state.after(instruction, None, None, false, false);
         trace.insert(offset, (instruction, state, after));
         state = after;
     }
@@ -2654,13 +3423,20 @@ fn compare_prologue(
             ));
         }
     }
+    if let Some(integer) = grouped_entry_saves(info, &trace, decoded_rsp) {
+        return Ok(PrologueSaves {
+            integer,
+            ..PrologueSaves::default()
+        });
+    }
 
     let mut fixed_base = if info.frame.is_none() {
         Some(decoded_rsp)
     } else {
         None
     };
-    let mut saves = BTreeMap::new();
+    let mut saves = PrologueSaves::default();
+    let mut saved_vectors = 0u16;
     for action in &info.actions {
         let offset = action.end_offset;
         let Some(&(instruction, before, after)) = trace.get(&offset) else {
@@ -2723,36 +3499,75 @@ fn compare_prologue(
                 else {
                     return Err(conflict(offset, "save precedes frame establishment"));
                 };
-                match instruction.operation {
-                    Operation::Move {
-                        destination:
-                            Location::Memory {
-                                address,
-                                width: Width::W64,
-                            },
-                        source:
-                            Value::Read {
-                                location: Location::Register { register: source },
-                            },
-                        extend: Extend::None,
-                    } if source
-                        == (Register {
-                            parent: register,
-                            part: RegisterPart::Full64,
-                        })
-                        && before.effective_stack(address) == Some(expected) => {}
-                    _ => return Err(conflict(offset, "different saved register or slot")),
+                if !integer_save(&instruction.operation).is_some_and(|(address, source)| {
+                    source == register && before.effective_stack(address) == Some(expected)
+                }) {
+                    return Err(conflict(offset, "different saved register or slot"));
                 }
                 Some((expected, register))
             }
-            U::SaveVector { .. } | U::MachineFrame { .. } => return Err(incomplete()),
+            U::SaveVector {
+                register,
+                frame_offset,
+            } => {
+                let Some(expected) =
+                    fixed_base.and_then(|base| base.checked_add(i64::from(frame_offset)))
+                else {
+                    return Err(conflict(offset, "vector save precedes frame establishment"));
+                };
+                let (Operation::StoreXmm {
+                    source, address, ..
+                }
+                | Operation::StoreVector {
+                    source,
+                    address,
+                    width: VectorWidth::W128,
+                    ..
+                }) = instruction.operation
+                else {
+                    return Err(conflict(offset, "vector save is not a 128-bit store"));
+                };
+                if !(6..16).contains(&register)
+                    || source as u8 != register
+                    || before.effective_stack(address) != Some(expected)
+                    || prior_rsp != current_rsp
+                    || expected < prior_rsp
+                    || expected > -16
+                    || expected.rem_euclid(16) != 8
+                {
+                    return Err(conflict(offset, "different vector register or save slot"));
+                }
+                let bit = 1 << register;
+                if saved_vectors & bit != 0
+                    || saves.vector.keys().any(|slot| slot.abs_diff(expected) < 16)
+                {
+                    return Err(conflict(offset, "overlapping or repeated vector save"));
+                }
+                saved_vectors |= bit;
+                saves.vector.insert(expected, register);
+                None
+            }
+            U::MachineFrame { .. } => return Err(incomplete()),
         };
         if let Some((slot, register)) = saved
             && saves
+                .integer
                 .insert(slot, register)
                 .is_some_and(|previous| previous != register)
         {
             return Err(conflict(offset, "one slot claims multiple saved registers"));
+        }
+    }
+    for &slot in saves.vector.keys() {
+        if saves
+            .integer
+            .keys()
+            .any(|&other| other < slot + 16 && other + 8 > slot)
+        {
+            return Err(conflict(
+                info.prologue_size,
+                "integer and vector save slots overlap",
+            ));
         }
     }
     Ok(saves)
@@ -2762,12 +3577,262 @@ fn compare_prologue(
 mod tests {
     use super::*;
 
-    fn recover_bytes(bytes: &[u8]) -> Analysis {
+    fn lift_bytes(bytes: &[u8]) -> Function {
         let entry = 0x1400_01000;
         let decoded = crate::disasm::disassemble_linear(bytes, entry, 64);
-        let function =
-            lift_function(None, entry, &decoded, Vec::new(), Cancellation::NEVER).unwrap();
+        lift_function(None, entry, &decoded, Vec::new(), Cancellation::NEVER).unwrap()
+    }
+
+    fn recover_bytes(bytes: &[u8]) -> Analysis {
+        let function = lift_bytes(bytes);
         recover(&function, Ok(None), Cancellation::NEVER).unwrap().0
+    }
+
+    #[test]
+    fn guarded_ranges_follow_transitive_bounds_through_a_returning_call() {
+        let mut bytes = [
+            0x48, 0x89, 0x4c, 0x24, 0x08, // mov [rsp+8],rcx
+            0x48, 0x83, 0xec, 0x38, // sub rsp,38h
+            0x4c, 0x3b, 0xc2, // cmp r8,rdx
+            0x73, 0x1e, // jae exit
+            0x4d, 0x3b, 0xc8, // cmp r9,r8
+            0x73, 0x19, // jae exit
+            0x4c, 0x89, 0x4c, 0x24, 0x28, // mov [rsp+28h],r9
+            0xe8, 0, 1, 0, 0, // call helper
+            0x48, 0x8b, 0x44, 0x24, 0x28, // mov rax,[rsp+28h]
+            0x48, 0x8b, 0x4c, 0x24, 0x40, // mov rcx,[rsp+40h]
+            0x48, 0x03, 0xc8, // add rcx,rax
+            0x8a, 0x01, // mov al,[rcx]
+            0x48, 0x83, 0xc4, 0x38, // exit: add rsp,38h
+            0xc3, // ret
+        ];
+        let admits_read = |bytes: &[u8], boundary| {
+            let function = lift_bytes(bytes);
+            let layout = flow::Layout::new(&function, Cancellation::NEVER).unwrap();
+            let call_boundary = |va| {
+                if va == function.entry_va + 0x18 {
+                    boundary
+                } else {
+                    None
+                }
+            };
+            let preserves_spills = |va| call_boundary(va).is_some();
+            c_argument_accesses(
+                &function,
+                &|_| None,
+                Some(&layout),
+                false,
+                Some(&preserves_spills),
+                &call_boundary,
+                Cancellation::NEVER,
+            )
+            .unwrap()
+            .iter()
+            .any(|field| {
+                field.source.va == function.entry_va + 0x2a
+                    && field.kind == AccessKind::Read
+                    && field.width == Width::W8
+            })
+        };
+        assert!(admits_read(&bytes, Some(-24)));
+        assert!(admits_read(&bytes, Some(-16)));
+        assert!(!admits_read(&bytes, Some(-8)));
+        assert!(!admits_read(&bytes, None));
+        bytes[0x11] = 0x7d; // jge exit, which proves no unsigned upper bound
+        assert!(!admits_read(&bytes, Some(-24)));
+    }
+
+    #[test]
+    fn rbp_address_operands_follow_reaching_frame_provenance() {
+        let scalar = [
+            0x55, // push rbp
+            0xbd, 7, 0, 0, 0, // mov ebp,7
+            0x48, 0x8d, 0x04, 0x29, // lea rax,[rcx+rbp]
+            0x5d, 0xc3, // pop rbp; ret
+        ];
+        assert!(!recover_bytes(&scalar).partial);
+
+        let exact = [
+            0x55, // push rbp
+            0x48, 0x8b, 0xec, // mov rbp,rsp
+            0x48, 0x8b, 0x45, 0x00, // mov rax,[rbp]
+            0x5d, 0xc3, // pop rbp; ret
+        ];
+        let frame = recover_bytes(&exact);
+        assert!(!frame.partial);
+        assert!(frame.stack_slots.iter().any(|slot| {
+            slot.entry_offset == -8
+                && slot.accesses.iter().any(|access| {
+                    access.kind == AccessKind::Read && access.source.va == 0x1400_01004
+                })
+        }));
+
+        let lea = [0x48, 0x8d, 0x04, 0x29, 0xc3]; // lea rax,[rcx+rbp]; ret
+        for prefix in [
+            &[][..],                                  // Incoming RBP.
+            &[0x48, 0x8b, 0x29],                      // mov rbp,[rcx]
+            &[0x55, 0xbd, 7, 0, 0, 0, 0x5d],          // Pop restores unknown RBP.
+            &[0x85, 0xc9, 0x74, 5, 0xbd, 7, 0, 0, 0], // Only one path writes EBP.
+        ] {
+            assert!(
+                recover_bytes(&[prefix, &lea].concat()).partial,
+                "{prefix:x?}"
+            );
+        }
+        let copied = [
+            0x48, 0x8b, 0xd5, // mov rdx,rbp
+            0x48, 0x8d, 0x04, 0x11, // lea rax,[rcx+rdx]
+            0xc3, // ret
+        ];
+        assert!(recover_bytes(&copied).partial);
+    }
+
+    #[test]
+    fn allocation_marker_can_group_intact_entry_home_saves() {
+        use unwind::Operation as U;
+
+        let code = [
+            0x48, 0x89, 0x5c, 0x24, 8, // mov [rsp+8], rbx
+            0x48, 0x89, 0x74, 0x24, 16, // mov [rsp+16], rsi
+            0x0f, 0x1f, 0x00, // nop
+            0x57, // push rdi
+            0x48, 0x83, 0xec, 64, // sub rsp, 64
+            0x48, 0x8b, 0x5c, 0x24, 80, // mov rbx, [rsp+80]
+            0x48, 0x8b, 0x74, 0x24, 88, // mov rsi, [rsp+88]
+            0x48, 0x83, 0xc4, 64, // add rsp, 64
+            0x5f, 0xc3, // pop rdi; ret
+        ];
+        let action = |end_offset, operation| unwind::Action {
+            end_offset,
+            operation,
+        };
+        let info = unwind::Info {
+            range: crate::pe::X64FunctionRange {
+                start_rva: 0x1000,
+                end_rva: 0x1000 + code.len() as u32,
+            },
+            unwind_rva: 0x3000,
+            prologue_size: 18,
+            frame: None,
+            handler_rva: None,
+            handler_data_rva: None,
+            handler_flags: 0,
+            actions: vec![
+                action(14, U::Push { register: 7 }),
+                action(18, U::Allocate { bytes: 64 }),
+                action(
+                    18,
+                    U::SaveInteger {
+                        register: 3,
+                        frame_offset: 80,
+                    },
+                ),
+                action(
+                    18,
+                    U::SaveInteger {
+                        register: 6,
+                        frame_offset: 88,
+                    },
+                ),
+            ],
+            epilogs: Vec::new(),
+        };
+        let check = |code: &[u8], info| {
+            recover(&lift_bytes(code), Ok(Some(info)), Cancellation::NEVER)
+                .unwrap()
+                .0
+        };
+        let positive = check(&code, info.clone());
+        assert!(
+            matches!(positive.unwind, UnwindReport::Matched { .. }),
+            "{:?}",
+            positive.unwind
+        );
+        let saves: Vec<_> = positive
+            .stack_slots
+            .iter()
+            .filter_map(|slot| {
+                let StackRegion::SavedRegister { register } = slot.region else {
+                    return None;
+                };
+                Some((slot.entry_offset, register))
+            })
+            .collect();
+        assert_eq!(saves, [(-8, Gpr::Rdi), (8, Gpr::Rbx), (16, Gpr::Rsi)]);
+
+        let mut exact = info.clone();
+        exact.actions[2].end_offset = 5;
+        exact.actions[3].end_offset = 10;
+        exact.actions.rotate_left(2);
+        assert!(matches!(
+            check(&code, exact).unwind,
+            UnwindReport::Matched { .. }
+        ));
+
+        for (at, byte) in [(0, 0x40), (2, 0x6c), (9, 12), (9, 8), (13, 0x56)] {
+            let mut bad = code;
+            bad[at] = byte;
+            assert!(
+                matches!(
+                    check(&bad, info.clone()).unwind,
+                    UnwindReport::Conflict { .. }
+                ),
+                "{bad:x?}"
+            );
+        }
+        let mut clobber = code;
+        clobber[10..13].copy_from_slice(&[0x48, 0x89, 0xc3]); // mov rbx, rax
+        assert!(matches!(
+            check(&clobber, info.clone()).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        let mut misplaced = info.clone();
+        misplaced.actions[2].end_offset = 17;
+        misplaced.actions.swap(1, 2);
+        assert!(matches!(
+            check(&code, misplaced).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        let mut far = info.clone();
+        far.actions[2] = action(
+            18,
+            U::SaveInteger {
+                register: 3,
+                frame_offset: 0x8000_0050,
+            },
+        );
+        assert!(matches!(
+            check(&code, far).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        let mut rsp_store = code;
+        rsp_store[2] = 0x64; // mov [rsp+8], rsp
+        let mut rsp_save_info = info.clone();
+        rsp_save_info.actions[2] = action(
+            18,
+            U::SaveInteger {
+                register: 4,
+                frame_offset: 80,
+            },
+        );
+        assert!(matches!(
+            check(&rsp_store, rsp_save_info).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        let mut rsp_push = code;
+        rsp_push[13] = 0x54; // push rsp
+        let mut rsp_push_info = info.clone();
+        rsp_push_info.actions[0] = action(14, U::Push { register: 4 });
+        assert!(matches!(
+            check(&rsp_push, rsp_push_info).unwind,
+            UnwindReport::Conflict { .. }
+        ));
+        let mut wrong_order = info;
+        wrong_order.actions.swap(1, 2);
+        assert!(matches!(
+            check(&code, wrong_order).unwind,
+            UnwindReport::Conflict { .. }
+        ));
     }
 
     #[test]
@@ -2845,6 +3910,224 @@ mod tests {
             assert!(frame.partial, "{code:x?}");
             assert!(frame.indexed_stack_accesses.is_empty(), "{code:x?}");
         }
+    }
+
+    #[test]
+    fn indexed_stack_bounds_defined_bit_scan_results() {
+        let entry = [
+            0x48, 0x83, 0xec, 32, // sub rsp,32
+            0x89, 0xc8, // mov eax,ecx
+        ];
+        let nonzero = [0x83, 0xc8, 1]; // or eax,1
+        let bsr = [0x0f, 0xbd, 0xc0]; // bsr eax,eax
+        let bsf = [0x0f, 0xbc, 0xc0]; // bsf eax,eax
+        let xor = [0x83, 0xf0, 28]; // xor eax,28
+        let wide_xor = [0x35, 0x80, 0, 0, 0]; // xor eax,128
+        let shift = [0xc1, 0xe8, 2]; // shr eax,2
+        let store = [0xc6, 0x44, 0x04, 16, 1]; // mov byte ptr [rsp+rax+16],1
+        let outside = [0xc6, 0x44, 0x04, 31, 1]; // mov byte ptr [rsp+rax+31],1
+        let exit = [0x48, 0x83, 0xc4, 32, 0xc3]; // add rsp,32; ret
+        let recover = |guard: &[u8], scan: &[u8], transform: &[u8], store: &[u8]| {
+            recover_bytes(
+                &[
+                    entry.as_slice(),
+                    guard,
+                    scan,
+                    transform,
+                    &shift,
+                    store,
+                    &exit,
+                ]
+                .concat(),
+            )
+        };
+        let frame = recover(&nonzero, &bsr, &xor, &store);
+        let [access] = frame.indexed_stack_accesses.as_slice() else {
+            panic!("expected the indexed write: {:?}", frame.warnings);
+        };
+        assert!(!frame.partial, "{:?}", frame.warnings);
+        assert_eq!((access.entry_start, access.entry_end), (-16, -8));
+        assert_eq!(access.kind, AccessKind::Write);
+
+        let forward = recover(&nonzero, &bsf, &xor, &store);
+        assert!(!forward.partial);
+        // Forcing the lowest source bit makes BSF's actual result zero. The
+        // range need only include the index reached after XOR and SHR.
+        assert!(
+            forward
+                .indexed_stack_accesses
+                .iter()
+                .any(|access| { access.entry_start <= -9 && access.entry_end > -9 })
+        );
+        let allocate = &entry[..4];
+        let scan16 = [0x66, 0x0f, 0xbd, 0xc0]; // bsr ax,ax
+        let source16 = |value: u32| {
+            let eax = [0xb8]; // mov eax,imm32
+            recover_bytes(&[allocate, &eax, &value.to_le_bytes(), &scan16, &store, &exit].concat())
+        };
+        let narrow = source16(1);
+        let [access] = narrow.indexed_stack_accesses.as_slice() else {
+            panic!("expected the 16-bit scan index: {:?}", narrow.warnings);
+        };
+        assert!(!narrow.partial);
+        assert_eq!((access.entry_start, access.entry_end), (-16, 0));
+        for frame in [source16(0x1_0001), source16(0x1_0000)] {
+            assert!(frame.partial);
+            assert!(frame.indexed_stack_accesses.is_empty());
+        }
+
+        let scan64 = [
+            0x48, 0x89, 0xc8, // mov rax,rcx
+            0x48, 0x83, 0xc8, 1, // or rax,1
+            0x48, 0x0f, 0xbd, 0xc0, // bsr rax,rax
+            0x48, 0xc1, 0xe8, 3, // shr rax,3
+        ];
+        let wide = recover_bytes(&[allocate, &scan64, &store, &exit].concat());
+        let [access] = wide.indexed_stack_accesses.as_slice() else {
+            panic!("expected the 64-bit scan index: {:?}", wide.warnings);
+        };
+        assert!(!wide.partial);
+        assert_eq!((access.entry_start, access.entry_end), (-16, -8));
+
+        let bypass = [0x85, 0xd2, 0x74, 3, 0x83, 0xc8, 1]; // test edx,edx; je scan; or eax,1
+        for (guard, transform, store) in [
+            (&[][..], xor.as_slice(), store.as_slice()),
+            (&bypass[..], xor.as_slice(), store.as_slice()),
+            (nonzero.as_slice(), wide_xor.as_slice(), store.as_slice()),
+            (nonzero.as_slice(), xor.as_slice(), outside.as_slice()),
+        ] {
+            let frame = recover(guard, &bsr, transform, store);
+            assert!(frame.partial);
+            assert!(frame.indexed_stack_accesses.is_empty());
+        }
+    }
+
+    #[test]
+    fn indexed_stack_recovers_an_unsigned_quotient_through_an_exact_spill() {
+        let allocate = [0x48, 0x83, 0xec, 64]; // sub rsp, 64
+        let byte_dividend = [0x0f, 0xb6, 0xc1]; // movzx eax, cl
+        let clear_high = [0x31, 0xd2]; // xor edx, edx
+        let divisor = [0xb9, 64, 0, 0, 0]; // mov ecx, 64
+        let divide = [0x48, 0xf7, 0xf1]; // div rcx
+        let spill = [0x48, 0x89, 0x04, 0x24]; // mov [rsp], rax
+        let reload = [0x48, 0x8b, 0x0c, 0x24]; // mov rcx, [rsp]
+        let table_read = [0x48, 0x8b, 0x44, 0xcc, 24]; // mov rax, [rsp+rcx*8+24]
+        let direct_read = [0x48, 0x8b, 0x44, 0xc4, 24]; // mov rax, [rsp+rax*8+24]
+        let release = [0x48, 0x83, 0xc4, 64, 0xc3]; // add rsp, 64; ret
+        let recover = |high: &[u8], divisor: &[u8], middle: &[u8], read: &[u8]| {
+            recover_bytes(
+                &[
+                    &allocate[..],
+                    &byte_dividend,
+                    high,
+                    divisor,
+                    &divide,
+                    middle,
+                    read,
+                    &release,
+                ]
+                .concat(),
+            )
+        };
+        let disjoint = [0x48, 0x89, 0x44, 0x24, 16]; // mov [rsp+16], rax
+        let round_trip = [&spill[..], &disjoint, &clear_high, &divide, &reload].concat();
+        for (middle, read) in [
+            (&[][..], &direct_read),
+            (round_trip.as_slice(), &table_read),
+        ] {
+            let frame = recover(&clear_high, &divisor, middle, read);
+            assert!(!frame.partial, "{:?}", frame.warnings);
+            let [access] = frame.indexed_stack_accesses.as_slice() else {
+                panic!("{:?}", frame.indexed_stack_accesses);
+            };
+            assert_eq!((access.entry_start, access.entry_end), (-40, -8));
+            assert_eq!(access.width, Width::W64);
+            assert_eq!(access.kind, AccessKind::Read);
+        }
+
+        let nonzero_high = [0xba, 1, 0, 0, 0]; // mov edx, 1
+        let zero_divisor = [0x31, 0xc9]; // xor ecx, ecx
+        for (high, divisor) in [
+            (&nonzero_high[..], &divisor[..]),
+            (&clear_high, &zero_divisor),
+        ] {
+            let frame = recover(high, divisor, &[], &direct_read);
+            assert!(frame.partial);
+            assert!(frame.indexed_stack_accesses.is_empty());
+        }
+
+        let partial = [0xc6, 0x44, 0x24, 1, 1]; // mov byte [rsp+1], 1
+        let indirect = [0x49, 0x89, 0x00]; // mov [r8], rax
+        let indexed_write = [0x48, 0x89, 0x04, 0xc4]; // mov [rsp+rax*8], rax
+        let reallocate = [0x48, 0x83, 0xc4, 8, 0x48, 0x83, 0xec, 8];
+        for clobber in [
+            &partial[..],
+            &indirect,
+            &indexed_write,
+            &reallocate,
+            &zero_divisor,
+        ] {
+            let middle = [&spill[..], clobber, &clear_high, &divide, &reload].concat();
+            let frame = recover(&clear_high, &divisor, &middle, &table_read);
+            assert!(frame.partial, "{clobber:x?}");
+            assert!(
+                frame
+                    .indexed_stack_accesses
+                    .iter()
+                    .all(|access| access.kind == AccessKind::Write),
+                "{clobber:x?}"
+            );
+        }
+        let skip_store = [0x45, 0x85, 0xc0, 0x74, 4]; // test r8d, r8d; jz reload
+        let branched = [&skip_store[..], &spill, &reload].concat();
+        let frame = recover(&clear_high, &divisor, &branched, &table_read);
+        assert!(frame.partial);
+        assert!(frame.indexed_stack_accesses.is_empty());
+        let narrow_reload = [0x8b, 0x0c, 0x24]; // mov ecx, [rsp]
+        let narrower = [&spill[..], &narrow_reload].concat();
+        let frame = recover(&clear_high, &divisor, &narrower, &table_read);
+        assert!(frame.partial);
+        assert!(frame.indexed_stack_accesses.is_empty());
+    }
+
+    #[test]
+    fn indexed_stack_pointer_uses_the_value_sampled_at_lea() {
+        let allocation = [
+            0x48, 0x83, 0xec, 32, // sub rsp, 32
+            0x0f, 0xb6, 0xc9, // movzx ecx, cl
+        ];
+        let sample = [
+            0x48, 0xc1, 0xe9, 6, // shr rcx, 6
+            0x48, 0x8d, 0x14, 0xcc, // lea rdx, [rsp+rcx*8]
+        ];
+        let overwrite = [0xb9, 0xff, 0xff, 0xff, 0xff]; // mov ecx, -1
+        let load = [0x48, 0x8b, 0x02]; // mov rax, [rdx]
+        let release = [0x48, 0x83, 0xc4, 32]; // add rsp, 32
+        let ret = [0xc3];
+        let recover = |pieces: &[&[u8]]| recover_bytes(&pieces.concat());
+        let frame = recover(&[&allocation, &sample, &overwrite, &load, &release, &ret]);
+        assert!(!frame.partial, "{:?}", frame.warnings);
+        let [address, read] = frame.indexed_stack_accesses.as_slice() else {
+            panic!("{:?}", frame.indexed_stack_accesses);
+        };
+        assert_eq!(address.kind, AccessKind::Address);
+        assert_eq!((address.entry_start, address.entry_end), (-32, -7));
+        assert_eq!(read.kind, AccessKind::Read);
+        assert_eq!(read.width, Width::W64);
+        assert_eq!(read.address.base, Some(Gpr::Rdx));
+        assert_eq!(read.address.index, None);
+        assert_eq!((read.entry_start, read.entry_end), (-32, 0));
+
+        let bad_sample = recover(&[&allocation, &overwrite, &sample, &load, &release, &ret]);
+        assert!(bad_sample.partial);
+        assert!(bad_sample.indexed_stack_accesses.is_empty());
+        let reclaimed = recover(&[&allocation, &sample, &release, &load, &ret]);
+        assert!(reclaimed.partial);
+        assert_eq!(reclaimed.indexed_stack_accesses.len(), 1);
+        assert_eq!(
+            reclaimed.indexed_stack_accesses[0].kind,
+            AccessKind::Address
+        );
     }
 
     #[test]

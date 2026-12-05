@@ -159,7 +159,7 @@ pub const FLAGS_THROUGH_JOIN: &[u8] = &[
     0xc3, // ret
 ];
 
-/// `sbb r,r` materializes a carry mask; IR v1 does not lift it.
+/// `sbb r,r` materializes a carry mask from the comparison.
 pub const SBB_MASK: &[u8] = &[
     0x39, 0xd1, // cmp ecx, edx
     0x19, 0xc0, // sbb eax, eax

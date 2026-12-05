@@ -505,10 +505,17 @@ fn layouts_keep_gaps_and_overlap_and_calls_and_returns_keep_provenance() {
         scalar_arguments: vec![],
         stack_arguments: vec![],
         observed_result: None,
+        projected_result: None,
+        byte_length_argument: None,
+        byte_result: None,
         observed_scalar_result: None,
         closed_integer_leaf: false,
         closed_integer_summary: false,
+        reads_incoming_volatile: false,
         pointer_memory: None,
+        tagged_output: None,
+        byte_fill: None,
+        image_memory: None,
     });
     let facts = super::facts(&function, &frame, CANCEL);
     assert!(facts.facts.iter().any(|fact| fact.kind

@@ -39,6 +39,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use aletheia_core::decompile::c_runtime::MEMORY_HOOKS;
+
 use super::contract::Prototype;
 use crate::oracle::runner::{IMPORT_NAMES, IMPORT_SLOTS};
 
@@ -193,13 +195,7 @@ pub fn source(
          \x20   return (uintptr_t)address;\n}\n\n",
     );
     text.push_str(&image_address_hook(executable));
-    for bits in [8, 16, 32, 64] {
-        let _ = writeln!(
-            text,
-            "uint{bits}_t load_u{bits}(uint64_t address)\n{{\n    return *(volatile uint{bits}_t *)aletheia_rt_address(address);\n}}\n\n\
-             void store_u{bits}(uint64_t address, uint{bits}_t value)\n{{\n    *(volatile uint{bits}_t *)aletheia_rt_address(address) = value;\n}}\n"
-        );
-    }
+    text.push_str(MEMORY_HOOKS);
     for function in functions {
         let _ = writeln!(text, "{}", declaration(&function.definition));
     }

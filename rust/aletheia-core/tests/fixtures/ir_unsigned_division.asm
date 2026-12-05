@@ -7,6 +7,8 @@ unsigned_div8 PROC
     div r8b
     mov rcx, r9
     mov [rcx], ah
+    ; Declare the promoted C ABI result in EAX even without a PDB.
+    movzx eax, al
     ret
 unsigned_div8 ENDP
 
@@ -14,6 +16,7 @@ unsigned_div16 PROC
     mov ax, cx
     div r8w
     mov [r9], dx
+    movzx eax, ax
     ret
 unsigned_div16 ENDP
 

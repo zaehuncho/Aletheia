@@ -14,6 +14,7 @@ const IMPORTS: &[u8] = include_bytes!("../data/win32/imports.tsv");
 const ENUMS: &[u8] = include_bytes!("../data/win32/enums.tsv");
 
 mod crt;
+pub(crate) use crt::rotate_width;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -81,6 +82,35 @@ pub struct SymbolicArgument {
     pub definition: crate::ir::Source,
 }
 
+pub(crate) fn is_vcruntime_copy(library: &str, symbol: &str, prototype: &Prototype) -> bool {
+    matches!(symbol, "memcpy" | "memmove")
+        && vcruntime_pointer_result(library, prototype)
+        && prototype
+            .parameters
+            .iter()
+            .map(|parameter| parameter.ty.as_str())
+            .eq(["void*", "const void*", "uint64_t"])
+}
+
+pub(crate) fn is_vcruntime_fill(library: &str, symbol: &str, prototype: &Prototype) -> bool {
+    symbol == "memset"
+        && vcruntime_pointer_result(library, prototype)
+        && prototype
+            .parameters
+            .iter()
+            .map(|parameter| parameter.ty.as_str())
+            .eq(["void*", "int32_t", "uint64_t"])
+}
+
+fn vcruntime_pointer_result(library: &str, prototype: &Prototype) -> bool {
+    let library = library.to_ascii_lowercase();
+    library.strip_suffix(".dll").unwrap_or(&library) == "vcruntime140"
+        && matches!(prototype.metadata, MetadataSource::Header { .. })
+        && prototype.calling_convention == "cdecl"
+        && !prototype.variadic
+        && prototype.return_type == "void*"
+}
+
 impl Prototype {
     pub(crate) fn declaration(&self, symbol: &str) -> String {
         let mut parameters: Vec<_> = self
@@ -113,6 +143,24 @@ fn architecture(machine: u16) -> Option<u8> {
         0x8664 => Some(2),
         _ => None,
     }
+}
+
+/// These APIs operate on kernel handles or live heap allocations under their
+/// documented contracts. None can receive the caller's active stack as an
+/// output buffer. Callers must separately establish the exact import binding.
+///
+/// See Microsoft's SetEvent, ReleaseMutex, GetProcessHeap, and HeapFree API documentation.
+pub(crate) fn confines_private_win64_frame(
+    library: &str,
+    symbol: &str,
+    candidate: &Prototype,
+) -> bool {
+    (library.eq_ignore_ascii_case("kernel32") || library.eq_ignore_ascii_case("kernel32.dll"))
+        && matches!(
+            symbol,
+            "SetEvent" | "ReleaseMutex" | "GetProcessHeap" | "HeapFree"
+        )
+        && prototype(0x8664, "kernel32", symbol).as_ref() == Some(candidate)
 }
 
 pub fn prototype(machine: u16, library: &str, symbol: &str) -> Option<Prototype> {
