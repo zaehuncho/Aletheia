@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn c_view(code: &[u8]) -> (DecompiledFunction, Option<CRefusal>) {
+pub(super) fn c_view(code: &[u8]) -> (DecompiledFunction, Option<CRefusal>) {
     let (ir, decoded) = lift_bytes(code, &[ENTRY], Vec::new());
     let (frame, stack) = crate::ir::frame::recover(&ir, Ok(None), Cancellation::NEVER).unwrap();
     render_with_imports(
@@ -30,14 +30,14 @@ fn assert_c(code: &[u8], needles: &[&str]) -> DecompiledFunction {
 }
 
 #[track_caller]
-fn assert_refused(code: &[u8]) -> CRefusal {
+pub(super) fn assert_refused(code: &[u8]) -> CRefusal {
     let (view, refusal) = c_view(code);
     assert_ne!(view.dialect, Some(render::Dialect::C), "{}", view.source);
     refusal.unwrap_or_else(|| panic!("no refusal\n{}", view.source))
 }
 
 #[track_caller]
-fn assert_stack_refused(code: &[u8]) -> Option<u64> {
+pub(super) fn assert_stack_refused(code: &[u8]) -> Option<u64> {
     match assert_refused(code) {
         CRefusal::UnsupportedProjection {
             stage: crate::decompile::ProjectionStage::Stack,
@@ -47,7 +47,20 @@ fn assert_stack_refused(code: &[u8]) -> Option<u64> {
     }
 }
 
-fn with_private_argument_slot(body: &[u8]) -> Vec<u8> {
+/// Asserts a stack refusal at the one instruction encoded as `bytes`.
+#[track_caller]
+pub(super) fn assert_refused_at(code: &[u8], bytes: &[u8]) {
+    let mut found = code
+        .windows(bytes.len())
+        .enumerate()
+        .filter(|(_, window)| *window == bytes)
+        .map(|(at, _)| at);
+    let at = found.next().expect("the instruction occurs in the code");
+    assert_eq!(found.next(), None, "the instruction occurs once");
+    assert_eq!(assert_stack_refused(code), Some(ENTRY + at as u64));
+}
+
+pub(super) fn with_private_argument_slot(body: &[u8]) -> Vec<u8> {
     let mut code = vec![
         0x48, 0x83, 0xec, 8, // sub rsp, 8
         0x48, 0x89, 0x0c, 0x24, // mov [rsp], rcx
@@ -56,6 +69,13 @@ fn with_private_argument_slot(body: &[u8]) -> Vec<u8> {
     code.extend_from_slice(body);
     code.extend_from_slice(&[0x48, 0x83, 0xc4, 8, 0xc3]); // add rsp, 8; ret
     code
+}
+
+/// The based accesses the provenance walk admits while rendering `code`.
+pub(super) fn walk_admissions(code: &[u8]) -> u32 {
+    let before = crate::decompile::render::c::provenance_admissions();
+    let _ = c_view(code);
+    crate::decompile::render::c::provenance_admissions() - before
 }
 
 fn guarded_byte_leaf(before_guard: &[u8], condition: u8, inside_guard: &[u8]) -> Vec<u8> {
@@ -134,18 +154,53 @@ fn c_keeps_argument_cursors_across_private_loop_spills() {
         machine.set_register(Gpr::R8, u64::from(seed % 9));
         machine
     });
+    // The argument-cursor proof admits the copy without the walk.
+    assert_eq!(walk_admissions(&code), 0);
     let increment = code
         .windows(3)
         .position(|window| window == [0x49, 0xff, 0xc1])
         .unwrap();
+    // These break the argument-cursor proof, but the cursor still comes
+    // from an argument through the spill slots, so the copy degrades to
+    // opaque byte loads and stores (completion map P1.1). Each must replay.
+    // The source holds its own address, so a cursor loaded through it
+    // stays mapped.
     for replacement in [
         [0x49, 0x89, 0xc9], // mov r9, rcx: a different argument on the back edge
-        [0x45, 0x89, 0xc9], // mov r9d, r9d: discard the upper pointer bits
         [0x4c, 0x8b, 0x0a], // mov r9, [rdx]: load through the argument
     ] {
         let mut changed = code;
         changed[increment..increment + 3].copy_from_slice(&replacement);
-        assert_stack_refused(&changed);
+        let (view, refusal) = c_view(&changed);
+        assert_eq!(refusal, None, "{}", view.source);
+        assert!(walk_admissions(&changed) > 0, "{}", view.source);
+        assert!(
+            view.source.contains("load_u8(") && view.source.contains("store_u8("),
+            "{}",
+            view.source
+        );
+        replay_returning_bytes(&changed, &view, |seed| {
+            let mut machine = seeded_machine(seed);
+            machine.map_memory(0x9000, vec![0xa5; 8], true).unwrap();
+            machine
+                .map_memory(0xa000, 0xa000_u64.to_le_bytes().to_vec(), false)
+                .unwrap();
+            machine.set_register(Gpr::Rcx, 0x9000);
+            machine.set_register(Gpr::Rdx, 0xa000);
+            machine.set_register(Gpr::R8, u64::from(seed % 9));
+            machine
+        });
+    }
+    // A constant cursor has no pointer provenance, and a truncated pointer
+    // is no pointer. Each refusal is at the read through the cursor.
+    for replacement in [
+        [0x45, 0x31, 0xc9], // xor r9d, r9d
+        [0x4d, 0x29, 0xc9], // sub r9, r9
+        [0x45, 0x89, 0xc9], // mov r9d, r9d
+    ] {
+        let mut changed = code;
+        changed[increment..increment + 3].copy_from_slice(&replacement);
+        assert_refused_at(&changed, &[0x41, 0x8a, 0x01]); // mov al, [r9]
     }
 }
 
@@ -245,6 +300,8 @@ fn c_reads_a_byte_guarded_by_an_unchanged_entry_length() {
     assert_eq!(refusal, None, "{}", view.source);
     assert_eq!(view.dialect, Some(render::Dialect::C));
     assert!(view.source.contains("load_u8("), "{}", view.source);
+    // The guard proof admits the read without the walk.
+    assert_eq!(walk_admissions(&code), 0);
     replay_returning_bytes(&code, &view, |seed| {
         let mut machine = seeded_machine(seed);
         machine.map_memory(0x9000, vec![11, 17, 23], false).unwrap();
@@ -258,28 +315,43 @@ fn c_reads_a_byte_guarded_by_an_unchanged_entry_length() {
 #[test]
 fn c_guarded_argument_reads_need_the_exact_check_and_a_private_frame() {
     // Guard-tightness failures degrade to honest opaque rendering now that
-    // arithmetic provenance reaches the indexed read. The shapes that stay
-    // evidence are the ones whose memory effects cannot be faithfully
-    // ordered: an unbounded store into the input object itself, and control
-    // flow that bypasses the guard check entirely.
+    // arithmetic provenance reaches the indexed read. So does a branch
+    // around the check (completion map P1.1): the read's block is a join,
+    // and the entry pointer and the spilled index reach it on both paths.
+    // Every degraded shape must replay. The shape that stays evidence is an
+    // unbounded store into the input object itself, whose memory effect
+    // cannot be ordered against the guarded reads.
     let degraded = [
         guarded_byte_leaf(&[], 0x7d, &[]), // signed comparison
         guarded_byte_leaf(&[], 0x73, &[0x48, 0xff, 0x04, 0x24]), // inc qword ptr [rsp] after checking
         guarded_byte_leaf(&[0x48, 0xff, 0xc2], 0x73, &[]),       // inc rdx before checking
         guarded_byte_leaf(&[0x4c, 0x8d, 0x1c, 0x24], 0x73, &[]), // dead capture of the frame address
+        guarded_byte_leaf(&[0x45, 0x85, 0xc9, 0x75, 6], 0x73, &[]), // branch around the check
     ];
     for code in degraded {
         let (view, _) = c_view(&code);
         assert_eq!(view.dialect, Some(render::Dialect::C), "{}", view.source);
+        assert!(walk_admissions(&code) > 0, "{}", view.source);
         assert!(view.source.contains("load_u8("), "{}", view.source);
+        replay_returning_bytes(&code, &view, |seed| {
+            let mut machine = seeded_machine(seed);
+            machine
+                .map_memory(0x9000, vec![11, 17, 23, 29, 31, 37, 41, 43], false)
+                .unwrap();
+            machine.set_register(Gpr::Rcx, 0x9000);
+            machine.set_register(Gpr::Rdx, u64::from(seed % 4));
+            machine.set_register(Gpr::R8, u64::from((seed / 4) % 4));
+            machine.set_register(Gpr::R9, u64::from((seed / 16) % 2));
+            machine
+        });
     }
-    let refused = [
-        guarded_byte_leaf(&[0x42, 0xc6, 0x04, 0x09, 0x41], 0x73, &[]), // unbounded store into the input
-        guarded_byte_leaf(&[0x45, 0x85, 0xc9, 0x75, 6], 0x73, &[]),    // branch around the check
-    ];
-    for code in refused {
-        assert_stack_refused(&code);
-    }
+    // An unbounded store into the input object has no disjointness proof
+    // against the guarded reads.
+    assert_stack_refused(&guarded_byte_leaf(
+        &[0x42, 0xc6, 0x04, 0x09, 0x41],
+        0x73,
+        &[],
+    ));
 }
 
 #[test]
@@ -332,57 +404,34 @@ fn c_keeps_end_indexed_bytes_within_the_guarded_entry_count() {
     ] {
         let mut changed = code;
         changed[offset] = replacement;
-        // Most mutations keep the spilled-count memory shape, so the
-        // unproven accesses cannot trace their provenance and stay
-        // evidence. Scale-two breaks that shape open and degrades to
-        // honest opaque intrinsics instead.
+        // The unproven accesses stay evidence. Their base is reloaded from
+        // its spill after the opaque byte store, which the walk cannot see
+        // past yet (completion map P1.1b), and the count alone proves
+        // nothing: a scaled count is no pointer, and an unscaled one needs a
+        // clean base.
         let (mutated, _) = c_view(&changed);
-        if replacement == 0x41 && offset == 35 {
-            assert_eq!(
-                mutated.dialect,
-                Some(render::Dialect::C),
-                "mutation at {offset}
+        assert_eq!(
+            mutated.dialect,
+            Some(render::Dialect::Evidence),
+            "mutation at {offset}
 {}",
-                mutated.source
-            );
-            assert!(
-                mutated.source.contains("store_u8("),
-                "mutation at {offset}
-{}",
-                mutated.source
-            );
-        } else {
-            assert_eq!(
-                mutated.dialect,
-                Some(render::Dialect::Evidence),
-                "mutation at {offset}
-{}",
-                mutated.source
-            );
-        }
+            mutated.source
+        );
     }
+    // inc r8 after the guard, and a 32-bit address that truncates the
+    // pointer.
     for (at, prefix) in [(20, &[0x49, 0xff, 0xc0][..]), (31, &[0x67][..])] {
         let mut changed = code.to_vec();
         changed.splice(at..at, prefix.iter().copied());
         changed[15] += prefix.len() as u8;
         let (mutated, _) = c_view(&changed);
-        if at == 31 {
-            assert_eq!(
-                mutated.dialect,
-                Some(render::Dialect::C),
-                "prefix at {at}
+        assert_eq!(
+            mutated.dialect,
+            Some(render::Dialect::Evidence),
+            "prefix at {at}
 {}",
-                mutated.source
-            );
-        } else {
-            assert_eq!(
-                mutated.dialect,
-                Some(render::Dialect::Evidence),
-                "prefix at {at}
-{}",
-                mutated.source
-            );
-        }
+            mutated.source
+        );
     }
 }
 
@@ -545,6 +594,13 @@ fn c_proves_an_unsigned_loop_bound_through_a_register_copy() {
         machine
     });
 
+    // The bound proof admits the reads without the walk.
+    assert_eq!(walk_admissions(&code), 0);
+
+    // These break the bound proof. The base still comes from the entry
+    // pointer through the private spill and the loop phi, so the reads
+    // degrade to opaque loads (completion map P1.1) and must replay; the
+    // input is mapped past the inclusive bound.
     for (offset, replacement) in [
         (10, &[0xc9][..]),          // test rcx, rcx: guard a different argument
         (23, &[0x41, 0xb2, 2][..]), // mov r10b, 2: break the copy
@@ -553,7 +609,21 @@ fn c_proves_an_unsigned_loop_bound_through_a_register_copy() {
     ] {
         let mut changed = body;
         changed[offset..offset + replacement.len()].copy_from_slice(replacement);
-        assert_stack_refused(&with_private_argument_slot(&changed));
+        let changed = with_private_argument_slot(&changed);
+        let (view, refusal) = c_view(&changed);
+        assert_eq!(refusal, None, "{}", view.source);
+        assert!(view.source.contains("load_u32("), "{}", view.source);
+        assert!(walk_admissions(&changed) > 0, "{}", view.source);
+        replay_returning_bytes(&changed, &view, |seed| {
+            let mut machine = seeded_machine(seed);
+            let values = (0..16_u32)
+                .flat_map(|index| (u32::MAX - index * seed).to_le_bytes())
+                .collect();
+            machine.map_memory(0x9000, values, false).unwrap();
+            machine.set_register(Gpr::Rcx, 0x9000);
+            machine.set_register(Gpr::Rdx, u64::from(seed % 9));
+            machine
+        });
     }
 }
 
@@ -658,6 +728,13 @@ fn c_proves_both_bytes_through_a_computed_address_and_even_guard() {
         machine
     });
 
+    // The parity proof admits both reads without the walk.
+    assert_eq!(walk_admissions(&code), 0);
+
+    // These break the parity proof. The base still comes from the entry
+    // pointer through the private spill, so the reads degrade to opaque
+    // loads (completion map P1.1) and must replay; the input is mapped past
+    // an odd length.
     for (offset, replacement) in [
         (8, 3),     // a zero remainder modulo three does not establish parity
         (20, 0x74), // the loop accepts odd lengths
@@ -665,7 +742,20 @@ fn c_proves_both_bytes_through_a_computed_address_and_even_guard() {
     ] {
         let mut changed = body;
         changed[offset] = replacement;
-        assert_stack_refused(&with_private_argument_slot(&changed));
+        let changed = with_private_argument_slot(&changed);
+        let (view, refusal) = c_view(&changed);
+        assert_eq!(refusal, None, "{}", view.source);
+        assert!(walk_admissions(&changed) > 0, "{}", view.source);
+        assert!(view.source.contains("load_u8("), "{}", view.source);
+        replay_returning_bytes(&changed, &view, |seed| {
+            let mut machine = seeded_machine(seed);
+            let count = seed % 10;
+            let input = (0..16).map(|offset| (seed + offset) as u8).collect();
+            machine.map_memory(0x9000, input, false).unwrap();
+            machine.set_register(Gpr::Rcx, 0x9000);
+            machine.set_register(Gpr::Rdx, u64::from(count));
+            machine
+        });
     }
 }
 

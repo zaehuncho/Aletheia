@@ -50,6 +50,8 @@ pub(in crate::decompile) use calls::local_tail_signature;
 use division::Divisions;
 use edges::Copies;
 pub(in crate::decompile) use edges::Edge;
+#[cfg(test)]
+pub(in crate::decompile) use stack::provenance_admissions;
 pub(in crate::decompile) use table_switch::TableSwitches;
 pub(in crate::decompile) type Markers = HashMap<ExprId, Edge>;
 

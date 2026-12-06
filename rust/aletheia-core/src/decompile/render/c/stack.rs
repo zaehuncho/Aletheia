@@ -6,7 +6,6 @@ use crate::decompile::ast::RegisterFlow;
 use crate::decompile::{CRefusal, ProjectionStage};
 use crate::ir::calls::{
     byte_results, constant_argument_index, proven_constant, sentinel_length_accesses,
-    stack::Accesses,
 };
 use crate::ir::flow::{Definition, Layout, Ssa, full_register_origin};
 use crate::ir::frame::{
@@ -17,8 +16,8 @@ use crate::ir::frame::{
 };
 use crate::ir::liveness::{self, Liveness, RegSet};
 use crate::ir::{
-    Address, AddressWidth, Alu, Extend, Function, Gpr, Instruction, Location, Operation,
-    RegisterPart, ShiftCount, Source, Target, Value, Width,
+    Address, AddressWidth, Extend, Function, Gpr, Instruction, Location, Operation, RegisterPart,
+    ShiftCount, Source, Target, Value, Width,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -27,6 +26,10 @@ use std::ops::Range;
 mod arguments;
 mod buffers;
 mod cleanup_accesses;
+mod provenance;
+
+#[cfg(test)]
+pub(in crate::decompile) use provenance::provenance_admissions;
 
 fn refusal(address: Option<u64>) -> CRefusal {
     CRefusal::UnsupportedProjection {
@@ -1020,7 +1023,15 @@ impl Stack {
                     if (has_home_saves
                         && !guarded_arguments
                         && !buffered_argument_reads
-                        && !opaque_pointer_access(operation, frame_pointer, layout, ssa, at))
+                        && !provenance::opaque_access(
+                            &stack,
+                            &mut spill_accesses,
+                            (layout, ssa, states, evidence.slots, evidence.calls),
+                            &discarded,
+                            evidence.image,
+                            (operation, at),
+                            cancel,
+                        )?)
                         || writes_incoming
                         || has_incoming_slots && effects.writes_memory
                     {
@@ -1132,7 +1143,15 @@ impl Stack {
                             return Ok(Err(instruction_refusal()));
                         }
                     } else if guarded_arguments && effects.writes_memory
-                        || !opaque_pointer_access(operation, frame_pointer, layout, ssa, at)
+                        || !provenance::opaque_access(
+                            &stack,
+                            &mut spill_accesses,
+                            (layout, ssa, states, evidence.slots, evidence.calls),
+                            &discarded,
+                            evidence.image,
+                            (operation, at),
+                            cancel,
+                        )?
                     {
                         if guarded_arguments
                             && calls.is_empty()
@@ -1173,50 +1192,9 @@ impl Stack {
                                 continue;
                             }
                         }
-                        // Guarded argument bounds can depend on private
-                        // spills. An opaque store has no disjointness proof.
-                        if !guarded_arguments || effects.writes_memory {
-                            return Ok(Err(instruction_refusal()));
-                        }
-                        if spill_accesses.is_none() {
-                            spill_accesses =
-                                Some(Accesses::new(layout, ssa, states, evidence.slots, cancel)?);
-                        }
-                        let accesses = spill_accesses.as_ref().unwrap();
-                        let checked_write = |write: usize| {
-                            let instruction = &instructions[write];
-                            stack.writes_private_local(write)
-                                || discarded.get(&instruction.source.va).is_some_and(
-                                    |&(offset, width)| {
-                                        matches_stack_operand(
-                                            &instruction.operation,
-                                            frame_pointer,
-                                            states[write],
-                                            offset,
-                                            width,
-                                        )
-                                    },
-                                )
-                        };
-                        let reaching_store = |load, offset| {
-                            accesses.unique_private_store(
-                                load,
-                                offset,
-                                Width::W64,
-                                evidence.calls,
-                                &checked_write,
-                                cancel,
-                            )
-                        };
-                        if !stack.spilled_call_pointer_access(
-                            layout,
-                            ssa,
-                            calls,
-                            at,
-                            reaching_store,
-                        )? {
-                            return Ok(Err(instruction_refusal()));
-                        }
+                        // No proof admits the access. Provenance covers call
+                        // pointers reloaded from private spills.
+                        return Ok(Err(instruction_refusal()));
                     }
                 }
                 step.require_saves = saved_register_mask(touches);
@@ -1611,6 +1589,31 @@ impl Stack {
         }) if !self.locals[index].parameter)
     }
 
+    /// A write the plan proves exact to one frame slot: a write of a private
+    /// local (register home slots included; incoming stack arguments are
+    /// read-only) or a discarded store to its recorded slot.
+    fn checked_write(
+        &self,
+        layout: &Layout<'_>,
+        states: &[StackState],
+        discarded: &BTreeMap<u64, (i64, Width)>,
+        write: usize,
+    ) -> bool {
+        let instruction = &layout.function.instructions[write];
+        self.writes_private_local(write)
+            || discarded
+                .get(&instruction.source.va)
+                .is_some_and(|&(offset, width)| {
+                    matches_stack_operand(
+                        &instruction.operation,
+                        self.frame_pointer,
+                        states[write],
+                        offset,
+                        width,
+                    )
+                })
+    }
+
     fn returned_cursor_accesses(
         &self,
         layout: &Layout<'_>,
@@ -1752,107 +1755,6 @@ impl Stack {
             ));
         }
         Ok(fields)
-    }
-
-    /// Follow full-width register copies and exact private spills back to a
-    /// modeled local return. The caller has already ruled out frame escape.
-    fn spilled_call_pointer_access(
-        &self,
-        layout: &Layout<'_>,
-        ssa: &Ssa,
-        calls: &calls::Calls,
-        mut at: usize,
-        reaching_store: impl Fn(usize, i64) -> Result<Option<usize>, Cancelled>,
-    ) -> Result<bool, Cancelled> {
-        let Some((address, _)) = memory_operand(&layout.function.instructions[at].operation, None)
-        else {
-            return Ok(false);
-        };
-        let Some(mut register) = address.base else {
-            return Ok(false);
-        };
-        if address.width != AddressWidth::W64 || address.index.is_some() {
-            return Ok(false);
-        }
-        let mut crossed_spill = false;
-        for _ in 0..8 {
-            let Some(Definition::Write(definition)) = ssa.register(at, register) else {
-                return Ok(false);
-            };
-            let instruction = &layout.function.instructions[definition];
-            if matches!(instruction.operation, Operation::Call { .. }) {
-                let va = instruction.source.va;
-                return Ok(crossed_spill
-                    && register == Gpr::Rax
-                    && calls.get(va).is_some_and(|call| {
-                        !call.tail && !call.imported() && call.result == Some(RegisterPart::Full64)
-                    })
-                    && self.arguments.scalar_copy(va).is_none()
-                    && !self.arguments.objects().any(|(call, _)| call == va));
-            }
-            let Operation::Move {
-                destination:
-                    Location::Register {
-                        register: destination,
-                    },
-                source: Value::Read { location },
-                extend: Extend::None,
-            } = instruction.operation
-            else {
-                return Ok(false);
-            };
-            if destination.parent != register || destination.part != RegisterPart::Full64 {
-                return Ok(false);
-            }
-            let (origin, source) = match location {
-                Location::Register { register } => (definition, register),
-                Location::Memory {
-                    width: Width::W64, ..
-                } => {
-                    let Some(index) = self.private_read_index(definition, Width::W64) else {
-                        return Ok(false);
-                    };
-                    let local = &self.locals[index];
-                    if local.parameter || local.width != Width::W64 {
-                        return Ok(false);
-                    }
-                    let Some(store) = reaching_store(definition, local.offset)? else {
-                        return Ok(false);
-                    };
-                    if !matches!(self.accesses[store], Some(Access::Local {
-                        index: stored,
-                        kind: AccessKind::Write,
-                        width: Width::W64,
-                    }) if stored == index)
-                    {
-                        return Ok(false);
-                    }
-                    let Operation::Move {
-                        destination:
-                            Location::Memory {
-                                width: Width::W64, ..
-                            },
-                        source:
-                            Value::Read {
-                                location: Location::Register { register },
-                            },
-                        extend: Extend::None,
-                    } = layout.function.instructions[store].operation
-                    else {
-                        return Ok(false);
-                    };
-                    crossed_spill = true;
-                    (store, register)
-                }
-                _ => return Ok(false),
-            };
-            if source.part != RegisterPart::Full64 {
-                return Ok(false);
-            }
-            at = origin;
-            register = source.parent;
-        }
-        Ok(false)
     }
 
     pub(super) fn private_read(&self, at: usize, width: Width) -> Option<&str> {
@@ -2662,142 +2564,6 @@ fn confines_captured_pointees(operation: &Operation, frame: Option<FrameOp>) -> 
         Operation::Compare { left, right, .. } => value(left) && value(right),
         _ => false,
     }
-}
-
-fn opaque_pointer_access(
-    operation: &Operation,
-    frame_pointer: Option<Gpr>,
-    layout: &Layout<'_>,
-    ssa: &Ssa,
-    at: usize,
-) -> bool {
-    let Some((address, _width)) = memory_operand(operation, frame_pointer) else {
-        return false;
-    };
-    // An absolute access carries no registers and keeps its legacy
-    // admission. A based access is opaque when either register carries
-    // pointer provenance: the summed address remains caller or callee
-    // memory regardless of what the other register contributes, since
-    // the frame address never materializes in a proved function.
-    let mut registers = address.base.into_iter().chain(address.index).peekable();
-    if registers.peek().is_none() {
-        return true;
-    }
-    registers.any(|register| opaque_pointer_register(layout, ssa, at, register, frame_pointer))
-}
-
-// A register carries opaque pointer provenance when its value originates
-// from a call result, a Win64 entry argument register, or memory loaded
-// outside the frame. Each origin is memory owned outside this activation:
-// the callee frame is fresh storage whose address never escapes a proved
-// function, so no such pointer can address it. The walk follows full-width
-// register copies with a bounded length so divergent control flow cannot
-// loop the search.
-fn opaque_pointer_register(
-    layout: &Layout<'_>,
-    ssa: &Ssa,
-    at: usize,
-    register: Gpr,
-    frame_pointer: Option<Gpr>,
-) -> bool {
-    let mut budget = 8u32;
-    opaque_pointer_walk(layout, ssa, at, register, frame_pointer, &mut budget)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn opaque_pointer_walk(
-    layout: &Layout<'_>,
-    ssa: &Ssa,
-    mut at: usize,
-    mut register: Gpr,
-    frame_pointer: Option<Gpr>,
-    budget: &mut u32,
-) -> bool {
-    while *budget > 0 {
-        *budget -= 1;
-        match ssa.register(at, register) {
-            Some(Definition::Entry) => {
-                return calls::ARGUMENT_REGISTERS.contains(&register);
-            }
-            Some(Definition::Write(definition)) => {
-                match layout.function.instructions[definition].operation {
-                    Operation::Call { .. } => return true,
-                    Operation::Move {
-                        destination: Location::Register { register: target },
-                        source:
-                            Value::Read {
-                                location: Location::Register { register: source },
-                            },
-                        extend: Extend::None,
-                    } if target.parent == register => {
-                        at = definition;
-                        register = source.parent;
-                    }
-                    // A load from memory that is not directly frame-based
-                    // cannot yield the frame address: no frame pointer is
-                    // stored outside the frame in a proved function.
-                    Operation::Move {
-                        destination: Location::Register { register: target },
-                        source:
-                            Value::Read {
-                                location:
-                                    Location::Memory {
-                                        address: load_address,
-                                        ..
-                                    },
-                            },
-                        ..
-                    } if target.parent == register => {
-                        let frame_based = load_address
-                            .base
-                            .into_iter()
-                            .chain(load_address.index)
-                            .any(|base| base == Gpr::Rsp || Some(base) == frame_pointer);
-                        return !frame_based;
-                    }
-                    // Arithmetic on a non-frame pointer stays non-frame:
-                    // the frame address never materializes as a value in a
-                    // proved function, so no sum or difference of outside
-                    // values can produce it. Either input can carry the
-                    // provenance; the accumulator is the primary candidate.
-                    Operation::Update {
-                        destination: Location::Register { register: target },
-                        operator: Alu::Add | Alu::Subtract,
-                        source,
-                        ..
-                    } if target.parent == register => {
-                        if opaque_pointer_walk(
-                            layout,
-                            ssa,
-                            definition,
-                            register,
-                            frame_pointer,
-                            budget,
-                        ) {
-                            return true;
-                        }
-                        if let Value::Read {
-                            location: Location::Register { register: source },
-                        } = source
-                        {
-                            return opaque_pointer_walk(
-                                layout,
-                                ssa,
-                                definition,
-                                source.parent,
-                                frame_pointer,
-                                budget,
-                            );
-                        }
-                        return false;
-                    }
-                    _ => return false,
-                }
-            }
-            _ => return false,
-        }
-    }
-    false
 }
 
 pub(super) fn memory_operand(

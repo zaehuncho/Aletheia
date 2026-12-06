@@ -6527,8 +6527,12 @@ fn win64_preserves_guards_for_captured_pointee_reads() {
         "captured_late",
         "captured_partial_pointer",
     ];
-    const FALLBACK: [&str; 4] = [
-        "captured_unchecked_path",
+    // A path around the bound check reaches the read through a join. The
+    // data pointer and index carry provenance on both paths (decompiler
+    // completion map P1.1), so the read renders through an exact accessor
+    // too; the same native test runs it on both paths.
+    const UNCHECKED: &str = "captured_unchecked_path";
+    const FALLBACK: [&str; 3] = [
         "captured_call_narrow",
         "captured_call_late",
         "captured_call_private",
@@ -6538,6 +6542,7 @@ fn win64_preserves_guards_for_captured_pointee_reads() {
         .chain(CALLERS)
         .chain(PRODUCT)
         .chain(OPAQUE)
+        .chain([UNCHECKED])
         .chain(FALLBACK)
         .collect();
     let fixture = build_masm_fixture("ir_captured_reads", &names, &new_scratch());
@@ -6572,6 +6577,14 @@ fn win64_preserves_guards_for_captured_pointee_reads() {
         );
         assert_eq!(preview.source.matches("load_u8((").count(), 1, "{name}");
     }
+    let preview = render_native(&snapshot, entry(UNCHECKED), 64, Renderer::C);
+    assert_eq!(preview.dialect, Some(Dialect::C), "{}", preview.source);
+    assert_eq!(
+        preview.source.matches("load_u8((").count(),
+        1,
+        "{}",
+        preview.source
+    );
     for name in FALLBACK {
         let preview = render_native(&snapshot, entry(name), 64, Renderer::C);
         assert_eq!(preview.dialect, Some(Dialect::Evidence), "{name}");
@@ -16512,24 +16525,32 @@ elif name in ("read_negative_disp32", "read_min_disp32"):
 else:
     # Cursor {data, size, position} at arena+0x100; data at arena+0x200;
     # captured_wrong_root reads its bound from the first argument's +8;
-    # captured_late stores the first argument as the data pointer first.
+    # captured_late stores the first argument as the data pointer first;
+    # captured_unchecked_path skips the bound check when the first argument
+    # is nonzero.
     function.argtypes = (ct.c_uint64, ct.c_uint64)
     sizes = (0, 1, 7, 32, 63, 0x100000000, 0x100000003, 0xffffffff00000005)
     # With size 0 every bound check fails, so this start, which would read
     # from the uncommitted pages, crashes any read hoisted above the guard.
     fault = 0x18000 - 0x200
-    for size in sizes:
-        for start in (0, 1, 6, 31, 62, 63, 64) + ((fault,) if size == 0 else ()):
-            clear()
-            cursor = arena + 0x100
-            put64(cursor, arena + 0x200)
-            put64(cursor + 8, size)
-            put64(cursor + 16, start)
-            other = arena + 0x300
-            put64(other + 8, size)
-            first = {"captured_wrong_root": other, "captured_late": arena + 0x600}.get(name, 0x1234)
-            result = function(first, cursor) & 0xffffffff
-            out.append([result, get64(cursor + 16), digest()])
+    firsts = (0, 0x1234) if name == "captured_unchecked_path" else (None,)
+    for first_choice in firsts:
+        for size in sizes:
+            # The unchecked path reads at any start, so it gets no fault start.
+            faults = (fault,) if size == 0 and not first_choice else ()
+            for start in (0, 1, 6, 31, 62, 63, 64) + faults:
+                clear()
+                cursor = arena + 0x100
+                put64(cursor, arena + 0x200)
+                put64(cursor + 8, size)
+                put64(cursor + 16, start)
+                other = arena + 0x300
+                put64(other + 8, size)
+                first = {"captured_wrong_root": other, "captured_late": arena + 0x600}.get(name, 0x1234)
+                if first_choice is not None:
+                    first = first_choice
+                result = function(first, cursor) & 0xffffffff
+                out.append([result, get64(cursor + 16), digest()])
 print(json.dumps(out))
 "#;
     let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
@@ -16564,6 +16585,7 @@ print(json.dumps(out))
                 "captured_changed_index",
                 "captured_late",
                 "captured_partial_pointer",
+                "captured_unchecked_path",
             ],
         ),
     ];
@@ -16618,4 +16640,81 @@ print(json.dumps(out))
             check_c_fixture_unit(name, &unit, &native, |dll| observe(dll, name));
         }
     }
+}
+
+#[test]
+#[ignore = "requires the MSVC x64 assembler and Windows Python"]
+fn win64_c_pointer_provenance_through_phis_and_reloads_matches_native() {
+    use aletheia_core::cancellation::Cancellation;
+
+    // Pointer accesses the C renderer admits on pointer provenance through
+    // frame-slot reloads and loop phis (decompiler completion map P1.1): a
+    // debug-build pointer advanced in its home slot and read through each
+    // reload, and a loop-carried cursor indexed by the distance between two
+    // inputs. Each runs natively and as recompiled C at /Od and /O2.
+    const OBSERVE: &str = r#"
+import ctypes as ct, hashlib, json, sys
+dll = ct.WinDLL(sys.argv[1])
+name = sys.argv[2]
+function = getattr(dll, name)
+function.restype = ct.c_uint32
+out = []
+for n in (1, 2, 3, 7, 16):
+    for seed in range(3):
+        buffer = (ct.c_uint8 * 128)(*[(index * 29 + seed * 7 + 3) & 255 for index in range(128)])
+        base = ct.addressof(buffer)
+        if name == "carried_sum":
+            function.argtypes = (ct.c_void_p, ct.c_void_p, ct.c_uint32)
+            result = function(base, base + 64, n)
+        else:
+            function.argtypes = (ct.c_void_p, ct.c_uint32)
+            result = function(base, n)
+        out.append([result, hashlib.sha256(bytes(buffer)).hexdigest()])
+print(json.dumps(out))
+"#;
+    let python = env::var_os("ALETHEIA_PYTHON").unwrap_or_else(|| "python".into());
+    let observe = |dll: &Path, name: &str| -> Vec<serde_json::Value> {
+        let output = checked_output(
+            Command::new(&python)
+                .args(["-I", "-c", OBSERVE])
+                .arg(dll)
+                .arg(name),
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let exports = ["spilled_sum", "carried_sum", "offset_read"];
+    const IMAGE_OFFSET: &str = "image_offset_read";
+    let fixture = build_masm_fixture(
+        "c_pointer_provenance",
+        &[&exports[..], &[IMAGE_OFFSET][..]].concat(),
+        &new_scratch(),
+    );
+    let snapshot = AnalysisSnapshot::from_bytes(fs::read(&fixture).unwrap());
+    let table = snapshot
+        .pe_metadata(Cancellation::NEVER)
+        .unwrap()
+        .exports
+        .unwrap();
+    for name in exports {
+        let rva = table
+            .entries
+            .iter()
+            .find(|entry| entry.names.iter().any(|export| export.text == name))
+            .unwrap()
+            .target_rva;
+        let unit = rendered_fixture_unit(&snapshot, u64::from(rva), name);
+        let native = observe(&fixture, name);
+        assert_eq!(native.len(), 15, "{name}");
+        check_c_fixture_unit(name, &unit, &native, |dll| observe(dll, name));
+    }
+    // An image address plus the pointer: only the immediate's value differs
+    // from offset_read, so the image range alone keeps the read out of C.
+    let rva = table
+        .entries
+        .iter()
+        .find(|entry| entry.names.iter().any(|export| export.text == IMAGE_OFFSET))
+        .unwrap()
+        .target_rva;
+    let view = render_native(&snapshot, u64::from(rva), 64, Renderer::C);
+    assert_eq!(view.dialect, Some(Dialect::Evidence), "{}", view.source);
 }

@@ -149,6 +149,14 @@ Ordered by rows unlocked per unit of risk. Earlier packages unblock later ones.
 | P1.6 | **Small stack sites.** Frame-preserving contracts for more imports. Initialization dataflow for debug-build locals. Incoming-slot and callee-saved edge cases. Repeat-copy tiling. | ~28 | S each | P0 |
 | P1.7 | **Returns and odd ends.** Void and helper return inference. Narrow import results in declarations. The conditional-move plan. | ~11 | S–M | — |
 
+P1.1 leaves two residuals, both documented in its module (`render/c/stack/provenance.rs`):
+- Joins ignore the branch conditions that choose among their inputs. A value rebuilt by branching on
+  the bits of a frame or image address passes. P1.2 takes this with piece 2 of frame track A7: mark
+  confinement unknown downstream of a branch on such bits.
+- The renderer takes every immediate at its preferred-base value and reads no base relocations. A
+  constant the loader relocates is caught only inside the image. MSVC x64 code forms image addresses
+  RIP-relatively, so this belongs to the hostile-binaries track as relocation-aware constants.
+
 Bar: D1, with D3 and D4 holding throughout. If 80% is still out of reach after P1, publish the
 residual refusal tree and decide with the owner whether a package is missing or whether the
 threshold is wrong for this corpus.

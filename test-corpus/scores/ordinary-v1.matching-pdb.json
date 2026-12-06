@@ -247,6 +247,11 @@
       "rva": 4096
     },
     {
+      "variant": "ord_gap_loops@msvc-od-ord",
+      "export": "scan_frame",
+      "rva": 4848
+    },
+    {
       "variant": "ord_gap_records@msvc-o2-ord",
       "export": "grid_cell_value",
       "rva": 4384
@@ -293,6 +298,11 @@
     },
     {
       "variant": "ord_gap_records@msvc-od-ord",
+      "export": "grid_cell_value",
+      "rva": 4496
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
       "export": "header_bits_check",
       "rva": 4944
     },
@@ -300,6 +310,16 @@
       "variant": "ord_gap_records@msvc-od-ord",
       "export": "rect_intersect",
       "rva": 5568
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
+      "export": "tagged_value_widen",
+      "rva": 5152
+    },
+    {
+      "variant": "ord_gap_records@msvc-od-ord",
+      "export": "wire_records_checksum",
+      "rva": 5376
     },
     {
       "variant": "ord_gap_recursion@msvc-o2-ord",
@@ -923,6 +943,11 @@
     },
     {
       "variant": "ord_musl_string@msvc-od-ord",
+      "export": "musl___memrchr",
+      "rva": 8368
+    },
+    {
+      "variant": "ord_musl_string@msvc-od-ord",
       "export": "musl___stpcpy",
       "rva": 8896
     },
@@ -1242,6 +1267,11 @@
       "rva": 22800
     },
     {
+      "variant": "ord_zlib_inflate@msvc-o2-ord",
+      "export": "zmemcmp",
+      "rva": 22816
+    },
+    {
       "variant": "ord_zlib_inflate@msvc-od-ord",
       "export": "crc32_combine64",
       "rva": 7792
@@ -1285,6 +1315,11 @@
       "variant": "ord_zlib_inflate@msvc-od-ord",
       "export": "zlibVersion",
       "rva": 37552
+    },
+    {
+      "variant": "ord_zlib_inflate@msvc-od-ord",
+      "export": "zmemcmp",
+      "rva": 38032
     }
   ],
   "diverge": []

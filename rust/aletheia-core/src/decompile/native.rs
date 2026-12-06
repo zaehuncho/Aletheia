@@ -5159,6 +5159,7 @@ pub(super) mod tests {
     use super::*;
 
     mod lifted_integers;
+    mod pointer_provenance;
     mod register_bindings;
     mod semantic_validation;
     mod structuring_matrix;

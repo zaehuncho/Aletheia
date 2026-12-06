@@ -181,32 +181,6 @@ impl<'a> Accesses<'a> {
         ))
     }
 
-    /// Recover one exact reaching store with independently checked stack writes.
-    pub(crate) fn unique_private_store(
-        &self,
-        at: usize,
-        offset: i64,
-        width: Width,
-        sites: &[CallSite],
-        checked_write: &dyn Fn(usize) -> bool,
-        cancel: Cancellation<'_>,
-    ) -> Result<Option<usize>, Cancelled> {
-        let calls = SpillCalls {
-            sites,
-            checked_write: Some(checked_write),
-            ..SpillCalls::default()
-        };
-        Ok(
-            match self.reaching(at, &byte_range(offset, width), &calls, cancel)? {
-                Origin::Store {
-                    index,
-                    offset: start,
-                } if start == offset => Some(index),
-                _ => None,
-            },
-        )
-    }
-
     /// Find the exact MOV that initialized a fixed RSP-relative load. The
     /// frame's pending indexed accesses cannot justify an intervening write.
     pub(crate) fn fixed_rsp_store(
@@ -323,6 +297,56 @@ impl<'a> Accesses<'a> {
         calls: &SpillCalls<'_>,
         cancel: Cancellation<'_>,
     ) -> Result<Origin, Cancelled> {
+        self.reaching_into(at, bytes, calls, false, &mut Vec::new(), cancel)
+    }
+
+    /// Every write that can reach a load of exactly `offset..offset + width`
+    /// at `at`, with independently checked stack writes on every path
+    /// (decompiler completion map P1.1). A write is a plain store (MOV) or
+    /// an in-place read-modify-write (`Update`) of exactly those bytes; the
+    /// caller decides what each one stores. `None` when the slot's entry
+    /// value or anything else can reach the load.
+    pub(crate) fn reaching_writes(
+        &self,
+        at: usize,
+        offset: i64,
+        width: Width,
+        sites: &[CallSite],
+        checked_write: &dyn Fn(usize) -> bool,
+        cancel: Cancellation<'_>,
+    ) -> Result<Option<Vec<usize>>, Cancelled> {
+        let calls = SpillCalls {
+            sites,
+            checked_write: Some(checked_write),
+            ..SpillCalls::default()
+        };
+        let bytes = byte_range(offset, width);
+        let mut writes = Vec::new();
+        if !matches!(
+            self.reaching_into(at, &bytes, &calls, true, &mut writes, cancel)?,
+            Origin::Store { .. } | Origin::Merged
+        ) {
+            return Ok(None);
+        }
+        writes.sort_unstable();
+        writes.dedup();
+        let exact = writes
+            .iter()
+            .all(|&write| self.writes[write].as_slice() == std::slice::from_ref(&bytes));
+        Ok(exact.then_some(writes))
+    }
+
+    /// [`Self::reaching`], collecting each reaching write in `writes`.
+    /// `updates` also accepts in-place read-modify-writes of the bytes.
+    fn reaching_into(
+        &self,
+        at: usize,
+        bytes: &Range<i64>,
+        calls: &SpillCalls<'_>,
+        updates: bool,
+        writes: &mut Vec<usize>,
+        cancel: Cancellation<'_>,
+    ) -> Result<Origin, Cancelled> {
         let mut pending = vec![at];
         let mut visited = BTreeSet::new();
         let mut result = None;
@@ -394,16 +418,21 @@ impl<'a> Accesses<'a> {
                     pending.push(previous);
                     continue;
                 };
+                let accepted = match operation {
+                    Operation::Move {
+                        extend: Extend::None,
+                        ..
+                    } => true,
+                    Operation::Update {
+                        destination: Location::Memory { .. },
+                        ..
+                    } => updates,
+                    _ => false,
+                };
                 if store.start > bytes.start
                     || store.end < bytes.end
                     || stores.next().is_some()
-                    || !matches!(
-                        operation,
-                        Operation::Move {
-                            extend: Extend::None,
-                            ..
-                        }
-                    )
+                    || !accepted
                     || !merge(
                         &mut result,
                         Origin::Store {
@@ -414,6 +443,7 @@ impl<'a> Accesses<'a> {
                 {
                     return Ok(Origin::Unknown);
                 }
+                writes.push(previous);
             }
         }
         Ok(result.unwrap_or(Origin::Unknown))

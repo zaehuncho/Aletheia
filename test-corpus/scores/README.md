@@ -41,11 +41,12 @@ nor the frozen corpus.
 
 ## Current baselines
 
-Both were set from the full native score of 2026-12-05 at commit `ce0f933`.
-Each mode's two scorecards were byte-identical. Neither had a diverging row,
-and no row validated by the previous recorded score (2026-11-29) was lost.
+Both were ratcheted by the full native score of 2026-12-05 for pointer
+provenance (completion map P1.1). Each mode's two scorecards were
+byte-identical. Neither had a diverging row, and neither lost a row the
+previous baseline validated (set at commit `ce0f933`: 237 and 256 of 470).
 
 | Baseline | `/Od` | `/O2` | Total |
 |---|---|---|---|
-| No PDB | 107 of 235 (45.53%) | 130 of 235 (55.31%) | 237 of 470 |
-| Matching PDB | 119 of 235 (50.63%) | 137 of 235 (58.29%) | 256 of 470 |
+| No PDB | 113 of 235 (48.08%) | 131 of 235 (55.74%) | 244 of 470 |
+| Matching PDB | 125 of 235 (53.19%) | 138 of 235 (58.72%) | 263 of 470 |
